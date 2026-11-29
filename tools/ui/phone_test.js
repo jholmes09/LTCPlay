@@ -59,7 +59,8 @@ const btnText = async (page, sel) => { const l = page.locator(sel).first(); retu
 const tileOf = (n) => `#main .tile[data-n="${n}"]`;
 const G1 = tileOf("Group 1");
 const stOf = async (page, sel) => { const l = page.locator(sel + " .st").first(); return (await l.count()) ? (await l.textContent()).trim() : null; };
-const barOn = (page) => page.evaluate(() => document.getElementById("sheet").children.length > 0);
+// a Confirm or a line is up when the strip holds its elements; the resting count is plain text and does not count
+const barOn = (page) => page.evaluate(() => !!document.querySelector("#sheet .what, #sheet .ln, #sheet [data-act]"));
 const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#main .tile")].map((t) => { const r = t.getBoundingClientRect(); return [t.querySelector(".nm").textContent, r.x, r.y, r.width, r.height].map((v) => typeof v === "number" ? Math.round(v * 10) / 10 : v).join(","); }).join("|"));
 
 (async () => {
@@ -211,9 +212,9 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
         await geometry(A.page, `${tag} ${t}`);
         if (t === "arm" && sz[0] === 320 && o.long && o.groups === 8 && o.machines === 20) await A.page.screenshot({path: path.join(SHOTS, "long-names-320.png")});
         if (t === "arm") {
-          // a long name never changes a tile's size: every tile is the same size as the others in its grid
-          const sizes = await A.page.evaluate(() => [...new Set([...document.querySelectorAll("#main .tile")].map((b) => { const r = b.getBoundingClientRect(); return Math.round(r.width) + "x" + Math.round(r.height); }))]);
-          check(sizes.length === 1, `${tag} arm: all tiles one size ${sizes}`);
+          // a long name never changes a tile's size: every tile is the same size as the others in its band
+          const sizes = await A.page.evaluate(() => [...document.querySelectorAll("#main .band")].map((bd) => [...new Set([...bd.querySelectorAll(".tile:not(.ab)")].map((b) => { const r = b.getBoundingClientRect(); return Math.round(r.width) + "x" + Math.round(r.height / 2); }))]));   // rows share fractional pixels: within 1 px
+          check(sizes.every((z) => z.length === 1), `${tag} arm: the state tiles of a band are one size ${JSON.stringify(sizes)}`);
         }
       }
       check(A.errs.length === 0, `${tag}: page errors ${A.errs}`);
@@ -804,25 +805,49 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
   const realRig = (o) => makeRig(Object.assign({groups: 4, machines: 3, hazers: 4, lasers: 4}, o || {}));
   const mixed = (rig) => { rig.groups[1].armed = "armed"; rig.groups[2].armed = "held"; rig.hazers[0].armed = true; rig.lasers[0].armed = true; rig.lasers[1].armed = true; };
 
-  // ---- 1. the ARM tab is one screen: the real rig's 13 tiles, no scrolling, tiles whole and 44 px or more
+  // ---- 1. the ARM tab is three labeled bands: FLAMES, LASERS, HAZERS. 9 state tiles and 4 action buttons for the real rig
   for (const sz of [[390, 664], [390, 844], [375, 548], [360, 740], [320, 568]]) {
     const rig = realRig(); mixed(rig);
     const A = await open(browser, sz, rig);
     await tab(A.page, "arm"); await sleep(400);
     const g = await A.page.evaluate(() => {
-      const m = document.getElementById("main"), mw = m.getBoundingClientRect(), tiles = [...document.querySelectorAll("#main .tile")];
-      return {sh: m.scrollHeight, ch: m.clientHeight, n: tiles.length,
-        out: tiles.filter((t) => { const r = t.getBoundingClientRect(); return r.top < mw.top - 0.5 || r.bottom > mw.bottom + 0.5 || r.left < -0.5 || r.right > innerWidth + 0.5; }).length,
-        small: Math.min(...tiles.map((t) => t.getBoundingClientRect().height)), names: tiles.map((t) => t.querySelector(".nm").textContent)};
+      const m = document.getElementById("main"), mw = m.getBoundingClientRect(), all = [...document.querySelectorAll("#main .tile")], tiles = all.filter((t) => !t.classList.contains("ab"));
+      return {sh: m.scrollHeight, ch: m.clientHeight, n: tiles.length, na: all.length - tiles.length,
+        out: all.filter((t) => { const r = t.getBoundingClientRect(); return r.top < mw.top - 0.5 || r.bottom > mw.bottom + 0.5 || r.left < -0.5 || r.right > innerWidth + 0.5; }).length,
+        small: Math.min(...all.map((t) => t.getBoundingClientRect().height)), names: tiles.map((t) => t.querySelector(".nm").textContent),
+        bands: [...document.querySelectorAll("#main .band")].map((b) => ({cap: b.querySelector(".bcap").textContent, y: b.getBoundingClientRect().y, tiles: [...b.querySelectorAll(".tile:not(.ab)")].map((t) => t.dataset.act), acts: [...b.querySelectorAll(".tile.ab")].map((t) => t.dataset.act + ":" + t.textContent)}))};
     });
     const tag = sz.join("x");
-    check(g.n === 13, `${tag} ARM: 13 tiles for 4 groups, 4 lasers, 4 hazers: ${g.n}`);
-    check(g.sh <= g.ch && g.out === 0 && g.small >= 44, `${tag} ARM: the panel does not scroll (${g.sh} <= ${g.ch}), every tile is whole inside it, smallest ${g.small} px`);
-    if (sz[0] === 390) check(g.names.join("|") === "Group 1|Group 2|Group 3|Group 4|LASERS|ARM ALL FLAMES|DISARM FLAMES|Hazer 1|Hazer 2|Hazer 3|Hazer 4|ARM ALL HAZERS|HAZERS OFF", "tile order: groups, LASERS, ARM ALL FLAMES, DISARM FLAMES, hazers, ARM ALL HAZERS, HAZERS OFF: " + g.names.join("|"));
+    check(g.n === 9 && g.na === 4, `${tag} ARM: 9 state tiles and 4 action buttons for 4 groups, 4 lasers, 4 hazers: ${g.n}/${g.na}`);
+    const scrollFallback = sz[0] === 375 && sz[1] === 548;     // seven rows of 44 px and three captions cannot fit 253 px: this one size scrolls, whole
+    if (scrollFallback) check(g.sh > g.ch && g.small >= 44, `${tag} ARM: too short for three bands, the panel scrolls as the fallback (${g.sh} > ${g.ch}), smallest tappable ${g.small} px`);
+    else check(g.sh <= g.ch && g.out === 0 && g.small >= 44, `${tag} ARM: the panel does not scroll (${g.sh} <= ${g.ch}), everything is whole inside it, smallest ${g.small} px`);
+    if (sz[0] === 390) {
+      check(g.names.join("|") === "Group 1|Group 2|Group 3|Group 4|LASERS|Hazer 1|Hazer 2|Hazer 3|Hazer 4", "state tile order: groups, LASERS, hazers: " + g.names.join("|"));
+      check(g.bands.map((b) => b.cap).join("|") === "FLAMES|LASERS|HAZERS" && g.bands[0].y < g.bands[1].y && g.bands[1].y < g.bands[2].y, "three bands in order FLAMES, LASERS, HAZERS, each below the last: " + JSON.stringify(g.bands.map((b) => [b.cap, Math.round(b.y)])));
+      check(g.bands[0].acts.join("|") === "arm-all:ARM ALL|dis-all:DISARM" && g.bands[2].acts.join("|") === "arm-all-haze:ARM ALL|dis-all-haze:OFF" && g.bands[1].acts.length === 0, "action rows: FLAMES ARM ALL and DISARM, HAZERS ARM ALL and OFF, LASERS none: " + JSON.stringify(g.bands.map((b) => b.acts)));
+      check(g.bands[0].tiles.length === 4 && g.bands[1].tiles.length === 1 && g.bands[2].tiles.length === 4, "each band holds only its own state tiles");
+    }
     await geometry(A.page, `${tag} real rig ARM`);
     const words = await A.page.evaluate(() => [...document.querySelectorAll("#main .tile")].filter((t) => t.querySelector(".st")).map((t) => t.querySelector(".nm").textContent + " " + t.querySelector(".st").textContent));
     if (sz[0] === 390) check(words.join("|") === "Group 1 SAFE|Group 2 ARMED|Group 3 WAITING|Group 4 SAFE|LASERS 2/4|Hazer 1 ARMED|Hazer 2 SAFE|Hazer 3 SAFE|Hazer 4 SAFE", "tile words: name, then ARMED, SAFE, WAITING or n/N: " + words.join("|"));
     if (sz[0] === 390) await A.page.screenshot({path: path.join(SHOTS, `arm-grid-${sz.join("x")}.png`)});
+    await A.close();
+  }
+  // action buttons are not state tiles: a pill 44 to 48 px high, ARM ALL outlined, DISARM and OFF filled with the one red; no DISARM cue on any tile
+  {
+    const rig = realRig(); mixed(rig); const A = await open(browser, [390, 844], rig);
+    await tab(A.page, "arm"); await sleep(400);
+    const g = await A.page.evaluate(() => {
+      const cs = (e) => getComputedStyle(e), ab = [...document.querySelectorAll("#main .tile.ab")], st = document.querySelector("#main .tile:not(.ab)");
+      const red = cs(document.querySelector('#master')).backgroundColor;
+      return {h: ab.map((b) => Math.round(b.getBoundingClientRect().height)), rad: ab.map((b) => parseFloat(cs(b).borderTopLeftRadius)), stRad: parseFloat(cs(st).borderTopLeftRadius),
+        arm: ab.filter((b) => /^arm/.test(b.dataset.act)).map((b) => cs(b).backgroundColor), off: ab.filter((b) => /^dis/.test(b.dataset.act)).map((b) => cs(b).backgroundColor), red,
+        word: parseFloat(cs(st.querySelector(".st")).fontSize), name: parseFloat(cs(st.querySelector(".nm")).fontSize), cue: document.querySelectorAll("#main .cue").length};
+    });
+    check(g.h.every((h) => h >= 44 && h <= 48) && g.rad.every((r) => r >= 20) && g.stRad < 20, "action buttons are 44 to 48 px pills, state tiles stay rounded squares: " + JSON.stringify([g.h, g.rad, g.stRad]));
+    check(g.arm.every((c) => c === "rgba(0, 0, 0, 0)") && g.off.every((c) => c === g.red), "ARM ALL is outlined, DISARM and OFF are the master's red: " + JSON.stringify([g.arm, g.off, g.red]));
+    check(g.word > g.name && g.cue === 0, "the state word is the larger line and no tile carries a DISARM cue: " + JSON.stringify([g.word, g.name, g.cue]));
     await A.close();
   }
   // a rig with more tiles than 44 px rows can hold: the panel scrolls as the fallback, tiles stay 44 px or more and one size
@@ -830,16 +855,16 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     const rig = realRig({groups: 8, hazers: 12, lasers: 8, long: true});
     const A = await open(browser, [390, 664], rig);
     await tab(A.page, "arm"); await sleep(400);
-    const g = await A.page.evaluate(() => { const m = document.getElementById("main"), ts = [...document.querySelectorAll("#main .tile")]; return {sc: m.scrollHeight > m.clientHeight, small: Math.min(...ts.map((t) => t.getBoundingClientRect().height)), sizes: new Set(ts.map((t) => { const r = t.getBoundingClientRect(); return Math.round(r.width) + "x" + Math.round(r.height); })).size, n: ts.length}; });
-    check(g.sc && g.small >= 44 && g.sizes === 1 && g.n === 25, "too many tiles: the panel scrolls, tiles stay 44 px or more and one size: " + JSON.stringify(g));
+    const g = await A.page.evaluate(() => { const m = document.getElementById("main"), ts = [...document.querySelectorAll("#main .tile")], ss = ts.filter((t) => !t.classList.contains("ab")); return {sc: m.scrollHeight > m.clientHeight, small: Math.min(...ts.map((t) => t.getBoundingClientRect().height)), sizes: Math.max(...[...document.querySelectorAll("#main .band")].map((bd) => new Set([...bd.querySelectorAll(".tile:not(.ab)")].map((t) => { const r = t.getBoundingClientRect(); return Math.round(r.width) + "x" + Math.round(r.height / 2); })).size)), n: ss.length}; });
+    check(g.sc && g.small >= 44 && g.sizes === 1 && g.n === 21, "too many tiles: the panel scrolls, everything stays 44 px or more and the tiles of a band are one size: " + JSON.stringify(g));
     await A.close();
   }
   // a long name, two lines at most with an ellipsis, never changes a tile's size
   {
     const rig = realRig({long: true}); const A = await open(browser, [390, 664], rig);
     await tab(A.page, "arm"); await sleep(400);
-    const g = await A.page.evaluate(() => ({nm: [...document.querySelectorAll("#main .tile .nm")].map((e) => { const l = parseFloat(getComputedStyle(e).lineHeight); return Math.round(e.getBoundingClientRect().height / l); }), sizes: new Set([...document.querySelectorAll("#main .tile")].map((t) => { const r = t.getBoundingClientRect(); return Math.round(r.width) + "x" + Math.round(r.height); })).size, clamp: getComputedStyle(document.querySelector("#main .tile .nm")).webkitLineClamp}));
-    check(g.sizes === 1 && Math.max(...g.nm) <= 2 && g.clamp === "2", "40 character names: two lines at most, every tile one size: " + JSON.stringify(g));
+    const g = await A.page.evaluate(() => ({nm: [...document.querySelectorAll("#main .tile:not(.ab) .nm")].map((e) => { const l = parseFloat(getComputedStyle(e).lineHeight); return Math.round(e.getBoundingClientRect().height / l); }), sizes: Math.max(...[...document.querySelectorAll("#main .band")].map((bd) => new Set([...bd.querySelectorAll(".tile:not(.ab)")].map((t) => { const r = t.getBoundingClientRect(); return Math.round(r.width) + "x" + Math.round(r.height / 2); })).size)), clamp: getComputedStyle(document.querySelector("#main .tile .nm")).webkitLineClamp}));
+    check(g.sizes === 1 && Math.max(...g.nm) <= 2 && g.clamp === "2", "40 character names: two lines at most, the tiles of a band one size: " + JSON.stringify(g));
     await A.close();
   }
 
@@ -886,6 +911,35 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
       check(covered, `${sz.join("x")} ${t}: the strip is above the panel, nothing is under it`);
     }
     check(new Set(strips).size === 1, `${sz.join("x")}: the strip is the same on every tab: ${strips.join(" ")}`);
+    await A.close();
+  }
+  // ---- 2b. the resting strip: a live count, muted, not a button
+  {
+    const rig = realRig(); mixed(rig); const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm"); await sleep(500);
+    const rest = () => A.page.evaluate(() => { const e = document.getElementById("sheet"), r = e.getBoundingClientRect(), c = getComputedStyle(e); return {t: e.textContent, kids: e.children.length, y: r.y, h: r.height, pe: c.pointerEvents, bg: c.backgroundColor, col: c.color}; });
+    const r0 = await rest();
+    check(r0.t === "FLAMES 1/4   LASERS 2/4   HAZERS 1/4" && r0.kids === 0, "resting strip counts armed over total, mixed state: " + JSON.stringify(r0.t));
+    check(r0.pe === "none" && r0.bg !== "rgb(7, 6, 5)" && !(await barOn(A.page)), "resting strip is not tappable and not black: " + r0.pe + " " + r0.bg);
+    const n0 = rig.posts.length;
+    { const sb = await A.page.locator("#sheet").boundingBox(); await A.page.touchscreen.tap(sb.x + sb.width / 2, sb.y + sb.height / 2); } await sleep(200);
+    check(rig.posts.length === n0 && !(await barOn(A.page)), "a tap on the resting strip does nothing");
+    rig.lasers[2].armed = true; rig.hazers[3].armed = true; await sleep(900);
+    check((await rest()).t === "FLAMES 1/4   LASERS 3/4   HAZERS 2/4", "the count follows the engine: " + (await rest()).t);
+    await A.page.tap('#main .tile[data-n="Group 1"]'); await sleep(400);
+    const r1 = await rest();
+    check(await barOn(A.page) && r1.y === r0.y && r1.h === r0.h, `a Confirm takes the strip's place at the same y and height: ${r0.y},${r0.h} vs ${r1.y},${r1.h}`);
+    await A.page.tap('#sheet [data-act="no"]'); await sleep(300);
+    check(!(await barOn(A.page)) && /^FLAMES/.test((await rest()).t), "the count returns after the Confirm closes");
+    rig.statusDead = true; await sleep(6800);
+    const r2 = await rest();
+    check(r2.t === "FLAMES ?   LASERS ?   HAZERS ?" && r2.y === r0.y && r2.h === r0.h, "no contact: the counts read ?: " + JSON.stringify(r2.t));
+    await A.close();
+  }
+  { // a kind with an empty list is left out
+    const rig = makeRig({groups: 2, machines: 1, hazers: 0, lasers: 0}); const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm"); await sleep(500);
+    check((await A.page.textContent("#sheet")) === "FLAMES 0/2" && (await A.page.locator("#main .band").count()) === 1, "no lasers, no hazers: only FLAMES in the strip and as a band: " + await A.page.textContent("#sheet"));
     await A.close();
   }
 
