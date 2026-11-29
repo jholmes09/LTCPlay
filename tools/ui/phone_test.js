@@ -41,9 +41,11 @@ async function geometry(page, label) {
       // inside the scroller, only horizontal extent matters
       if (r.right > W + 1 || r.left < -1) out.over.push(el.tagName + "." + el.className + " " + Math.round(r.left) + ".." + Math.round(r.right) + " " + (el.textContent || "").slice(0, 20));
       if (el.tagName === "BUTTON" && el.id !== "alerts" && r.height < 43.5) out.small.push((el.textContent || el.id).slice(0, 20) + " " + r.height);
-      if (el.children.length === 0 && el.scrollWidth > el.clientWidth + 1 && cs.textOverflow !== "ellipsis" && el.clientWidth > 0 && cs.overflowX !== "visible") out.clip.push((el.textContent || "").slice(0, 30));
+      // a tile's name is clamped to two lines by design (checked on its own); every other word must fit
+      const clamped = cs.webkitLineClamp && cs.webkitLineClamp !== "none";
+      if (el.children.length === 0 && el.scrollWidth > el.clientWidth + 1 && cs.textOverflow !== "ellipsis" && el.clientWidth > 0 && cs.overflowX !== "visible" && !clamped) out.clip.push((el.textContent || "").slice(0, 30));
       // text that overflows its own box while overflow is visible
-      if (el.children.length === 0 && (el.textContent || "").trim() && el.scrollWidth > el.clientWidth + 1 && cs.display !== "inline" && cs.textOverflow !== "ellipsis") out.clip.push("vis:" + (el.textContent || "").slice(0, 30));
+      if (el.children.length === 0 && (el.textContent || "").trim() && el.scrollWidth > el.clientWidth + 1 && cs.display !== "inline" && cs.textOverflow !== "ellipsis" && !clamped) out.clip.push("vis:" + (el.textContent || "").slice(0, 30));
     }
     return out;
   });
@@ -53,7 +55,12 @@ async function geometry(page, label) {
 }
 const rect = (page, sel) => page.locator(sel).first().evaluate((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 10) / 10).join(","); });
 const btnText = async (page, sel) => { const l = page.locator(sel).first(); return (await l.count()) ? (await l.textContent()).trim() : null; };
-const firstArm = '#main .card:not(.all) [data-act="arm"]';
+// ARM is one grid of tiles: a tile is found by its name (data-n); its state is the .st line under the name
+const tileOf = (n) => `#main .tile[data-n="${n}"]`;
+const G1 = tileOf("Group 1");
+const stOf = async (page, sel) => { const l = page.locator(sel + " .st").first(); return (await l.count()) ? (await l.textContent()).trim() : null; };
+const barOn = (page) => page.evaluate(() => document.getElementById("sheet").children.length > 0);
+const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#main .tile")].map((t) => { const r = t.getBoundingClientRect(); return [t.querySelector(".nm").textContent, r.x, r.y, r.width, r.height].map((v) => typeof v === "number" ? Math.round(v * 10) / 10 : v).join(","); }).join("|"));
 
 (async () => {
   const browser = await chromium.launch();
@@ -78,8 +85,7 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
       const masters = [];
       for (const t of ["show", "arm", "haze", "service"]) {
         await tab(A.page, t);
-        if (t === "arm") for (const k of ["flame", "haze", "laser"]) { await A.page.click(`[data-act="kind"][data-n="${k}"]`); await sleep(100); await geometry(A.page, `${tag} arm/${k}`); }
-        if (t === "arm") { await A.page.click('[data-act="kind"][data-n="flame"]'); await sleep(100); await A.page.click('[data-act="open"] >> nth=0'); await sleep(150); await geometry(A.page, `${tag} arm/flame open`); }
+        if (t === "service") { await A.page.click('[data-act="open"] >> nth=0'); await sleep(150); await geometry(A.page, `${tag} service/lockout open`); }
         await geometry(A.page, `${tag} ${t}`);
         masters.push(await rect(A.page, "#master"));
         if (sz[0] === 390 && scale === 1) await A.page.screenshot({path: path.join(SHOTS, `tab-${t}.png`)});
@@ -95,20 +101,20 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     const rig = makeRig({groups: 3, machines: 3});
     const A = await open(browser, [390, 844], rig);
     await tab(A.page, "arm"); await sleep(300);
-    const r0 = await rect(A.page, firstArm), m0 = await rect(A.page, "#master");
+    const r0 = await rect(A.page, G1), m0 = await rect(A.page, "#master");
     rig.statusDead = true; await sleep(2900);
     check((await btnText(A.page, "#link-t")) === "SLOW LINK", "SLOW LINK shown: " + await btnText(A.page, "#link-t"));
-    const r1 = await rect(A.page, firstArm);
+    const r1 = await rect(A.page, G1);
     await sleep(3000);
     const lt = await btnText(A.page, "#link-t");
     check(/^NO CONTACT \d\d:\d\d$/.test(lt), "NO CONTACT mm:ss: " + lt);
-    const r2 = await rect(A.page, firstArm), m2 = await rect(A.page, "#master");
-    check(r0 === r1 && r1 === r2, `first ARM same position in all link states ${r0} ${r1} ${r2}`);
+    const r2 = await rect(A.page, G1), m2 = await rect(A.page, "#master");
+    check(r0 === r1 && r1 === r2, `first tile same position in all link states ${r0} ${r1} ${r2}`);
     check(m0 === m2, "master same rect with NO CONTACT");
-    check(await A.page.locator(firstArm).first().isDisabled(), "ARM disabled with polling cut");
-    check(await A.page.evaluate(() => [...document.querySelectorAll('#main [data-act="lock"],#main [data-act="lock-all"],#main [data-act="arm-all"]')].every((b) => b.disabled)), "lock and arm-all disabled with no contact");
-    const disBtn = '#main .card:not(.all) [data-act="dis"]';
-    check(!(await A.page.locator(disBtn).first().isDisabled()), "DISARM enabled with no contact");
+    check((await stOf(A.page, G1)) === "UNKNOWN" && (await A.page.locator('#main [data-act="arm"], #main [data-act="arm-haze"], #main [data-act="arm-all-laser"]').count()) === 0, "no contact: every tile reads UNKNOWN and none can arm");
+    check(await A.page.evaluate(() => [...document.querySelectorAll('#main [data-act="arm-all"],#main [data-act="arm-all-haze"]')].every((b) => b.disabled)), "arm-all tiles disabled with no contact");
+    const disBtn = '#main .tile[data-act="dis"]';
+    check(!(await A.page.locator(disBtn).first().isDisabled()), "a tile's DISARM enabled with no contact");
     await A.page.screenshot({path: path.join(SHOTS, "no-contact.png")});
     rig.posts.length = 0;
     await A.page.tap(disBtn); await sleep(300);
@@ -116,7 +122,7 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     // retry while engine does not answer
     rig.ignore.add("group-disarm"); rig.posts.length = 0;
     await A.page.tap(disBtn); await sleep(300);
-    check((await btnText(A.page, disBtn)) === "SENDING", "disarm reads SENDING: " + await btnText(A.page, disBtn));
+    check((await stOf(A.page, disBtn)) === "SENDING", "disarm reads SENDING: " + await stOf(A.page, disBtn));
     await sleep(4500);
     check(rig.posts.filter((p) => p.name === "group-disarm").length >= 2, "disarm retried about once a second: " + rig.posts.length);
     rig.ignore.add("master-disarm");
@@ -133,22 +139,22 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     const rig = makeRig({groups: 3, machines: 3}); rig.armDelay = 1800;
     const A = await open(browser, [390, 844], rig);
     await tab(A.page, "arm"); await sleep(300);
-    await A.page.tap(firstArm); await sleep(250);
+    await A.page.tap(G1); await sleep(250);
     check(await A.page.isVisible("#sheet .what"), "confirm bar appears after ARM tap");
     check(await A.page.locator('#sheet [data-act="ok"]').isDisabled(), "CONFIRM disabled before min_s");
     check(!rig.groups.some((g) => g.armed !== "disarmed"), "ARM tap alone arms nothing");
-    const barRect = await rect(A.page, "#sheet"), r0 = await rect(A.page, firstArm);
+    const barRect = await rect(A.page, "#sheet"), r0 = await rect(A.page, G1);
     await A.page.screenshot({path: path.join(SHOTS, "confirm-bar.png")});
     await sleep(800);
     check(!(await A.page.locator('#sheet [data-act="ok"]').isDisabled()), "CONFIRM enabled after min_s");
     await A.page.tap('#sheet [data-act="ok"]'); await sleep(200);
-    const t1 = await btnText(A.page, firstArm);
+    const t1 = await stOf(A.page, G1);
     check(t1 === "PENDING", "reads PENDING after confirm: " + t1);
-    check((await rect(A.page, firstArm)) === r0, "ARM button did not move");
+    check((await rect(A.page, G1)) === r0, "the tile did not move");
     await sleep(900);
-    check((await btnText(A.page, firstArm)) !== "ARMED", "not ARMED while engine still holding");
+    check((await stOf(A.page, G1)) !== "ARMED", "not ARMED while engine still holding");
     await sleep(1500);
-    check((await btnText(A.page, firstArm)) === "ARMED", "ARMED once status says so: " + await btnText(A.page, firstArm));
+    check((await stOf(A.page, G1)) === "ARMED", "ARMED once status says so: " + await stOf(A.page, G1));
     check(rig.posts.filter((p) => p.name === "arm-request").length === 1 && rig.posts.filter((p) => p.name === "arm-confirm").length === 1, "one request, one confirm");
     check(!rig.posts.some((p) => p.name === "arm-hold"), "no arm-hold");
     // NO ANSWER when the engine never shows it
@@ -156,17 +162,16 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     rig.groups[0].armed = "disarmed";
     // refusal line
     rig.refuse["arm-request"] = "flamesafe has not reported in the last second, so its real armed state is not known. Nothing can arm from here until it does.";
-    await A.page.tap('#main .card:not(.all) [data-act="arm"]:not([disabled]) >> nth=0'); await sleep(300);
+    await A.page.tap('#main .tile[data-act="arm"]:not([disabled]) >> nth=0'); await sleep(300);
     check(await A.page.isVisible("#sheet .ln"), "refusal line shown");
     await A.page.screenshot({path: path.join(SHOTS, "refusal.png")});
     const lh = await A.page.evaluate(() => document.querySelector("#sheet .ln").getBoundingClientRect().height);
     check(lh <= 3 * 1.35 * 15 + 26, "refusal at most about three lines: " + lh);
-    const rr = await rect(A.page, firstArm);
     await A.page.tap("#sheet .ln"); await sleep(200);
-    check(await A.page.isVisible("#sheet"), "a line is not dismissed by a tap in its first second");
+    check(await barOn(A.page), "a line is not dismissed by a tap in its first second");
     await sleep(1000);
     await A.page.tap("#sheet .ln"); await sleep(200);
-    check(!(await A.page.isVisible("#sheet")), "refusal dismissed by a tap");
+    check(!(await barOn(A.page)), "refusal dismissed by a tap");
     delete rig.refuse["arm-request"];
     await A.close();
   }
@@ -180,16 +185,18 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     await sleep(6000);
     check(rig.groups.every((g) => g.armed === "armed"), "ARM ALL armed each group through request and confirm");
     check(rig.posts.filter((p) => p.name === "arm-request").length === 3 && rig.posts.filter((p) => p.name === "arm-confirm").length === 3, "ARM ALL: three requests, three confirms");
-    // lock a machine, group, unlock
+    // lock a machine, group, unlock: the LOCKOUT section is the SERVICE tab's first
+    await tab(A.page, "service"); await sleep(400);
     await A.page.tap('[data-act="open"] >> nth=0'); await sleep(200);
     await A.page.tap('[data-act="lock-m"] >> nth=0'); await sleep(900);
     check(rig.locked.size === 1 && (await btnText(A.page, '[data-act="lock-m"] >> nth=0')) === "LOCKED", "machine lock shows after status");
-    await A.page.screenshot({path: path.join(SHOTS, "tab-arm-open.png")});
+    await A.page.screenshot({path: path.join(SHOTS, "tab-service-lockout-open.png")});
     await A.page.tap('[data-act="lock-m"] >> nth=0'); await sleep(450);
     await A.page.tap('#sheet [data-act="ok"]'); await sleep(900);
     check(rig.locked.size === 0 && rig.posts.some((p) => p.name === "lock" && p.body.on === false && p.body.confirmed === true), "unlock goes through confirm bar with confirmed:true");
+    await tab(A.page, "arm");
     rig.flamesStale = true; await sleep(700);
-    check((await btnText(A.page, firstArm)) === "UNKNOWN" && await A.page.locator(firstArm).first().isDisabled(), "stale flamesafe: UNKNOWN and ARM disabled");
+    check((await stOf(A.page, G1)) === "UNKNOWN" && (await A.page.locator(G1).getAttribute("data-act")) === "dis" && !(await A.page.locator('#main [data-act="arm"]').count()), "stale flamesafe: UNKNOWN, and a tap disarms, never arms");
     await A.page.screenshot({path: path.join(SHOTS, "flames-unknown.png")});
     await A.close();
   }
@@ -200,12 +207,14 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
       const tag = `rig ${JSON.stringify(o)} ${sz.join("x")}`;
       for (const t of ["show", "arm", "haze", "service"]) {
         await tab(A.page, t);
-        if (t === "arm") for (const k of ["flame", "haze", "laser"]) {
-          await A.page.click(`[data-act="kind"][data-n="${k}"]`); await sleep(120);
-          if (k === "flame") { const n = await A.page.locator('[data-act="open"]').count(); for (let i = 0; i < Math.min(n, 2); i++) await A.page.locator('[data-act="open"]').nth(i).click(); await sleep(120); }
-          await geometry(A.page, `${tag} arm/${k}`);
-          if (sz[0] === 320 && o.long && o.groups === 8 && o.machines === 20 && k === "flame") await A.page.screenshot({path: path.join(SHOTS, "long-names-320.png")});
-        } else await geometry(A.page, `${tag} ${t}`);
+        if (t === "service") { const n = await A.page.locator('[data-act="open"]').count(); for (let i = 0; i < Math.min(n, 2); i++) await A.page.locator('[data-act="open"]').nth(i).click(); await sleep(120); }
+        await geometry(A.page, `${tag} ${t}`);
+        if (t === "arm" && sz[0] === 320 && o.long && o.groups === 8 && o.machines === 20) await A.page.screenshot({path: path.join(SHOTS, "long-names-320.png")});
+        if (t === "arm") {
+          // a long name never changes a tile's size: every tile is the same size as the others in its grid
+          const sizes = await A.page.evaluate(() => [...new Set([...document.querySelectorAll("#main .tile")].map((b) => { const r = b.getBoundingClientRect(); return Math.round(r.width) + "x" + Math.round(r.height); }))]);
+          check(sizes.length === 1, `${tag} arm: all tiles one size ${sizes}`);
+        }
       }
       check(A.errs.length === 0, `${tag}: page errors ${A.errs}`);
       await A.close();
@@ -297,9 +306,10 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
   // review fixes (phone-page-fixes): one regression check per finding
   // =====================================================================
   const vis = (page, state) => page.evaluate((st) => { Object.defineProperty(document, "visibilityState", {configurable: true, get: () => st}); document.dispatchEvent(new Event("visibilitychange")); }, state);
-  const barText = async (page) => ((await page.isVisible("#sheet")) ? (await page.textContent("#sheet")).trim() : "(none)");
+  const barText = async (page) => ((await barOn(page)) ? (await page.textContent("#sheet")).trim() : "(none)");
   check(!/KEYMAP|function gone\(|runWatch/.test(src), "dead code removed");
   check(!/\(\?<[=!]|\.at\(|replaceAll|structuredClone|Object\.hasOwn|static\s*\{/.test(src), "nothing newer than iOS Safari 15");
+  check(!/barUp|BLK|id="blk"|\$\("blk"\)|\.up\b|UI\.kind|arm-lgroup|dis-lgroup/.test(src), "the old Confirm placement, the blocker and the kind switch are gone");
 
   // ---- P0-1 ARM ALL stops when a group it armed is disarmed from outside; P0-4 hidden stops it; P0-6a the green line expires
   {
@@ -356,7 +366,7 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     await A.page.tap('#sheet [data-act="ok"]'); await sleep(2600);
     check(/^ARMED 2 OF 2$/.test(await barText(A.page)), "P0-6a ARMED 2 OF 2 line shown: " + await barText(A.page));
     await sleep(4500);
-    check(!(await A.page.isVisible("#sheet")), "P0-6a the green line expires");
+    check(!(await barOn(A.page)), "P0-6a the green line expires");
     await A.close();
   }
 
@@ -366,7 +376,6 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     const A = await open(browser, [390, 664], rig);
     await tab(A.page, "arm");
     await A.page.tap('[data-act="arm"] >> nth=0'); await sleep(300);          // flame Group 1, reply 1.8 s away
-    await A.page.tap('[data-act="kind"][data-n="haze"]'); await sleep(150);
     await A.page.tap('[data-act="arm-haze"] >> nth=0'); await sleep(400);
     check(/ARM HAZER 1/.test(await barText(A.page)), "P0-2 haze bar shown: " + await barText(A.page));
     await sleep(2000);
@@ -468,11 +477,11 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     const took = rig.posts.some((p) => /arm/.test(p.name));
     if (!took) { await A.page.touchscreen.tap(pt.x, pt.y); }
     await sleep(100);
-    const under = await A.page.evaluate((p) => { const e = document.elementFromPoint(p.x, p.y); return e && e.id; }, pt);
-    check(under === "blk", "P1-4 an inert blocker holds the spot right after Confirm: " + under);
-    await sleep(900);
-    const under2 = await A.page.evaluate((p) => { const e = document.elementFromPoint(p.x, p.y); return e && e.id; }, pt);
-    check(under2 !== "blk", "P1-4 the blocker is gone after about 600 ms");
+    await sleep(100);
+    // nothing is under the strip, so a second tap on the spot lands on the strip's own line (ARMING ...), which ignores taps in its first second
+    const under = await A.page.evaluate((p) => { const e = document.elementFromPoint(p.x, p.y), b = e && e.closest("button"); return [e && e.id, b ? b.dataset.act : ""]; }, pt);
+    check(under[1] === "line" || (under[0] === "sheet" && under[1] === ""), "P1-4 the spot of a closed Confirm is the strip's line or empty strip: " + under);
+    if (under[1] === "line") { await A.page.touchscreen.tap(pt.x, pt.y); await sleep(100); check(await barOn(A.page), "P1-4 a tap on the line in its first second dismisses nothing"); }
     await A.close();
   }
 
@@ -486,12 +495,11 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     check(s.hero === "NO CONTACT" && s.clk === "--:--" && s.big === "--:--" && s.pill === "UNKNOWN" && s.word === "NO CONTACT", "P0-5 show state unknown: " + JSON.stringify(s));
     check(s.hold === false, "P1-9 Hold stays enabled with no contact");
     await tab(A.page, "arm");
-    const seg = await A.page.evaluate(() => [...document.querySelectorAll('#main .card .seg button')].map((b) => b.textContent.replace(/\s+/g, "") + (b.disabled ? "(off)" : "")));
-    check(seg.every((t) => /^(UNKNOWN\(off\)|DISARM|LOCKED\(off\)|UNKNOWN)$/.test(t) || /DISARM$/.test(t) || /UNKNOWN/.test(t)) && !seg.some((t) => /^(ARMED|SAFE|ARM|LOCKOUT|WAITING)/.test(t)), "P0-5 flame segments UNKNOWN: " + seg.slice(0, 8).join(","));
-    check(!(await A.page.locator('#main .card:not(.all) [data-act="dis"]').first().isDisabled()), "P0-5 per-group DISARM still live");
-    check(/FLAME\?/.test(await A.page.textContent("#main > .seg")) && /HAZE\?/.test(await A.page.textContent("#main > .seg")), "P0-5 counts read ?: " + await A.page.textContent("#main > .seg"));
-    await A.page.click('[data-act="kind"][data-n="haze"]'); await sleep(150);
-    check(!/ARMED|SAFE/.test(await A.page.textContent("#main")), "P0-5 hazers unknown");
+    const sts = await A.page.evaluate(() => [...document.querySelectorAll('#main .tile .st')].map((b) => b.textContent.trim()));
+    check(sts.length === 6 && sts.every((t) => t === "UNKNOWN"), "P0-5 every group, hazer and the lasers read UNKNOWN: " + sts.join(","));
+    check(!(await A.page.locator('#main [data-act="arm"], #main [data-act="arm-haze"], #main [data-act="arm-all-laser"]').count()), "P0-5 no tile can arm");
+    check(!(await A.page.locator('#main .tile[data-act="dis"]').first().isDisabled()) && !(await A.page.locator('#main .tile[data-act="dis-haze"]').first().isDisabled()) && !(await A.page.locator('#main .tile[data-act="dis-all-laser"]').first().isDisabled()), "P0-5 every tile's DISARM still live");
+    check(!/ARMED|SAFE|WAITING/.test(await A.page.textContent("#main")), "P0-5 nothing says ARMED, SAFE or WAITING");
     await A.close();
   }
   // ---- P1-6 a captive portal's page is no answer
@@ -588,7 +596,7 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     await A.page.tap('[data-act="hold"]');
     await A.page.tap('[data-act="stop"]'); await sleep(250); await A.page.tap('[data-act="stop"]');
     const lines = new Set();
-    for (let i = 0; i < 62; i++) { if (await A.page.isVisible("#sheet")) lines.add((await A.page.textContent("#sheet")).trim()); await sleep(200); }
+    for (let i = 0; i < 62; i++) { if (await barOn(A.page)) lines.add((await A.page.textContent("#sheet")).trim()); await sleep(200); }
     check(lines.has("HOLD NO ANSWER") || lines.has("STOP NO ANSWER"), "P1-5 NO ANSWER lines (it may have landed, so never NOT SENT): " + [...lines].join("|"));
     check((await A.page.textContent('[data-act="stop"]')).indexOf("NO ANSWER") >= 0 || (await A.page.textContent('[data-act="hold"]')).indexOf("NO ANSWER") >= 0 || lines.size >= 1, "2nd P1-2 the give-up is said");
     const stops = rig.posts.filter((p) => p.name === "stop");
@@ -679,10 +687,12 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     rig.posts.length = 0;
     await A.page.touchscreen.tap(pt.x, pt.y); await sleep(1000);
     const okb = await A.page.locator('#sheet [data-act="ok"]').boundingBox();
-    const mw = await A.page.locator("#mainw").boundingBox();
-    check(okb && ((pt.y > mw.y + mw.height / 2) === (okb.y < mw.y + mw.height / 2)) && Math.abs(okb.y + okb.height / 2 - pt.y) > 56, "5th the Confirm bar is on the half of the panel away from the opening touch: " + JSON.stringify([pt, okb]));
+    const mw = await A.page.locator("#mainw").boundingBox(), sb = await A.page.locator("#sheet").boundingBox();
+    check(okb && okb.y >= sb.y && okb.y + okb.height <= sb.y + sb.height + 1 && sb.y + sb.height <= mw.y + 1 && pt.y > mw.y, "the Confirm is in the strip above the panel, never under the opening touch: " + JSON.stringify([pt, okb, sb, mw]));
     await A.page.touchscreen.tap(pt.x, pt.y); await sleep(600);
-    check(!rig.posts.some((p) => p.name === "arm-confirm") && !rig.groups.some((g) => g.armed === "armed"), "3rd P0-2 the same spot tapped again 1 s later arms nothing");
+    check(!rig.posts.some((p) => p.name === "arm-confirm") && !rig.groups.some((g) => g.armed === "armed"), "3rd P0-2 the same ARM tile tapped again 1 s later arms nothing");
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(1000); await A.page.touchscreen.tap(pt.x, pt.y); await sleep(1000); await A.page.touchscreen.tap(pt.x, pt.y); await sleep(600);
+    check(!rig.posts.some((p) => p.name === "arm-confirm") && !rig.groups.some((g) => g.armed === "armed"), "a repeat tap on an ARM tile never confirms, however often");
     // P1-4: after Stop gives up, a tap on it reads TAP AGAIN, never still NO ANSWER
     await tab(A.page, "show");
     rig.ignore.add("stop");
@@ -707,7 +717,9 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     await down("#master"); await sleep(600);
     check(rig.posts.some((p) => p.name === "master-disarm"), "4th P0-1 the master DISARM goes on the touch itself, with no click");
     await tab(A.page, "arm"); await sleep(200);
-    check(await A.page.isVisible('[data-act="stop"]') && await A.page.isVisible('[data-act="hold"]'), "4th P1-5 Stop and Hold are on every tab");
+    check(!(await A.page.isVisible('[data-act="stop"]')) && !(await A.page.isVisible('[data-act="hold"]')) && await A.page.isVisible("#master"), "START, HOLD and STOP are on the SHOW tab only; the master DISARM is on every tab");
+    await tab(A.page, "show"); await sleep(200);
+    check(await A.page.isVisible('[data-act="stop"]') && await A.page.isVisible('[data-act="hold"]') && await A.page.isVisible('[data-act="go"]'), "START, HOLD and STOP are on the SHOW tab");
     await down('[data-act="hold"]', true); await sleep(400);
     check(!rig.posts.some((p) => p.name === "hold"), "5th a touch that starts on Hold and comes up elsewhere (a swipe, a scroll start) does nothing");
     await down('[data-act="hold"]'); await sleep(500);
@@ -726,22 +738,22 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     const rig = makeRig({groups: 3, machines: 1}); rig.groups[1].armed = "armed";
     const A = await open(browser, [390, 844], rig);
     await tab(A.page, "arm");
-    // P0-1: CONFIRM is in the left third, never above HOLD or STOP; a touch aimed at STOP that lands high cancels
+    // P0-1: the Confirm is in the strip above the panel: CANCEL a third, CONFIRM two thirds, and nothing is under it
     await A.page.tap('[data-act="arm"] >> nth=0'); await sleep(900);
-    const ok = await A.page.locator('#sheet [data-act="ok"]').boundingBox();
-    const hold = await A.page.locator('[data-act="hold"]').boundingBox(), stop = await A.page.locator('[data-act="stop"]').boundingBox();
-    check(ok.x + ok.width <= hold.x + 1 && hold.y - (ok.y + ok.height) >= 60, "5th P0-1 CONFIRM is left of HOLD and STOP and 60 px or more above the row: " + JSON.stringify([ok, hold]));
+    const ok = await A.page.locator('#sheet [data-act="ok"]').boundingBox(), no = await A.page.locator('#sheet [data-act="no"]').boundingBox();
+    check(no.x < ok.x && Math.abs(ok.width / no.width - 2) < 0.2 && ok.height >= 56 && no.height >= 56, "CANCEL on the left a third, CONFIRM on the right two thirds, both 56 px or taller: " + JSON.stringify([no, ok]));
     rig.posts.length = 0;
-    await A.page.touchscreen.tap(stop.x + stop.width / 2, stop.y - 47); await sleep(500);
-    check(!rig.posts.some((p) => p.name === "arm-confirm") && !rig.groups.some((g, i) => i !== 1 && g.armed === "armed"), "5th P0-1 a Stop touch landing 47 px high arms nothing: " + rig.posts.map((p) => p.name).join(","));
+    await A.page.touchscreen.tap(60, 20); await sleep(300);
+    await tab(A.page, "show"); await sleep(300);
     // P1-1/2: one long press on STOP is one press; two quick taps are one
     await A.page.evaluate(() => { const b = document.querySelector('[data-act="stop"]'), r = b.getBoundingClientRect();
       const o = {bubbles: true, cancelable: true, clientX: r.x + 20, clientY: r.y + 20, pointerType: "touch", pointerId: 9, button: 0};
       b.dispatchEvent(new PointerEvent("pointerdown", o)); setTimeout(() => { b.dispatchEvent(new PointerEvent("pointerup", o)); b.dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 1})); }, 1700); });
     await sleep(2300);
     check(!rig.posts.some((p) => p.name === "stop"), "5th P1-1 one touch held 1.7 s on STOP is one press, not a Stop");
-    // P1-4: a row's DISARM goes with no click (a resting finger)
-    await A.page.evaluate(() => { const b = document.querySelectorAll('#main .card:not(.all) [data-act="dis"]')[1], r = b.getBoundingClientRect();
+    // P1-4: a tile's DISARM goes with no click (a resting finger)
+    await tab(A.page, "arm"); await sleep(300);
+    await A.page.evaluate(() => { const b = document.querySelector('#main .tile[data-act="dis"]'), r = b.getBoundingClientRect();
       const o = {bubbles: true, cancelable: true, clientX: r.x + 20, clientY: r.y + 20, pointerType: "touch", pointerId: 11, button: 0};
       b.dispatchEvent(new PointerEvent("pointerdown", o)); b.dispatchEvent(new PointerEvent("pointerup", o)); });
     await sleep(700);
@@ -779,11 +791,256 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     rig.posts.length = 0;
     await A.page.tap('[data-act="run-stop"] >> nth=0'); await sleep(900);
     check(!(await A.page.evaluate(() => !!(BAR && BAR.kind === "confirm"))), "6th P1-1 a hazer STOP opens no RUN Confirm: " + await A.page.evaluate(() => BAR && BAR.what));
-    // P1-2: the bar's words are two lines at most, and CONFIRM is 60 px or more clear of the row
-    const fit = await A.page.evaluate(() => { ask("START WITHOUT VIDEO, AUDIO, LASERS, NETWORK, FLAME NODE, BEYOND, MADMAPPER, PIXELS, HAZERS AND EVERYTHING ELSE THAT COULD FAIL", "amber", 300, 8000, () => {}, () => {});
-      const w = document.querySelector("#sheet .what").getBoundingClientRect(), o = document.querySelector('#sheet [data-act="ok"]').getBoundingClientRect(), t = document.getElementById("tx").getBoundingClientRect();
-      return {h: w.height, gap: t.top - o.bottom}; });
-    check(fit.h <= 2 * 1.4 * 17 + 4 && fit.gap >= 60, "6th P1-2 the bar's words are two lines at most and CONFIRM is clear of the row: " + JSON.stringify(fit));
+    // P1-2: the bar's words are one line, however long, and CONFIRM stays whole
+    const fit = await A.page.evaluate(() => { ask("START WITHOUT VIDEO, AUDIO, LASERS, NETWORK, FLAME NODE, BEYOND, MADMAPPER, PIXELS, HAZERS AND EVERYTHING ELSE THAT COULD FAIL", "amber", 300, 8000, () => {}, () => {}); renderAll();
+      const w = document.querySelector("#sheet .what").getBoundingClientRect(), o = document.querySelector('#sheet [data-act="ok"]').getBoundingClientRect(), sh = document.getElementById("sheet").getBoundingClientRect();
+      return {h: w.height, inside: o.top >= sh.top && o.bottom <= sh.bottom}; });
+    check(fit.h <= 1.25 * 16 + 2 && fit.inside, "6th P1-2 the bar's words are one line and CONFIRM is whole in the strip: " + JSON.stringify(fit));
+    await A.close();
+  }
+  // =====================================================================
+  // owner's changes (2026-11-29): one-screen ARM grid, one fixed Confirm strip, CONFIRM fits, transport on SHOW only
+  // =====================================================================
+  const realRig = (o) => makeRig(Object.assign({groups: 4, machines: 3, hazers: 4, lasers: 4}, o || {}));
+  const mixed = (rig) => { rig.groups[1].armed = "armed"; rig.groups[2].armed = "held"; rig.hazers[0].armed = true; rig.lasers[0].armed = true; rig.lasers[1].armed = true; };
+
+  // ---- 1. the ARM tab is one screen: the real rig's 13 tiles, no scrolling, tiles whole and 44 px or more
+  for (const sz of [[390, 664], [390, 844], [375, 548], [360, 740], [320, 568]]) {
+    const rig = realRig(); mixed(rig);
+    const A = await open(browser, sz, rig);
+    await tab(A.page, "arm"); await sleep(400);
+    const g = await A.page.evaluate(() => {
+      const m = document.getElementById("main"), mw = m.getBoundingClientRect(), tiles = [...document.querySelectorAll("#main .tile")];
+      return {sh: m.scrollHeight, ch: m.clientHeight, n: tiles.length,
+        out: tiles.filter((t) => { const r = t.getBoundingClientRect(); return r.top < mw.top - 0.5 || r.bottom > mw.bottom + 0.5 || r.left < -0.5 || r.right > innerWidth + 0.5; }).length,
+        small: Math.min(...tiles.map((t) => t.getBoundingClientRect().height)), names: tiles.map((t) => t.querySelector(".nm").textContent)};
+    });
+    const tag = sz.join("x");
+    check(g.n === 13, `${tag} ARM: 13 tiles for 4 groups, 4 lasers, 4 hazers: ${g.n}`);
+    check(g.sh <= g.ch && g.out === 0 && g.small >= 44, `${tag} ARM: the panel does not scroll (${g.sh} <= ${g.ch}), every tile is whole inside it, smallest ${g.small} px`);
+    if (sz[0] === 390) check(g.names.join("|") === "Group 1|Group 2|Group 3|Group 4|LASERS|ARM ALL FLAMES|DISARM FLAMES|Hazer 1|Hazer 2|Hazer 3|Hazer 4|ARM ALL HAZERS|HAZERS OFF", "tile order: groups, LASERS, ARM ALL FLAMES, DISARM FLAMES, hazers, ARM ALL HAZERS, HAZERS OFF: " + g.names.join("|"));
+    await geometry(A.page, `${tag} real rig ARM`);
+    const words = await A.page.evaluate(() => [...document.querySelectorAll("#main .tile")].filter((t) => t.querySelector(".st")).map((t) => t.querySelector(".nm").textContent + " " + t.querySelector(".st").textContent));
+    if (sz[0] === 390) check(words.join("|") === "Group 1 SAFE|Group 2 ARMED|Group 3 WAITING|Group 4 SAFE|LASERS 2/4|Hazer 1 ARMED|Hazer 2 SAFE|Hazer 3 SAFE|Hazer 4 SAFE", "tile words: name, then ARMED, SAFE, WAITING or n/N: " + words.join("|"));
+    if (sz[0] === 390) await A.page.screenshot({path: path.join(SHOTS, `arm-grid-${sz.join("x")}.png`)});
+    await A.close();
+  }
+  // a rig with more tiles than 44 px rows can hold: the panel scrolls as the fallback, tiles stay 44 px or more and one size
+  {
+    const rig = realRig({groups: 8, hazers: 12, lasers: 8, long: true});
+    const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm"); await sleep(400);
+    const g = await A.page.evaluate(() => { const m = document.getElementById("main"), ts = [...document.querySelectorAll("#main .tile")]; return {sc: m.scrollHeight > m.clientHeight, small: Math.min(...ts.map((t) => t.getBoundingClientRect().height)), sizes: new Set(ts.map((t) => { const r = t.getBoundingClientRect(); return Math.round(r.width) + "x" + Math.round(r.height); })).size, n: ts.length}; });
+    check(g.sc && g.small >= 44 && g.sizes === 1 && g.n === 25, "too many tiles: the panel scrolls, tiles stay 44 px or more and one size: " + JSON.stringify(g));
+    await A.close();
+  }
+  // a long name, two lines at most with an ellipsis, never changes a tile's size
+  {
+    const rig = realRig({long: true}); const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm"); await sleep(400);
+    const g = await A.page.evaluate(() => ({nm: [...document.querySelectorAll("#main .tile .nm")].map((e) => { const l = parseFloat(getComputedStyle(e).lineHeight); return Math.round(e.getBoundingClientRect().height / l); }), sizes: new Set([...document.querySelectorAll("#main .tile")].map((t) => { const r = t.getBoundingClientRect(); return Math.round(r.width) + "x" + Math.round(r.height); })).size, clamp: getComputedStyle(document.querySelector("#main .tile .nm")).webkitLineClamp}));
+    check(g.sizes === 1 && Math.max(...g.nm) <= 2 && g.clamp === "2", "40 character names: two lines at most, every tile one size: " + JSON.stringify(g));
+    await A.close();
+  }
+
+  // ---- 1b. tile positions never change with state: a group armed from outside, the link dropped
+  {
+    const rig = realRig(); const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm"); await sleep(400);
+    const p0 = await tileRects(A.page);
+    rig.groups[0].armed = "armed"; rig.hazers[1].armed = true; rig.lasers[2].armed = true; await sleep(700);
+    const p1 = await tileRects(A.page);
+    rig.groups[2].armed = "held"; rig.locked.add("m3_0"); rig.locked.add("m3_1"); rig.locked.add("m3_2"); await sleep(700);
+    const p2 = await tileRects(A.page);
+    check((await stOf(A.page, G1)) === "ARMED" && (await stOf(A.page, tileOf("Group 4"))) === "LOCKED", "(set up: states changed from outside, a group locked out)");
+    rig.statusDead = true; await sleep(6800);
+    const p3 = await tileRects(A.page);
+    check((await stOf(A.page, G1)) === "UNKNOWN", "(set up: no contact)");
+    rig.statusDead = false; rig.groups.forEach((g) => (g.armed = "disarmed")); await sleep(2800);
+    const p4 = await tileRects(A.page);
+    check(p0 === p1 && p1 === p2 && p2 === p3 && p3 === p4, "every tile keeps its place when states change, the link drops and returns");
+    await A.close();
+  }
+
+  // ---- 2. the Confirm strip: one place, the same height on every tab, nothing moves when it opens
+  for (const sz of [[390, 664], [320, 568]]) {
+    const rig = realRig({users: false}); const A = await open(browser, sz, rig);
+    const snap = () => A.page.evaluate(() => {
+      const r = (e) => { const q = e.getBoundingClientRect(); return [q.x, q.y, q.width, q.height].map((v) => Math.round(v * 10) / 10).join(","); };
+      return {strip: r(document.getElementById("sheet")), panel: r(document.getElementById("mainw")), rest: ["top", "link", "tabs", "masterw", "tx"].map((i) => i + ":" + (document.getElementById(i).hidden ? "-" : r(document.getElementById(i)))).join("|"),
+        inner: [...document.querySelectorAll("#main button, #main .hero, #main .card")].map(r).join("|")};
+    });
+    const strips = [];
+    for (const t of ["show", "arm", "haze", "service"]) {
+      await tab(A.page, t); await sleep(400);
+      const a = await snap();
+      await A.page.evaluate(() => { ask("ARM A VERY LONG NAME THAT GOES ON AND ON", "green", 300, 8000, () => {}, () => {}); }); await sleep(150);
+      const b = await snap();
+      await A.page.evaluate(() => { line("A REFUSAL FROM THE ENGINE", "bad"); }); await sleep(150);
+      const c = await snap();
+      await A.page.evaluate(() => { BAR = null; render(); }); await sleep(150);
+      check(a.strip === b.strip && b.strip === c.strip, `${sz.join("x")} ${t}: the strip is at the same y and height with a Confirm, a line and neither: ${a.strip} ${b.strip} ${c.strip}`);
+      check(a.panel === b.panel && b.panel === c.panel && a.rest === b.rest && b.rest === c.rest && a.inner === b.inner && b.inner === c.inner, `${sz.join("x")} ${t}: nothing moves when a Confirm or a line opens`);
+      strips.push(a.strip);
+      const covered = await A.page.evaluate(() => { const s = document.getElementById("sheet").getBoundingClientRect(), m = document.getElementById("mainw").getBoundingClientRect(); return s.bottom <= m.top + 0.5; });
+      check(covered, `${sz.join("x")} ${t}: the strip is above the panel, nothing is under it`);
+    }
+    check(new Set(strips).size === 1, `${sz.join("x")}: the strip is the same on every tab: ${strips.join(" ")}`);
+    await A.close();
+  }
+
+  // ---- 3. the words CONFIRM, WAIT, NO ROOM and CANCEL fit their buttons: no clipping, no wrap
+  for (const [w, scale] of [[320, 1], [375, 1], [390, 1], [320, 1.3], [375, 1.3], [390, 1.3]]) {
+    const rig = realRig(); const A = await open(browser, [w, 664], rig, scale);
+    await tab(A.page, "arm"); await sleep(300);
+    const measure = () => A.page.evaluate(() => [...document.querySelectorAll("#sheet .btn")].map((b) => {
+      const rg = document.createRange(); rg.selectNodeContents(b); const t = rg.getBoundingClientRect(), r = b.getBoundingClientRect(), lines = rg.getClientRects().length;
+      return {txt: b.textContent, inside: t.left >= r.left - 0.5 && t.right <= r.right + 0.5 && t.top >= r.top - 0.5 && t.bottom <= r.bottom + 0.5, one: lines === 1, noclip: b.scrollWidth <= b.clientWidth + 1 && b.scrollHeight <= b.clientHeight + 1, h: r.height, w: r.width};
+    }));
+    await A.page.evaluate(() => { ask("ARM GROUP 1", "green", 300, 8000, () => {}, () => {}); }); await sleep(150);
+    const wait = await measure();
+    await sleep(900);
+    const ready = await measure();
+    await A.page.evaluate(() => { window.__fits = window.barFits; window.barFits = () => false; render(); }); await sleep(300);
+    const noroom = await measure();
+    await A.page.evaluate(() => { window.barFits = window.__fits; render(); });
+    for (const [lab, rs, want] of [["WAIT", wait, "WAIT"], ["CONFIRM", ready, "CONFIRM"], ["NO ROOM", noroom, "NO ROOM"]]) {
+      const ok = rs.find((x) => x.txt === want), no = rs.find((x) => x.txt === "CANCEL");
+      check(ok && ok.inside && ok.one && ok.noclip && ok.h >= 56, `${w}@${scale}: ${lab} is whole inside its button on one line: ${JSON.stringify(ok)}`);
+      check(no && no.inside && no.one && no.noclip && no.h >= 56, `${w}@${scale}: CANCEL (beside ${lab}) is whole inside its button on one line: ${JSON.stringify(no)}`);
+    }
+    check((await A.page.locator('#sheet [data-act="ok"]').textContent()) === "CONFIRM", `${w}@${scale}: CONFIRM is back after the NO ROOM test`);
+    await A.page.screenshot({path: path.join(SHOTS, `confirm-${w}-${scale}.png`)});
+    await A.close();
+  }
+  // NO ROOM cannot be pressed
+  {
+    const rig = realRig(); const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm"); await sleep(300);
+    rig.posts.length = 0;
+    await A.page.tap(G1); await sleep(1000);
+    await A.page.evaluate(() => { window.barFits = () => false; render(); }); await sleep(300);
+    check((await A.page.locator('#sheet [data-act="ok"]').textContent()) === "NO ROOM" && await A.page.locator('#sheet [data-act="ok"]').isDisabled(), "NO ROOM: the button says so and is disabled");
+    await A.page.evaluate(() => { ACT.ok(); }); await sleep(300);
+    check(!rig.posts.some((p) => p.name === "arm-confirm"), "NO ROOM: even a direct call confirms nothing");
+    await A.close();
+  }
+
+  // ---- 4. START, HOLD and STOP on the SHOW tab only; the master DISARM on top on every tab, with every sheet open
+  {
+    const rig = realRig({users: true}); rig.user = "Jeff"; rig.alerts.push({id: 5, kind: "x", text: "A warning", severity: "warning", ver: 1});
+    for (const sz of [[390, 664], [375, 548], [320, 454]]) {
+      const A = await open(browser, sz, rig);
+      for (const t of ["show", "arm", "haze", "service"]) {
+        await tab(A.page, t); await sleep(250);
+        const tx = await A.page.evaluate(() => ["go", "hold", "stop"].map((a) => { const b = document.querySelector(`[data-act="${a}"]`); return !!b && b.getBoundingClientRect().height > 0 && !b.closest("[hidden]"); }));
+        check(t === "show" ? tx.every(Boolean) : tx.every((x) => !x), `${sz.join("x")} ${t}: START, HOLD, STOP ${t === "show" ? "are" : "are not"} shown: ${tx}`);
+        for (const sh of ["none", "cfg", "alerts", "report"]) {
+          await A.page.evaluate((x) => { if (x === "none") SHEET = null; else { REPORT = [{name: "Group 1", state: "armed", text: ""}]; if (x === "alerts") UI.alSeen = []; SHEET = x; } render(); }, sh); await sleep(250);
+          const m = await A.page.evaluate(() => { const q = document.getElementById("master").getBoundingClientRect(), e = document.elementFromPoint(q.x + q.width / 2, q.y + q.height / 2), c = document.getElementById("cfg"), cq = c.hidden ? null : c.querySelector(".box").getBoundingClientRect();
+            const b = document.getElementById("tx").hidden ? document.getElementById("masterw") : document.getElementById("tx");
+            return {top: !!(e && e.closest("#master")), whole: q.top >= 0 && q.bottom <= innerHeight && q.height >= 44, clear: !cq || cq.bottom <= b.getBoundingClientRect().top + 1}; });
+          check(m.top && m.whole && m.clear, `${sz.join("x")} ${t} sheet ${sh}: the master DISARM is whole, on top and tappable, the sheet ends above it: ${JSON.stringify(m)}`);
+        }
+        await A.page.evaluate(() => { SHEET = null; render(); }); await sleep(100);
+      }
+      await A.close();
+    }
+  }
+  // ---- 5. the touch model on the tiles
+  {
+    const rig = realRig(); rig.groups[1].armed = "armed"; rig.hazers[0].armed = true; rig.lasers[0].armed = true;
+    const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm"); await sleep(500);
+    const ptr = (sel, id, what, off) => A.page.evaluate(([q, i, w, o]) => { const b = document.querySelector(q), r = b.getBoundingClientRect();
+      const e = {bubbles: true, cancelable: true, clientX: o ? 5 : r.x + r.width / 2, clientY: o ? 5 : r.y + r.height / 2, pointerType: "touch", pointerId: i, button: 0};
+      (o && w === "up" ? document.body : b).dispatchEvent(new PointerEvent(w === "down" ? "pointerdown" : "pointerup", e)); }, [sel, id, what, off]);
+    // a second finger rests on the screen (down, never up); another presses an ARMED tile and lifts: it disarms, no click made
+    await A.page.evaluate(() => document.getElementById("top").dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, cancelable: true, clientX: 30, clientY: 30, pointerType: "touch", pointerId: 3, button: 0})));
+    const armedTile = tileOf("Group 2");
+    check((await A.page.locator(armedTile).getAttribute("data-act")) === "dis", "an ARMED tile is a dis action");
+    rig.posts.length = 0;
+    await ptr(armedTile, 21, "down"); await ptr(armedTile, 21, "up"); await sleep(600);
+    check(rig.posts.some((p) => p.name === "group-disarm" && p.body.group === "Group 2") && !rig.posts.some((p) => /arm-request|arm-confirm/.test(p.name)), "an ARMED tile disarms on touch-up with a second finger resting, no click: " + rig.posts.map((p) => p.name));
+    // the hazer tile and the LASERS tile the same way
+    rig.posts.length = 0;
+    await ptr(tileOf("Hazer 1"), 22, "down"); await ptr(tileOf("Hazer 1"), 22, "up"); await sleep(500);
+    await ptr('#main .tile[data-act="dis-all-laser"]', 23, "down"); await ptr('#main .tile[data-act="dis-all-laser"]', 23, "up"); await sleep(600);
+    check(rig.posts.some((p) => p.name === "hazer" && p.body.on === false) && rig.posts.some((p) => p.name === "laser-arm" && p.body.on === false), "an ARMED hazer tile and the LASERS tile disarm on touch-up too: " + rig.posts.map((p) => p.name));
+    // a touch that goes down on an ARMED tile and comes up elsewhere does nothing
+    rig.groups[3].armed = "armed"; await sleep(700); rig.posts.length = 0;
+    await ptr(tileOf("Group 4"), 24, "down"); await ptr(tileOf("Group 4"), 24, "up", true); await sleep(500);
+    check(!rig.posts.some((p) => p.name === "group-disarm"), "a touch that starts on an ARMED tile and lifts elsewhere disarms nothing");
+    // a SAFE tile is an arm action: touch-up never arms or asks (only the tap's click opens the Confirm)
+    rig.posts.length = 0;
+    check((await A.page.locator(G1).getAttribute("data-act")) === "arm", "a SAFE tile is an arm action");
+    await ptr(G1, 25, "down"); await ptr(G1, 25, "up"); await sleep(500);
+    check(!rig.posts.length && !(await barOn(A.page)), "an ARM tile never acts from the touch coming up: " + rig.posts.map((p) => p.name));
+    // a tile that turns from ARM to DISARM under a finger: neither the touch-up nor the click that follows disarms it
+    await ptr(G1, 26, "down"); rig.groups[0].armed = "armed"; await sleep(800);
+    check((await A.page.locator(G1).getAttribute("data-act")) === "dis", "(set up: the tile turned to DISARM)");
+    await A.page.evaluate(() => { const b = document.querySelector('#main .tile[data-n="Group 1"]'), r = b.getBoundingClientRect(), o = {bubbles: true, cancelable: true, clientX: r.x + 20, clientY: r.y + 20, pointerType: "touch", pointerId: 26, button: 0};
+      b.dispatchEvent(new PointerEvent("pointerup", o)); b.dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 1, clientX: r.x + 20, clientY: r.y + 20})); });
+    await sleep(500);
+    check(!rig.posts.some((p) => p.name === "group-disarm"), "a tile that changes from ARM to DISARM between touch down and up does nothing: " + rig.posts.map((p) => p.name));
+    await A.close();
+  }
+  // a repeat tap on an ARM tile never confirms; an ARM tile asks, the Confirm in the strip arms
+  for (const [tile, act, post] of [[G1, "arm", "arm-confirm"], [tileOf("Hazer 1"), "arm-haze", "hazer"], ['#main .tile[data-act="arm-all-laser"]', "arm-all-laser", "laser-arm"], ['#main .tile[data-act="arm-all"]', "arm-all", "arm-confirm"]]) {
+    const rig = realRig(); const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm"); await sleep(500);
+    const b = await A.page.locator(tile).boundingBox(), pt = {x: b.x + b.width / 2, y: b.y + b.height / 2};
+    rig.posts.length = 0;
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(1100);
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(1100);
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(1100);
+    check(!rig.posts.some((p) => p.name === post) && !rig.groups.some((g) => g.armed !== "disarmed") && !rig.hazers.some((h) => h.armed) && !rig.lasers.some((l) => l.armed), `${act}: a repeat tap on the tile never confirms or arms: ` + rig.posts.map((p) => p.name));
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(1100);
+    check((await barText(A.page)).length > 0 && (await barText(A.page)) !== "(none)", `${act}: the tile asks in the strip`);
+    const ok = await A.page.locator('#sheet [data-act="ok"]').boundingBox();
+    await A.page.touchscreen.tap(ok.x + ok.width / 2, ok.y + ok.height / 2); await sleep(act === "arm-all" ? 3500 : 1500);
+    check(rig.posts.some((p) => p.name === post), `${act}: CONFIRM in the strip sends it (${post})`);
+    await A.close();
+  }
+  // a locked-out group reads LOCKED and cannot arm; a partly locked group still arms; the lock controls are on SERVICE
+  {
+    const rig = realRig(); rig.locked.add("m0_0"); rig.locked.add("m0_1"); rig.locked.add("m0_2"); rig.locked.add("m1_0");
+    const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm"); await sleep(500);
+    check((await stOf(A.page, G1)) === "LOCKED" && await A.page.locator(G1).isDisabled(), "a group whose machines are all locked out reads LOCKED and is disabled");
+    check((await stOf(A.page, tileOf("Group 2"))) === "SAFE" && !(await A.page.locator(tileOf("Group 2")).isDisabled()), "a partly locked group reads SAFE and can still be asked to arm");
+    check(!(await A.page.locator('#main [data-act="lock"], #main [data-act="lock-all"], #main [data-act="lock-m"], #main [data-act="open"]').count()), "no lockout control on the ARM tab");
+    await tab(A.page, "haze"); await sleep(300);
+    check(!(await A.page.locator('#main [data-act^="arm"], #main [data-act^="dis"], #main .tile').count()) && (await A.page.locator('#main [data-act="lv"]').count()) > 0, "the HAZE tab keeps only the level controls");
+    await tab(A.page, "service"); await sleep(500);
+    const first = await A.page.evaluate(() => [...document.querySelectorAll("#main h2")].map((h) => h.textContent));
+    check(first[0] === "LOCKOUT", "LOCKOUT is the SERVICE tab's first section: " + first.join(","));
+    rig.posts.length = 0;
+    await A.page.tap('#main [data-act="lock"][data-n="Group 3"]'); await sleep(900);
+    check(rig.posts.some((p) => p.name === "lock" && p.body.on === true) && rig.locked.size === 7, "locking a group out is one tap: " + rig.posts.map((p) => p.name));
+    rig.posts.length = 0;
+    await A.page.tap('#main [data-act="lock"][data-n="Group 3"]'); await sleep(450);
+    check(!rig.posts.some((p) => p.body.on === false) && /^UNLOCK GROUP 3/.test(await barText(A.page)), "unlocking is tap, then Confirm: " + await barText(A.page));
+    await A.page.tap('#sheet [data-act="ok"]'); await sleep(1500);
+    check(rig.posts.filter((p) => p.name === "lock" && p.body.on === false && p.body.confirmed === true).length === 3 && rig.locked.size === 4, "the Confirm unlocks the group");
+    await tab(A.page, "arm"); await sleep(400);
+    await A.page.screenshot({path: path.join(SHOTS, "arm-locked.png")});
+    await A.close();
+  }
+  // lasers: a partial state reads n/N and a tap disarms them all; none armed asks; all locked reads LOCKED; a list in error is UNKNOWN with a live disarm
+  {
+    const rig = realRig(); rig.lasers[0].armed = true; rig.lasers[1].armed = true;
+    const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm"); await sleep(500);
+    const LT = '#main .tile[data-act="dis-all-laser"]';
+    check((await stOf(A.page, LT)) === "2/4", "LASERS reads n/N when some are armed: " + await stOf(A.page, LT));
+    rig.posts.length = 0;
+    await A.page.tap(LT); await sleep(700);
+    check(rig.posts.some((p) => p.name === "laser-arm" && p.body.all === true && p.body.on === false) && !(await barOn(A.page)), "a partly armed LASERS tile disarms all, no Confirm");
+    rig.lasers.forEach((l) => (l.locked = true)); await sleep(700);
+    check((await stOf(A.page, '#main .tile[data-act="arm-all-laser"]')) === "LOCKED" && await A.page.locator('#main .tile[data-act="arm-all-laser"]').isDisabled(), "all lasers locked: LASERS reads LOCKED and is disabled");
+    rig.lasers.forEach((l) => (l.locked = false)); rig.laserBad = true; await sleep(700);
+    check((await stOf(A.page, LT)) === "UNKNOWN" && !(await A.page.locator(LT).isDisabled()), "a laser list in error: LASERS reads UNKNOWN and keeps a live disarm");
     await A.close();
   }
   await browser.close();

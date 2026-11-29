@@ -32,12 +32,12 @@ async function open(opts = {}) {
 async function view(page) {
   return page.evaluate(() => {
     const t = (s) => { const e = document.querySelector(s); return e ? e.innerText.replace(/\s+/g, " ").trim() : null; };
-    const sheet = document.getElementById("sheet"), cfg = document.getElementById("cfg");
+    const sheet = document.getElementById("sheet"), cfg = document.getElementById("cfg"), on = sheet.children.length > 0;
     return {
       top: t("#top"), link: t("#link"), hero: t(".hero"),
       transport: [...document.querySelectorAll(".transport button")].map((b) => b.innerText.replace(/\s+/g, " ") + (b.disabled ? " [disabled]" : "")),
       cont: t('[data-act="cont"]'),
-      bar: sheet.hidden ? null : sheet.innerText.replace(/\s+/g, " ").trim(),
+      bar: on ? sheet.innerText.replace(/\s+/g, " ").trim() : null,
       cfg: cfg.hidden ? null : cfg.innerText.replace(/\s+/g, " ").trim(),
       master: t("#master"),
       main: (t("#main") || "").slice(0, 520),
@@ -117,7 +117,6 @@ const signinOn = (env, name, pw) => async () => {
   await env.page.locator('#cfg [data-act="signin"]').tap();
 };
 const tabTo = (env, t) => async () => { await env.page.locator(`#tabs [data-n="${t}"]`).tap(); };
-const kindTo = (env, k) => async () => { await env.page.locator(`[data-act="kind"][data-n="${k}"]`).tap(); };
 const postFromPage = (env, route, body) => () => env.page.evaluate(async ([r, b]) => {
   const x = await fetch("/api/remote/" + r, {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: JSON.stringify(b)});
   window.__lastPost = r + " -> " + x.status + " " + (await x.text()).slice(0, 200);
@@ -141,18 +140,19 @@ FLOWS["2"] = async () => {
 };
 
 // ---------------------------------------------------------------- flow 3 (engine2, no session)
-const hz = (n) => `[data-act="arm-haze"][data-n="${n}"]`;
+// the ARM tab is one grid of tiles: a SAFE hazer tile asks to arm, an ARMED one (data-act dis-haze) disarms
+const hz = (n) => `.tile[data-act="arm-haze"][data-n="${n}"]`;
 FLOWS["3"] = async () => {
   const env = await open();
   await step(env, "loaded");
-  await step(env, "ARM tab, HAZE kind", async () => { await tabTo(env, "arm")(); await sleep(300); await kindTo(env, "haze")(); }, 500);
+  await step(env, "ARM tab (one grid of tiles)", tabTo(env, "arm"), 600);
   await step(env, "tap ARM Hazer 1", tap(env, hz("Hazer 1")), 700);
   await step(env, "tap CONFIRM", tapConfirm(env), 1800);
-  await step(env, "tap ARM ALL HAZERS", tap(env, '[data-act="arm-all-haze"]'), 700);
+  await step(env, "tap ARM ALL HAZERS", tap(env, '.tile[data-act="arm-all-haze"]'), 700);
   await step(env, "tap CONFIRM (arm all)", tapConfirm(env), 2500);
-  await step(env, "tap DISARM Hazer 2", tap(env, '[data-act="dis-haze"][data-n="Hazer 2"]'), 1500);
-  await step(env, "tap DISARM ALL HAZERS", tap(env, '[data-act="dis-all-haze"]'), 1500);
-  await step(env, "tap ARM ALL HAZERS again", tap(env, '[data-act="arm-all-haze"]'), 700);
+  await step(env, "tap the ARMED Hazer 2 tile (disarms)", tap(env, '.tile[data-act="dis-haze"][data-n="Hazer 2"]'), 1500);
+  await step(env, "tap HAZERS OFF", tap(env, '.tile[data-act="dis-all-haze"]'), 1500);
+  await step(env, "tap ARM ALL HAZERS again", tap(env, '.tile[data-act="arm-all-haze"]'), 700);
   await step(env, "tap CONFIRM", tapConfirm(env), 2500);
   await step(env, "HAZE tab", tabTo(env, "haze"), 600);
   await step(env, "ALL haze + (5)", tap(env, '.card.all [data-act="lv"][data-f="haze"][data-d="5"]'), 1500);
@@ -188,7 +188,7 @@ FLOWS["4"] = async () => {
   await step(env, "sign in Ollie, WRONG password", signinOn(env, "Ollie", "wrong-password-1"), 1200);
   await step(env, "sign in Ollie, right password", async () => { await env.page.fill("#pw", "Ollie-pw-1234"); await env.page.locator('#cfg [data-act="signin"]').tap(); }, 1500);
   await step(env, "signed in: ARM tab", tabTo(env, "arm"), 500);
-  await step(env, "tap ARM front row", tap(env, '#main .card:not(.all) [data-act="arm"]'), 700);
+  await step(env, "tap ARM front row", tap(env, '#main .tile[data-act="arm"]'), 700);
   await step(env, "tap CONFIRM", tapConfirm(env), 2500);
   await step(env, "open gear (signed-in sheet)", tap(env, "#gear"), 500);
   await step(env, "tap SIGN OUT", tap(env, '#cfg [data-act="signout"]'), 1200);
@@ -207,11 +207,11 @@ FLOWS["4"] = async () => {
 FLOWS["5"] = async () => {
   const env = await open();
   await step(env, "loaded");
-  await step(env, "ARM tab, flame: arm front row", async () => { await tabTo(env, "arm")(); await sleep(300); await env.page.locator('#main .card:not(.all) [data-act="arm"]').first().tap(); }, 700);
+  await step(env, "ARM tab: tap the first flame group tile", async () => { await tabTo(env, "arm")(); await sleep(300); await env.page.locator('#main .tile[data-act="arm"]').first().tap(); }, 700);
   await step(env, "confirm", tapConfirm(env), 2500);
-  await step(env, "HAZE kind: arm all hazers", async () => { await kindTo(env, "haze")(); await sleep(300); await env.page.locator('[data-act="arm-all-haze"]').tap(); }, 700);
+  await step(env, "tap ARM ALL HAZERS", tap(env, '.tile[data-act="arm-all-haze"]'), 700);
   await step(env, "confirm", tapConfirm(env), 2500);
-  await step(env, "LASER kind: arm all lasers", async () => { await kindTo(env, "laser")(); await sleep(300); await env.page.locator('[data-act="arm-all-laser"]').tap(); }, 700);
+  await step(env, "tap the LASERS tile", tap(env, '.tile[data-act="arm-all-laser"]'), 700);
   await step(env, "confirm", tapConfirm(env), 2500);
   await step(env, "everything armed, before master", null, 500);
   await step(env, "ONE tap on DISARM ALL (master)", tap(env, "#master"), 300);
