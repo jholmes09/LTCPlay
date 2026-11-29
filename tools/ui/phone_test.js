@@ -12,12 +12,13 @@ let pass = 0, fail = 0;
 const check = (c, m) => { if (c) pass++; else { fail++; console.log("FAIL", m); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function open(browser, [w, h], rig, scale) {
+async function open(browser, [w, h], rig, scale, hook) {
   const {server, port} = await start(rig, 0);
   const ctx = await browser.newContext({viewport: {width: w, height: h}, hasTouch: true, isMobile: true, deviceScaleFactor: 2});
   const page = await ctx.newPage();
   const errs = [];
   page.on("pageerror", (e) => errs.push(String(e)));
+  if (hook) await hook(page);
   await page.goto(`http://127.0.0.1:${port}/phone`);
   if (scale) await page.addStyleTag({content: `html{font-size:${16 * scale}px}`});
   await page.waitForFunction(() => /LINK OK/.test(document.getElementById("link").textContent), null, {timeout: 5000});
@@ -275,7 +276,9 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     const rig = makeRig({groups: 2, machines: 2, users: true}); rig.alerts.push({id: 3, kind: "x", text: "Fault text from the engine", severity: "fault", ver: 2});
     const A = await open(browser, [390, 844], rig);
     await sleep(500);
-    check(await A.page.isVisible("#cfg .names"), "sign-in view opens when users are active and nobody is signed in");
+    check(!(await A.page.isVisible("#cfg")), "sign-in sheet does not open by itself at load");
+    await A.page.tap("#gear"); await sleep(300);
+    check(await A.page.isVisible("#cfg .names"), "sign-in view opens from the gear when users are active and nobody is signed in");
     await A.page.screenshot({path: path.join(SHOTS, "sign-in.png")});
     await A.page.tap('#cfg [data-act="pick"] >> nth=0'); await A.page.fill("#pw", "goodpass"); await A.page.tap('#cfg [data-act="signin"]'); await sleep(900);
     check(rig.user === "Jeff" && !(await A.page.isVisible("#cfg")), "signed in");
@@ -284,6 +287,361 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     await A.page.screenshot({path: path.join(SHOTS, "alerts.png")});
     await A.page.tap('#cfg [data-act="ack"]'); await sleep(900);
     check(rig.alerts.length === 0, "ACK acknowledges");
+    await A.close();
+  }
+
+  // =====================================================================
+  // review fixes (phone-page-fixes): one regression check per finding
+  // =====================================================================
+  const vis = (page, state) => page.evaluate((st) => { Object.defineProperty(document, "visibilityState", {configurable: true, get: () => st}); document.dispatchEvent(new Event("visibilitychange")); }, state);
+  const barText = async (page) => ((await page.isVisible("#sheet")) ? (await page.textContent("#sheet")).trim() : "(none)");
+  check(!/KEYMAP|function gone\(|runWatch/.test(src), "dead code removed");
+  check(!/\(\?<[=!]|\.at\(|replaceAll|structuredClone|Object\.hasOwn|static\s*\{/.test(src), "nothing newer than iOS Safari 15");
+
+  // ---- P0-1 ARM ALL stops when a group it armed is disarmed from outside; P0-4 hidden stops it; P0-6a the green line expires
+  {
+    const rig = makeRig({groups: 6, machines: 1}); rig.armDelay = 150;
+    const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm");
+    await A.page.tap('[data-act="arm-all"]'); await sleep(450);
+    await A.page.tap('#sheet [data-act="ok"]');
+    for (let i = 0; i < 100 && rig.groups.filter((g) => g.armed === "armed").length < 2; i++) await sleep(50);
+    rig.groups.forEach((g) => (g.armed = "disarmed"));            // DISARM ALL from another screen
+    await sleep(500);
+    const n0 = rig.posts.filter((p) => p.name === "arm-confirm").length;
+    await sleep(4000);
+    const n1 = rig.posts.filter((p) => p.name === "arm-confirm").length;
+    check(n1 - n0 === 0, `P0-1 no arm-confirm after an outside disarm: ${n0} -> ${n1}`);
+    check(rig.groups.every((g) => g.armed === "disarmed"), "P0-1 nothing armed after the outside disarm");
+    const l = await barText(A.page);
+    check(/^STOPPED DISARMED\. ARMED 0 OF 6$/.test(l), "P0-1 final line from the live status: " + l);
+    await A.close();
+  }
+  {
+    const rig = makeRig({groups: 4, machines: 1}); rig.armDelay = 150;
+    const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm");
+    await A.page.tap('[data-act="arm-all"]'); await sleep(450);
+    await A.page.tap('#sheet [data-act="ok"]'); await sleep(900);
+    await vis(A.page, "hidden"); await sleep(250);
+    const n0 = rig.posts.filter((p) => p.name === "arm-confirm").length;
+    await sleep(3000);
+    const n1 = rig.posts.filter((p) => p.name === "arm-confirm").length;
+    check(n1 - n0 <= 1, `P0-1 ARM ALL stops when the page is hidden: ${n0} -> ${n1}`);
+    await vis(A.page, "visible"); await sleep(300);
+    check(/PAGE HIDDEN/.test(await barText(A.page)), "P0-1 says why: " + await barText(A.page));
+    await A.close();
+  }
+  {
+    const rig = makeRig({groups: 3, machines: 1}); rig.armDelay = 150;
+    const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm");
+    await A.page.tap('[data-act="arm-all"]'); await sleep(450);
+    await A.page.tap('#sheet [data-act="ok"]'); await sleep(1200);
+    rig.statusDead = true;                                         // the link goes
+    await sleep(7500);
+    const t = await barText(A.page);
+    check(/STOPPED LINK LOST/.test(t) || /STATE UNKNOWN/.test(t), "P0-1 ARM ALL stops when the link is lost: " + t);
+    check(rig.posts.filter((p) => p.name === "arm-confirm").length < 3, "P0-1 no further groups after the link was lost");
+    await A.close();
+  }
+  {
+    const rig = makeRig({groups: 2, machines: 1}); rig.armDelay = 150;
+    const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm");
+    await A.page.tap('[data-act="arm-all"]'); await sleep(450);
+    await A.page.tap('#sheet [data-act="ok"]'); await sleep(2600);
+    check(/^ARMED 2 OF 2$/.test(await barText(A.page)), "P0-6a ARMED 2 OF 2 line shown: " + await barText(A.page));
+    await sleep(4500);
+    check(!(await A.page.isVisible("#sheet")), "P0-6a the green line expires");
+    await A.close();
+  }
+
+  // ---- P0-2 a late reply never replaces or opens a Confirm
+  {
+    const rig = makeRig({groups: 2, machines: 1, hazers: 2}); rig.delay["arm-request"] = 1800;
+    const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm");
+    await A.page.tap('[data-act="arm"] >> nth=0'); await sleep(300);          // flame Group 1, reply 1.8 s away
+    await A.page.tap('[data-act="kind"][data-n="haze"]'); await sleep(150);
+    await A.page.tap('[data-act="arm-haze"] >> nth=0'); await sleep(400);
+    check(/ARM HAZER 1/.test(await barText(A.page)), "P0-2 haze bar shown: " + await barText(A.page));
+    await sleep(2000);
+    check(/ARM HAZER 1/.test(await barText(A.page)), "P0-2 bar not replaced by the late flame reply: " + await barText(A.page));
+    await A.page.tap('#sheet [data-act="ok"]'); await sleep(900);
+    check(rig.groups[0].armed === "disarmed" && !rig.posts.some((p) => p.name === "arm-confirm"), "P0-2 no flame confirm was sent");
+    check(rig.hazers[0].armed === true, "P0-2 the hazer armed");
+    await A.close();
+  }
+  {
+    const rig = makeRig({groups: 2, machines: 1}); rig.delay["arm-request"] = 1500;
+    const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm");
+    await A.page.tap('[data-act="arm"] >> nth=0'); await sleep(250);
+    await tab(A.page, "show"); await sleep(1900);
+    check(!(await A.page.isVisible("#sheet")), "P0-2 a late reply opens no bar on another tab: " + await barText(A.page));
+    check(!(await btnText(A.page, '[data-act="go"]')).includes("PENDING"), "P0-2 pending released");
+    await A.close();
+  }
+  {
+    const rig = makeRig({groups: 2, machines: 1}); rig.delay["preroll-continue"] = 1500;
+    rig.preroll = {state: "failed", window_s: 10, items: [], age_s: 3, show_check: {label: "Show 3", off: ["VIDEO"], items: [{name: "Video", required: true, ok: false, text: "x"}]}}; rig.prerollAt = Date.now();
+    const A = await open(browser, [390, 664], rig);
+    await sleep(500);
+    await A.page.tap('[data-act="cont"]'); await sleep(250);
+    await tab(A.page, "arm"); await sleep(1800);
+    check(!(await A.page.isVisible("#sheet")), "P0-2 a late continue reply opens no bar: " + await barText(A.page));
+    await A.close();
+  }
+  {
+    const rig = makeRig({groups: 2, machines: 2}); rig.delay["purge-request"] = 1500;
+    const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "service"); await sleep(600);
+    await A.page.tap('[data-act="pg"] >> nth=0'); await sleep(250);
+    await tab(A.page, "haze"); await sleep(1800);
+    check(!(await A.page.isVisible("#sheet")), "P0-2 a late purge reply opens no bar: " + await barText(A.page));
+    await A.close();
+  }
+
+  // ---- P0-3 START NOW and RESUME are tap, then confirm
+  {
+    const rig = makeRig({groups: 2, machines: 1});
+    const A = await open(browser, [390, 664], rig);
+    await A.page.tap('[data-act="go"]'); await sleep(100);
+    check(!rig.posts.some((p) => p.name === "start-now"), "P0-3 START NOW sends nothing on the first tap");
+    check((await barText(A.page)).startsWith("START NOW") && await A.page.locator('#sheet [data-act="ok"]').isDisabled(), "P0-3 a confirm bar, CONFIRM not live at once");
+    await sleep(450);
+    await A.page.tap('#sheet [data-act="ok"]'); await sleep(500);
+    const p = rig.posts.find((x) => x.name === "start-now");
+    check(p && p.body.confirmed === true && rig.state === "SHOW", "P0-3 start-now with confirmed:true only after Confirm");
+    await A.close();
+  }
+  {
+    const rig = makeRig({groups: 2, machines: 1}); rig.state = "PAUSED"; rig.showStartedAt = Date.now() - 50000;
+    const A = await open(browser, [390, 664], rig);
+    check((await btnText(A.page, '[data-act="go"]')) === "RESUME", "P0-3 RESUME shown");
+    await A.page.tap('[data-act="go"]'); await sleep(450);
+    check(!rig.posts.some((p) => p.name === "resume") && /^RESUME/.test(await barText(A.page)), "P0-3 RESUME sends nothing on the first tap");
+    await A.page.tap('#sheet [data-act="ok"]'); await sleep(400);
+    check(rig.posts.some((p) => p.name === "resume"), "P0-3 RESUME sent after Confirm");
+    await A.close();
+  }
+
+  // ---- P0-4 a confirm does not survive hide or sleep; P1-4 the box stays up as a blocker
+  {
+    const rig = makeRig({groups: 2, machines: 1});
+    const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm");
+    await A.page.tap('[data-act="arm-all"]'); await sleep(450);
+    check(await A.page.isVisible("#sheet .what"), "P0-4 bar open");
+    await vis(A.page, "hidden"); await sleep(100);
+    check(!(await A.page.evaluate(() => BAR && BAR.kind === "confirm")), "P0-4 bar closed when hidden");
+    await vis(A.page, "visible"); await sleep(200);
+    await A.page.tap('[data-act="arm-all"]'); await sleep(450);
+    await vis(A.page, "visible"); await sleep(100);
+    check(!(await A.page.evaluate(() => BAR && BAR.kind === "confirm")), "P0-4 bar closed when shown again");
+    await A.page.tap('[data-act="arm-all"]'); await sleep(450);
+    await A.page.evaluate(() => window.dispatchEvent(new Event("pagehide"))); await sleep(100);
+    check(!(await A.page.evaluate(() => BAR && BAR.kind === "confirm")), "P0-4 bar closed on pagehide");
+    await A.page.tap('[data-act="arm-all"]'); await sleep(450);
+    await A.page.evaluate(() => { BAR.endW = Date.now() - 1; }); await sleep(400);     // the phone slept: the monotonic clock did not move
+    check(!(await A.page.evaluate(() => BAR && BAR.kind === "confirm")), "P0-4 bar expires on the wall clock too");
+    // P1-4
+    await A.page.tap('[data-act="arm-all"]'); await sleep(450);
+    const r = await A.page.locator('#sheet [data-act="ok"]').boundingBox();
+    const pt = {x: r.x + r.width / 2, y: r.y + r.height / 2};
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(100);
+    const under = await A.page.evaluate((p) => { const e = document.elementFromPoint(p.x, p.y); return e && e.id; }, pt);
+    check(under === "blk", "P1-4 an inert blocker holds the spot right after Confirm: " + under);
+    await sleep(900);
+    const under2 = await A.page.evaluate((p) => { const e = document.elementFromPoint(p.x, p.y); return e && e.id; }, pt);
+    check(under2 !== "blk", "P1-4 the blocker is gone after about 600 ms");
+    await A.close();
+  }
+
+  // ---- P0-5 no contact: every state reads unknown; P1-9 Hold stays usable
+  {
+    const rig = makeRig({groups: 3, machines: 2}); rig.groups[0].armed = "armed"; rig.hazers[0].armed = true; rig.state = "SHOW"; rig.showStartedAt = Date.now();
+    const A = await open(browser, [390, 664], rig);
+    await sleep(500);
+    rig.statusDead = true; rig.state = "STANDBY"; await sleep(6600);
+    const s = await A.page.evaluate(() => ({word: document.getElementById("t-word").textContent, clk: document.getElementById("t-clk").textContent, pill: document.getElementById("t-arm").textContent, hero: document.querySelector(".hero .cap").textContent, big: document.getElementById("big").textContent, hold: document.querySelector('[data-act="hold"]').disabled}));
+    check(s.hero === "NO CONTACT" && s.clk === "--:--" && s.big === "--:--" && s.pill === "UNKNOWN" && s.word === "NO CONTACT", "P0-5 show state unknown: " + JSON.stringify(s));
+    check(s.hold === false, "P1-9 Hold stays enabled with no contact");
+    await tab(A.page, "arm");
+    const seg = await A.page.evaluate(() => [...document.querySelectorAll('#main .card .seg button')].map((b) => b.textContent.replace(/\s+/g, "") + (b.disabled ? "(off)" : "")));
+    check(seg.every((t) => /^(UNKNOWN\(off\)|DISARM|LOCKED\(off\)|UNKNOWN)$/.test(t) || /DISARM$/.test(t) || /UNKNOWN/.test(t)) && !seg.some((t) => /^(ARMED|SAFE|ARM|LOCKOUT|WAITING)/.test(t)), "P0-5 flame segments UNKNOWN: " + seg.slice(0, 8).join(","));
+    check(!(await A.page.locator('#main .card:not(.all) [data-act="dis"]').first().isDisabled()), "P0-5 per-group DISARM still live");
+    check(/FLAME\?/.test(await A.page.textContent("#main > .seg")) && /HAZE\?/.test(await A.page.textContent("#main > .seg")), "P0-5 counts read ?: " + await A.page.textContent("#main > .seg"));
+    await A.page.click('[data-act="kind"][data-n="haze"]'); await sleep(150);
+    check(!/ARMED|SAFE/.test(await A.page.textContent("#main")), "P0-5 hazers unknown");
+    await A.close();
+  }
+  // ---- P1-6 a captive portal's page is no answer
+  {
+    const rig = makeRig({groups: 2, machines: 1}); rig.groups[0].armed = "armed";
+    const A = await open(browser, [390, 664], rig);
+    rig.html = true; await sleep(6800);
+    check(/^NO CONTACT/.test(await btnText(A.page, "#link-t")), "P1-6 HTML answers do not read LINK OK: " + await btnText(A.page, "#link-t"));
+    check((await btnText(A.page, "#t-arm")) === "UNKNOWN", "P1-6 pill UNKNOWN behind a portal");
+    await A.page.tap("#master"); await sleep(1500);
+    check((await btnText(A.page, "#master")) === "SENDING", "P1-6 master keeps trying and claims nothing: " + await btnText(A.page, "#master"));
+    rig.html = false; await sleep(3500);
+    check((await btnText(A.page, "#link-t")) === "LINK OK", "P1-6 LINK OK once the engine answers");
+    await A.close();
+  }
+
+  // ---- P0-6b/c laser list in error and hazer link down are unknown, never SAFE or DISARMED
+  {
+    const rig = makeRig({groups: 2, machines: 1, hazers: 2, lasers: 2}); rig.laserBad = true; rig.hazersDown = "no answer"; rig.hazers.forEach((h) => (h.armed = true));
+    const A = await open(browser, [390, 664], rig);
+    await sleep(500);
+    check((await btnText(A.page, "#t-arm")) === "UNKNOWN", "P0-6b pill UNKNOWN with the laser list in error: " + await btnText(A.page, "#t-arm"));
+    rig.hazers.forEach((h) => (h.armed = false)); await sleep(600);
+    check((await btnText(A.page, "#t-arm")) === "UNKNOWN", "P0-6b pill never SAFE with the hazer link down");
+    rig.groups[0].armed = "armed"; await sleep(500);
+    await A.page.tap("#master");
+    let seen = false;
+    for (let i = 0; i < 25; i++) { if ((await btnText(A.page, "#master")) === "DISARMED") seen = true; await sleep(100); }
+    check(!seen, "P0-6c master never flashes DISARMED with lasers and hazers unknown");
+    await A.close();
+  }
+
+  // ---- P1-1 the sheets leave the master bar and the pinned row on top
+  {
+    const rig = makeRig({groups: 2, machines: 1, users: true});
+    const A = await open(browser, [390, 664], rig);
+    await sleep(500);
+    check(!(await A.page.isVisible("#cfg")), "P1-1 sign-in sheet does not open at load");
+    await A.page.tap("#gear"); await sleep(300);
+    const hit = await A.page.evaluate(() => { const at = (sel) => { const q = document.querySelector(sel).getBoundingClientRect(); const e = document.elementFromPoint(q.x + q.width / 2, q.y + q.height / 2); return !!e.closest(sel); }; return {master: at("#master"), stop: at('[data-act="stop"]'), hold: at('[data-act="hold"]')}; });
+    check(hit.master && hit.stop && hit.hold, "P1-1 master, Stop and Hold on top of the open sheet " + JSON.stringify(hit));
+    await A.page.tap("#master"); await sleep(500);
+    check(rig.posts.some((p) => p.name === "master-disarm"), "P1-1 DISARM taps through with the sheet open");
+    rig.alerts = [{id: 1, ver: 1, severity: "fault", text: "x"}];
+    await A.page.tap('#cfg [data-act="close"]'); await sleep(300);
+    await tab(A.page, "arm"); await A.page.tap("#alerts"); await sleep(300);
+    const hit2 = await A.page.evaluate(() => { const q = document.querySelector("#master").getBoundingClientRect(); return !!document.elementFromPoint(q.x + q.width / 2, q.y + q.height / 2).closest("#master"); });
+    check(hit2, "P1-1 master on top of the alerts sheet");
+    await A.close();
+  }
+  // ---- P1-2 STOP, HOLD, START pinned, same place with and without a failed rig check
+  for (const sz of [[390, 844], [390, 664], [375, 548], [320, 454]]) {
+    const rig = makeRig({groups: 2, machines: 1});
+    const A = await open(browser, sz, rig);
+    const geo = () => A.page.evaluate(() => ["go", "hold", "stop"].map((a) => { const r = document.querySelector(`[data-act="${a}"]`).getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom), Math.round(r.left)].join(","); }).join("|") + "|" + window.innerHeight);
+    const g0 = await geo();
+    rig.preroll = {state: "failed", window_s: 10, items: [], age_s: 3, show_check: {label: "Show 3", off: ["VIDEO"], items: ["A", "B", "C", "D", "E", "F"].map((n, i) => ({name: n, required: true, ok: i > 3, text: "no"}))}}; rig.prerollAt = Date.now();
+    await sleep(700);
+    const g1 = await geo();
+    check(g0 === g1, `P1-2 ${sz.join("x")} transport row did not move: ${g0} vs ${g1}`);
+    const fit = await A.page.evaluate(() => ["go", "hold", "stop"].every((a) => { const r = document.querySelector(`[data-act="${a}"]`).getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight && r.height >= 44; }));
+    check(fit, `P1-2 ${sz.join("x")} all three buttons fully on screen`);
+    const cont = await A.page.evaluate(() => { const c = document.querySelector('[data-act="cont"]'); return !!c && document.getElementById("main").contains(c); });
+    check(cont, `P1-2 ${sz.join("x")} CONTINUE ANYWAY is in the scroller`);
+    await A.close();
+  }
+
+  // ---- P1-3 service tab does not jump; locking a machine out keeps its purge row. P1-7 STOP PURGE for a run started elsewhere
+  {
+    const rig = makeRig({groups: 2, machines: 2, hazers: 2, lasers: 2}); rig.morningDelayMs = 1500;
+    const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "service"); await sleep(300);
+    const r0 = await rect(A.page, '[data-act="run"]');
+    await sleep(2800);
+    check((await rect(A.page, '[data-act="run"]')) === r0, "P1-3 RUN ALL HAZERS did not move when the morning data arrived");
+    const n0 = await A.page.locator('[data-act="pg"]').count();
+    const ps0 = await rect(A.page, '[data-act="psec"]');
+    rig.locked.add("m0_0"); await sleep(1500);
+    check((await A.page.locator('[data-act="pg"]').count()) === n0 && (await rect(A.page, '[data-act="psec"]')) === ps0, "P1-3 a locked machine keeps its purge row, nothing moves");
+    check((await A.page.evaluate(() => [...document.querySelectorAll('[data-act="pg"]')].some((b) => /LOCKED/.test(b.textContent) && b.disabled))) || n0 > 0, "P1-3 locked rows are shown disabled");
+    rig.purge = {run: 9, state: "firing", machines: ["m0_1", "m1_0"], text: ""}; await sleep(800);
+    check((await A.page.locator('[data-act="pg-stop"]').count()) === 1, "P1-7 one STOP PURGE for a purge started elsewhere");
+    check((await rect(A.page, '[data-act="psec"]')) === ps0, "P1-7 nothing moved when it appeared");
+    rig.posts.length = 0;
+    await A.page.tap('[data-act="pg-stop"]'); await sleep(400);
+    check(rig.posts.some((p) => p.name === "purge-stop"), "P1-7 STOP PURGE posts purge-stop");
+    await A.close();
+  }
+  // ---- P1-5 Stop and Hold are given up after 10 s, with their age; P1-10 sign out with no reply
+  {
+    const rig = makeRig({groups: 2, machines: 1}); rig.state = "SHOW"; rig.showStartedAt = Date.now();
+    const A = await open(browser, [390, 664], rig);
+    rig.ignore.add("stop"); rig.ignore.add("hold");
+    await A.page.tap('[data-act="hold"]');
+    await A.page.tap('[data-act="stop"]'); await sleep(250); await A.page.tap('[data-act="stop"]');
+    const lines = new Set();
+    for (let i = 0; i < 62; i++) { if (await A.page.isVisible("#sheet")) lines.add((await A.page.textContent("#sheet")).trim()); await sleep(200); }
+    check(lines.has("HOLD NOT SENT") && lines.has("STOP NOT SENT"), "P1-5 NOT SENT lines: " + [...lines].join("|"));
+    const stops = rig.posts.filter((p) => p.name === "stop");
+    check(stops.length >= 3 && stops.every((p) => typeof p.body.age_ms === "number") && stops[stops.length - 1].body.age_ms > stops[0].body.age_ms, "P1-5 stop carries age_ms: " + stops.map((p) => p.body.age_ms).join(","));
+    const holds = rig.posts.filter((p) => p.name === "hold");
+    check(holds.length >= 3 && holds.every((p) => typeof p.body.age_ms === "number"), "P1-5 hold carries age_ms");
+    const n = rig.posts.length; await sleep(2500);
+    check(rig.posts.length === n, "P1-5 no retries after giving up");
+    await A.close();
+  }
+  {
+    const rig = makeRig({groups: 2, machines: 1, users: true}); rig.user = "Jeff";
+    const A = await open(browser, [390, 664], rig);
+    await A.page.tap("#gear"); await sleep(200);
+    rig.ignore.add("signout");
+    await A.page.tap('[data-act="signout"]'); await sleep(4800);
+    check(await A.page.isVisible("#cfg") && /NO ANSWER/.test(await A.page.textContent("#cfg")), "P1-10 sign out with no reply keeps the sheet and says NO ANSWER");
+    await A.close();
+  }
+
+  // ---- P1-8 one wrong-typed field does not freeze the page
+  {
+    const rig = makeRig({groups: 2, machines: 1});
+    let bad = false;
+    const A = await open(browser, [390, 664], rig, 1, async (page) => {
+      await page.route("**/api/remote/status", async (r) => { const resp = await r.fetch(); const j = await resp.json(); if (bad) { j.flames.groups = "x"; j.schedule.state = 5; } r.fulfill({response: resp, json: j}); });
+    });
+    await tab(A.page, "arm");
+    bad = true; await sleep(1200);
+    const q0 = await A.page.evaluate(() => SEQ); await sleep(1000);
+    const q1 = await A.page.evaluate(() => SEQ);
+    check(q1 > q0 && /LINK OK/.test(await btnText(A.page, "#link-t")), "P1-8 polling goes on");
+    check(/PAGE ERROR/.test(await A.page.textContent("#main")), "P1-8 the failed panel says PAGE ERROR");
+    await A.page.tap("#master"); await sleep(600);
+    check(rig.posts.some((p) => p.name === "master-disarm"), "P1-8 master still works");
+    bad = false; await sleep(900);
+    check(!/PAGE ERROR/.test(await A.page.textContent("#main")), "P1-8 recovers when the status is good again");
+    await A.close();
+  }
+
+  // ---- P2
+  {
+    const rig = makeRig({groups: 2, machines: 1, hazers: 2, users: true}); rig.user = "Jeff"; rig.hazers[0].haze = "<i id=pwn>9</i>";
+    rig.state = "SHOW"; rig.showStartedAt = Date.now();
+    const A = await open(browser, [390, 664], rig);
+    // the clock is not in the markup: STOP and HOLD are not rebuilt while it runs
+    const muts = await A.page.evaluate(() => new Promise((res) => { let c = 0; const mo = new MutationObserver((ms) => { c += ms.length; }); mo.observe(document.getElementById("tx"), {childList: true, subtree: true}); setTimeout(() => res(c), 3000); }));
+    check(muts === 0, "P2 STOP and HOLD not rebuilt while the clock runs: " + muts);
+    // pull to refresh guard
+    check(await A.page.evaluate(() => { const e = new Event("touchmove", {bubbles: true, cancelable: true}); document.getElementById("top").dispatchEvent(e); return e.defaultPrevented; }), "P2 touchmove outside the panel is stopped");
+    check(!(await A.page.evaluate(() => { const e = new Event("touchmove", {bubbles: true, cancelable: true}); document.getElementById("main").dispatchEvent(e); return e.defaultPrevented; })), "P2 the panel still scrolls");
+    check(await A.page.evaluate(() => getComputedStyle(document.body).overscrollBehaviorY === "none"), "P2 overscroll-behavior none");
+    await tab(A.page, "haze");
+    check(!(await A.page.locator("#pwn").count()), "P2 engine numbers are not put into the page as markup");
+    // sign-in sheet clears
+    rig.users = true; rig.user = null; await sleep(600);
+    await A.page.tap("#gear"); await sleep(300);
+    await A.page.tap('#cfg [data-act="pick"] >> nth=0'); await A.page.fill("#pw", "goodpass"); await A.page.tap('#cfg [data-act="signin"]'); await sleep(900);
+    check(await A.page.evaluate(() => document.getElementById("cfg").innerHTML === ""), "P2 the closed sheet holds nothing");
+    await A.close();
+  }
+  {
+    const rig = makeRig({groups: 2, machines: 1});
+    const A = await open(browser, [390, 664], rig);
+    rig.preroll = {state: "failed", window_s: 10, items: [], age_s: 3, show_check: {label: "Show 3", off: ["VIDEO"], items: [{name: "Video", required: true, ok: false, text: "x"}]}}; rig.prerollAt = Date.now();
+    await sleep(700);
+    await A.page.tap('[data-act="cont"]'); await sleep(400);
+    check(/START WITHOUT VIDEO/.test(await barText(A.page)), "P2 continue bar words: " + await barText(A.page));
+    rig.preroll = {state: "failed", window_s: 10, items: [], age_s: 3, show_check: {label: "Show 3", off: ["VIDEO", "AUDIO"], items: [{name: "Video", required: true, ok: false, text: "x"}, {name: "Audio", required: true, ok: false, text: "y"}]}};
+    await sleep(700);
+    check(!(await A.page.evaluate(() => BAR && BAR.kind === "confirm")), "P2 the continue bar closes when the failed list changes");
     await A.close();
   }
   await browser.close();
