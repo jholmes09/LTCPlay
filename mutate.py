@@ -12304,6 +12304,56 @@ def build():
   "                best = max(best, self.wall() - sn / 1000.0)",
   "                pass"),
 
+ ("arm after cut: an arm delayed in flight is never refused",
+  "ltcplay/remote.py",
+  "        return ARM_AFTER_CUT if self.risk_cut_since(kinds, seen) else \"\"",
+  "        return \"\""),
+
+ ("arm after cut: only a disarm press counts, not what went off by itself",
+  "ltcplay/remote.py",
+  "                    if cur is None or was - cur:",
+  "                    if cur is None:"),
+
+ ("arm after cut: a Stop is no cut to an arm delayed in flight",
+  "ltcplay/remote.py",
+  "                if k != \"all\" and k not in kinds:",
+  "                if k not in kinds:"),
+
+ ("arm after cut: a Stop records no cut",
+  "ltcplay/remote.py",
+  "        self._risk_cut(\"all\")\n        self._halt_seq = getattr(self, \"_halt_seq\", 0) + 1",
+  "        self._halt_seq = getattr(self, \"_halt_seq\", 0) + 1"),
+
+ ("arm after cut: a disarm that found nothing armed is no cut",
+  "ltcplay/remote.py",
+  "            self._risk_cut(\"lasers\" if name == \"laser-arm\" else \"lasertest\")",
+  "            pass"),
+
+ ("arm after cut: a press on the show PC is not a look",
+  "ltcplay/remote.py",
+  "        self._risk_observe()\n        try:\n            return self._post(route, body, ctx)\n        finally:\n            self._risk_observe()",
+  "        return self._post(route, body, ctx)"),
+
+ ("arm after cut: every look is a cut, so no arm from the network is ever taken",
+  "ltcplay/remote.py",
+  "                    if cur is None or was - cur:",
+  "                    if True:"),
+
+ ("arm after cut: a Hold with nothing armed is no cut to a laser arm",
+  "ltcplay/remote.py",
+  "        m = self.morning\n        self._risk_cut(\"lasers\")\n        fn = getattr(m, \"lasers_disarm_now\", None)",
+  "        m = self.morning\n        fn = getattr(m, \"lasers_disarm_now\", None)"),
+
+ ("arm after cut: the PC's clock set back in flight lets an arm land after a disarm",
+  "ltcplay/remote.py",
+  "                    if was_off is not None and abs(off - was_off) > 0.05:",
+  "                    if False:"),
+
+ ("arm after cut: the show PC page's Stop is no cut",
+  "ltcplay/web.py",
+  "            rm._risk_cut(\"all\")",
+  "            pass"),
+
  ('master disarm: a failed step stops the steps after it',
   'ltcplay/remote.py',
   '        if mode["lasers"]:\n            step("laser-arm", {"all": True, "on": False}, "Lasers")',
