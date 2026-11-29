@@ -751,7 +751,7 @@ def engine_blockers(remote, link=None, cleaning=True, during_show=False):
     an Abort standing, the show clock playing, live flame programming
     on, its settings or lock state not
     trusted, flamesafe not holding the engine's locks, Arrange mode, a
-    purge selected or firing), a Hold, Run pressed, the flame link not
+    purge selected or firing), a Hold, a show file starting, the flame link not
     sending, and (with `cleaning`) the wave flamer cleaning running
     (cleaning.py, which asks the same rules for itself). With
     `during_show` (the Fireball page itself, Jeff 2026-10-30) a show

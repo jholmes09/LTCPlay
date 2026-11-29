@@ -974,16 +974,28 @@ class CleaningPanel:
         return 200, {"ok": True, "text": "The wave flamer cleaning is "
                                          "stopped."}
 
-    def on_abort(self, who="", screen="", what="Abort", why=None):
+    def end_for_show(self, why):
+        """A show is starting (Remote.tests_off_for_show): the Abort's
+        path, which never waits, said as `why`. The start then waits for
+        flamesafe to report the group off (Remote.purge_off_before_start).
+        The group's name when a run was live, else ""."""
+        if self._run is None:
+            return ""
+        self._abort_now(why)
+        return self.group["name"] if self.group is not None else ""
+
+    def on_abort(self, who="", screen="", what="Abort"):
         """Abort (Morning.on_abort, before the Abort's own flame disarm):
         never waits (review of #159, 4). The purge frame is dropped at once
         and the run marked aborted, so a beat or the watcher holding the
         panel's lock stops at its next look; the stop and its disarm run
         on a thread of their own, after the lock is free."""
-        if why is None:
-            why = f"{what} pressed by {who or screen or 'someone'}"
+        why = f"{what} pressed by {who or screen or 'someone'}"
         if self._run is None:
             return
+        self._abort_now(why)
+
+    def _abort_now(self, why):
         self._aborted = why
         link = self._link()
         if link is not None:
@@ -1188,7 +1200,7 @@ class CleaningPanel:
 def engine_blockers(remote, link, name, arming=None):
     """Why the engine forbids the cleaning right now, in a sentence, or "":
     the Fireball page's rules (a show live or paused, an Abort standing, a
-    Hold, Run pressed, the show clock playing, live flame programming,
+    Hold, a show file starting, the show clock playing, live flame programming,
     Arrange mode, the lock state not trusted, a purge
     selected or firing, the flame link not sending), the Fireball page
     with a channel on, arming from a screen switched off, the Stream Deck
