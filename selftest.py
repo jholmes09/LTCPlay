@@ -140227,9 +140227,40 @@ def test_arm_after_a_disarm_is_refused():
         lines = [r for r in R.svc.journal if "laser-arm" in str(
             r.get("action")) and "refused" in str(r.get("outcome"))]
         check(lines, "the refusal is in the journal")
-        st, _h, out = arm(status())
+        fresh = status()
+        tick(0.3)
+        st, _h, out = arm(fresh)
         check(st == 200 and len(armed()) == 4,
-              f"pressed on a status from after it: armed: {st} {out}")
+              f"pressed on a status from after it, 0.3 s on: armed: {st} "
+              f"{out}")
+        # A disarm that found nothing armed is still a cut: the press
+        # outranks an arm pressed before it (second review, P0-1).
+        R.m.laser_arm.disarm_all("the test", defer=False)
+        tick()
+        old = status()
+        tick()
+        R.ask("POST", "/api/remote/laser-arm", {"all": True, "on": False})
+        tick(3)
+        st, _h, out = arm(old)
+        check(st == 409 and out.get("error") == RM.ARM_AFTER_CUT and
+              out.get("code") == "arm_after_cut" and armed() == [],
+              f"a laser disarm pressed with nothing armed still refuses "
+              f"the arm pressed before it: {st} {out}")
+        # Disarmed and armed again between two looks, by presses on the
+        # show PC that poll nothing: every press is a look (P0-2).
+        old = setup()
+        R.ask("POST", "/api/remote/laser-arm", {"all": True, "on": False},
+              client=loop)
+        R.m.laser_arm.run_pending()
+        tick()
+        R.ask("POST", "/api/remote/laser-arm",
+              {"lasers": ["laser-1", "laser-2"], "on": True,
+               "confirmed": True}, client=loop)
+        tick(3)
+        st, _h, out = arm(old)
+        check(st == 409 and out.get("error") == RM.ARM_AFTER_CUT,
+              f"disarmed and armed again on the show PC between two "
+              f"statuses: the arm pressed before it is refused: {st} {out}")
         old = setup()
         R.m.laser_arm.disarm_all("the watch", defer=False)
         tick(3)
@@ -140245,12 +140276,37 @@ def test_arm_after_a_disarm_is_refused():
               f"Deck's `seen` is its own press time): {st} {out}")
         # A status served while lasers were still armed, then a Stop: the
         # Stop is a cut to everything.
+        # Gone off by itself (the watch), then armed again by a press on
+        # the show PC, with no status in between: that press is a look,
+        # so the going off is still a cut.
         old = setup()
-        R.remote._risk_cut("all")
+        R.m.laser_arm.disarm_all("the watch", defer=False)
+        tick()
+        R.ask("POST", "/api/remote/laser-arm",
+              {"lasers": ["laser-1", "laser-2"], "on": True,
+               "confirmed": True}, client=loop)
         tick(3)
         st, _h, out = arm(old)
         check(st == 409 and out.get("error") == RM.ARM_AFTER_CUT,
-              f"a Stop is a cut to every kind: {st} {out}")
+              f"gone off by itself and armed again on the show PC between "
+              f"two statuses: the arm pressed before it is refused: {st} "
+              f"{out}")
+        # A Stop pressed with nothing armed: a cut to everything.
+        R.m.laser_arm.disarm_all("the test", defer=False)
+        R.m.laser_arm.run_pending()
+        tick()
+        old = status()
+        tick()
+        st0, _h, out0 = R.ask("POST", "/api/remote/stop",
+                              {"seen": R.seen(), "confirmed": True})
+        cuts_ = dict(R.remote._risk_cuts)
+        tick(3)
+        st, _h, out = arm(old)
+        check(st0 == 200 and "all" in cuts_ and st == 409 and
+              out.get("error") == RM.ARM_AFTER_CUT,
+              f"a Stop, with nothing armed, is a cut to every kind: {st0} "
+              f"{out0} {st} {out}")
+        tick(5)
         # The PC's clock set back an hour after a cut: a fresh press is
         # still fresh (the cut is aged on the clock that never steps).
         old = setup()
@@ -140258,10 +140314,20 @@ def test_arm_after_a_disarm_is_refused():
         status()
         R.wall[0] -= 3600
         tick(5)
-        st, _h, out = arm(status())
+        fresh = status()
+        tick(0.3)
+        st, _h, out = arm(fresh)
         check(st == 200,
               f"the PC clock set back after a cut: a fresh press is not "
               f"refused: {st} {out}")
+        # Set back while a press is in flight: its status is from this
+        # clock's future, and it is refused, not waved through.
+        fresh = status()
+        R.wall[0] -= 600
+        st, _h, out = arm(fresh)
+        check(st == 409, f"a status from the clock's future is refused: "
+                         f"{st} {out}")
+        R.wall[0] += 600
         for odd in ("soon", None, True, float("nan"), float("inf")):
             check(R.remote.risk_cut_since("lasers", odd) is False,
                   f"a status that is no number ({odd!r}) refuses nothing")
@@ -140327,11 +140393,23 @@ def test_arm_after_a_disarm_is_refused():
                   f"{out2} {hz_on()}")
         htick(5)
         H.link.abort_repeating = lambda: False
+        old = hstatus()
+        htick()
+        H.ask("POST", "/api/remote/hazers-off", {})
+        htick(3)
         st, _h, out = H.ask("POST", "/api/remote/hazer",
-                            {"hazer": names[1], "on": True,
-                             "seen": hstatus()})
+                            {"hazer": names[1], "on": True, "seen": old})
+        check(st == 409 and out.get("error") == RM.ARM_AFTER_CUT and
+              hz_on() == [],
+              f"Hazers off pressed with nothing armed still refuses the "
+              f"arm pressed before it: {st} {out}")
+        fresh = hstatus()
+        htick(0.3)
+        st, _h, out = H.ask("POST", "/api/remote/hazer",
+                            {"hazer": names[1], "on": True, "seen": fresh})
         check(st == 200 and hz_on() == [names[1]],
-              f"pressed on a status from after it: armed: {st} {out}")
+              f"pressed on a status from after it, 0.3 s on: armed: {st} "
+              f"{out}")
         st, _h, out = H.ask("POST", "/api/remote/hazer",
                             {"hazer": "no such hazer", "on": True, "seen": 1})
         check(st == 400, f"a hazer that is not there keeps its own answer, "
@@ -140343,7 +140421,8 @@ def test_arm_after_a_disarm_is_refused():
                 encoding="utf-8").read()
     check('post("hazer", {hazer:who, on:true, seen:seenNow()})' in page and
           'post("hazers-arm-all", {seen:seenNow()})' in page and
-          "confirmed:true, seen:seenNow()}" in page and
+          'post("laser-arm", {lasers:todo, on:true, confirmed:true, '
+          'seen:seenNow()})' in page and
           'post("laser-test", Object.assign(body(true), {seen:seenNow()}))'
           in page,
           "the phone page sends the status it pressed on with each of the "

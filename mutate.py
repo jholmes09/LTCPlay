@@ -12311,7 +12311,7 @@ def build():
 
  ("arm after cut: only a disarm press counts, not what went off by itself",
   "ltcplay/remote.py",
-  "                    if cur is None or (was is not None and was - cur):",
+  "                    if cur is None or was - cur:",
   "                    if cur is None:"),
 
  ("arm after cut: a Stop is no cut to an arm delayed in flight",
@@ -12319,10 +12319,25 @@ def build():
   "                if k != \"all\" and k not in kinds:",
   "                if k not in kinds:"),
 
- ("arm after cut: a hazer arm is not judged",
+ ("arm after cut: a Stop records no cut",
   "ltcplay/remote.py",
-  "        if on and late():\n            return 409, {\"error\": ARM_AFTER_CUT}",
-  "        if False:\n            return 409, {\"error\": ARM_AFTER_CUT}"),
+  "        self._risk_cut(\"all\")\n        self._halt_seq = getattr(self, \"_halt_seq\", 0) + 1",
+  "        self._halt_seq = getattr(self, \"_halt_seq\", 0) + 1"),
+
+ ("arm after cut: a disarm that found nothing armed is no cut",
+  "ltcplay/remote.py",
+  "            self._risk_cut(\"lasers\" if name == \"laser-arm\" else \"lasertest\")",
+  "            pass"),
+
+ ("arm after cut: a press on the show PC is not a look",
+  "ltcplay/remote.py",
+  "        self._risk_observe()\n        try:\n            return self._post(route, body, ctx)\n        finally:\n            self._risk_observe()",
+  "        return self._post(route, body, ctx)"),
+
+ ("arm after cut: every look is a cut, so no arm from the network is ever taken",
+  "ltcplay/remote.py",
+  "                    if cur is None or was - cur:",
+  "                    if True:"),
 
  ('master disarm: a failed step stops the steps after it',
   'ltcplay/remote.py',

@@ -1164,6 +1164,11 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:                        # noqa: BLE001
             who, screen = "", "Rack screen"
         reason = f"{who or 'Someone'} pressed Stop on the {screen}"
+        # A Stop is a cut to every arm still in flight (remote.ARM_AFTER_CUT).
+        try:
+            rm._risk_cut("all")
+        except Exception:                        # noqa: BLE001
+            pass
         # This Stop too voids a Purge tap waiting for its Confirm, ends a
         # confirmed purge that has not fired, and cuts a timed purge that
         # is firing, its selection with it (third review of #310, A-P0-1:

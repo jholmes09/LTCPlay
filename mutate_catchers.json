@@ -1,8 +1,11 @@
 {
+"arm after cut: a Stop records no cut": "test_arm_after_a_disarm_is_refused",
+"arm after cut: a disarm that found nothing armed is no cut": "test_arm_after_a_disarm_is_refused",
+"arm after cut: a press on the show PC is not a look": "test_arm_after_a_disarm_is_refused",
+"arm after cut: every look is a cut, so no arm from the network is ever taken": "test_arm_after_a_disarm_is_refused",
 "arm after cut: an arm delayed in flight is never refused": "test_arm_after_a_disarm_is_refused",
 "arm after cut: only a disarm press counts, not what went off by itself": "test_arm_after_a_disarm_is_refused",
 "arm after cut: a Stop is no cut to an arm delayed in flight": "test_arm_after_a_disarm_is_refused",
-"arm after cut: a hazer arm is not judged": "test_arm_after_a_disarm_is_refused",
 "master disarm: a change that could not be put back is said as done": "test_phone_master_disarm",
 "master disarm: a press that arrives late still stops the show": "test_phone_master_disarm",
 "master disarm: time in flight does not count toward a press's age": "test_phone_master_disarm",

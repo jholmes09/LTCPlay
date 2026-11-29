@@ -2391,6 +2391,9 @@ class Remote:
         self.live_flame = None       # flameprog.LiveFlame, set by web.serve
         self.clock = clock
         self.wall = wall
+        # An engine start is a cut to every arm pressed on a status from
+        # the engine before it (everything starts disarmed).
+        self._risk_cut("all")
         self._log = log
         self.marks = {"a": None, "b": None}     # loop marks, show seconds
         # The Programming playhead on the show audio (playhead.py): one
@@ -2788,7 +2791,17 @@ class Remote:
         return 404, {"error": "no such thing here"}
 
     def post(self, route, body, ctx):
-        """(code, body, extra headers)."""
+        """(code, body, extra headers). Every press is bracketed by a look
+        at what is armed (_risk_observe), before it and after it: whatever
+        a press from any screen, or the Stream Deck, took off is a cut by
+        the time the next arm is judged, with no status poll in between."""
+        self._risk_observe()
+        try:
+            return self._post(route, body, ctx)
+        finally:
+            self._risk_observe()
+
+    def _post(self, route, body, ctx):
         name = route[len("/api/remote/"):]
         body = body if isinstance(body, dict) else {}
         # The nightly upload (users.UPLOAD): a SuperUser here, or the same
@@ -7517,6 +7530,7 @@ class Remote:
         and audit lines on a thread of their own. Never raises, never
         waits."""
         hz = self.hazers
+        self._risk_cut("hazers")
         if hz is None:
             return False
         try:
@@ -7559,22 +7573,25 @@ class Remote:
                         m.laser_arm.armed_ids()) if m is not None else \
                         frozenset()
                     now["lasertest"] = frozenset(
-                        getattr(m.lasers, "on", None) or ()) \
+                        list(getattr(m.lasers, "on", None) or ())) \
                         if m is not None else frozenset()
                 except Exception:                # noqa: BLE001
                     now["lasers"] = now["lasertest"] = None
                 try:
+                    # the flame link's own set, which cannot raise
                     hz = self.hazers
-                    now["hazers"] = frozenset(
-                        h["name"] for h in hz.view().get("hazers") or []
-                        if h.get("armed")) if hz is not None else frozenset()
+                    now["hazers"] = frozenset(hz.on()) \
+                        if hz is not None else frozenset()
                 except Exception:                # noqa: BLE001
                     now["hazers"] = None
                 for kind, cur in now.items():
                     was = self._risk_prev.get(kind, frozenset())
-                    if cur is None or (was is not None and was - cur):
+                    if cur is None or was - cur:
                         self._risk_cut(kind)
-                    self._risk_prev[kind] = cur
+                    if cur is not None:
+                        # a look that could not read keeps what the last
+                        # good one saw, so the next still sees it go off
+                        self._risk_prev[kind] = cur
         except Exception:                        # noqa: BLE001
             pass
 
@@ -7593,6 +7610,10 @@ class Remote:
             self._risk_observe()
             kinds = (kinds,) if isinstance(kinds, str) else tuple(kinds)
             seen_age = self.wall() * 1000.0 - seen
+            if seen_age < -1.0:
+                # a status from this clock's future: the PC's clock was set
+                # back while the press was in flight. Not judged: refused.
+                return True
             now = self.clock()
             for k, (mono, _wall) in list(self._risk_cuts.items()):
                 if k != "all" and k not in kinds:
@@ -7634,6 +7655,11 @@ class Remote:
                               f"{who or 'Someone'}'s hazer arm from the "
                               f"{device} was refused. {why}")
             return why
+        if name == "hazers-off" or (name == "hazer" and
+                                    body.get("on") is not True):
+            # the press itself is a cut, armed or not: a disarm that found
+            # nothing armed still outranks an arm pressed before it
+            self._risk_cut("hazers")
         if name == "hazers-off":
             ht = self.hazer_test
             testing = self._ht_running()
@@ -7661,7 +7687,8 @@ class Remote:
                               f"the {device} was refused. {why}")
                 return 403, {"error": why}
             if late():
-                return 409, {"error": ARM_AFTER_CUT}
+                return 409, {"error": ARM_AFTER_CUT,
+                             "code": "arm_after_cut"}
             ok, text, armed, missed = hz.arm_all(who=who, screen=device)
             out = {"ok": ok, "text": text, "armed": armed,
                    "not_armed": [{"name": n, "why": w} for n, w in missed]}
@@ -7698,7 +7725,7 @@ class Remote:
                 return 400, {"error": text}
             return 200, {"ok": True, "text": text}
         if on and late():
-            return 409, {"error": ARM_AFTER_CUT}
+            return 409, {"error": ARM_AFTER_CUT, "code": "arm_after_cut"}
         ok, text = hz.set(hname, on, who=who, screen=device)
         if not ok:
             return 409, {"error": text}
@@ -9260,15 +9287,9 @@ class Remote:
                                       "network screen_arming, in "
                                       "ltcplay_remote.json).",
                              "let_go": True}
-        if name in ("laser-arm", "laser-test") and body.get("on") is True:
-            _why = self.arm_after_cut(
-                ctx, ("lasers", "lasertest") if name == "laser-test"
-                else "lasers", body.get("seen"))
-            if _why:
-                self._journal(who, screen, name, "refused",
-                              f"{who or 'Someone'}'s {name} from the "
-                              f"{screen} was refused. {_why}")
-                return 409, {"error": _why}
+        if name in ("laser-arm", "laser-test") and body.get("on") is not True:
+            # the press itself is a cut, armed or not
+            self._risk_cut("lasers" if name == "laser-arm" else "lasertest")
         if ((name == "lock" and body.get("on") is False) or
                 (name == "laser-test" and body.get("on") is True) or
                 (name == "laser-arm" and body.get("on") is True)) and \
@@ -9279,6 +9300,15 @@ class Remote:
                          " from a device on the show network needs "
                          "screen_arming true in ltcplay_remote.json. Do it on "
                          "the show machine itself."}
+        if name in ("laser-arm", "laser-test") and body.get("on") is True:
+            _why = self.arm_after_cut(
+                ctx, ("lasers", "lasertest") if name == "laser-test"
+                else "lasers", body.get("seen"))
+            if _why:
+                self._journal(who, screen, name, "refused",
+                              f"{who or 'Someone'}'s {name} from the "
+                              f"{screen} was refused. {_why}")
+                return 409, {"error": _why, "code": "arm_after_cut"}
         if (name == "purge-select" and body.get("on") is not False) or \
                 timed_start:
             try:
@@ -9535,6 +9565,7 @@ class Remote:
         thread, at once. Never raises; nothing when there is no Morning
         page (and so no laser arm) in this engine."""
         m = self.morning
+        self._risk_cut("lasers")
         fn = getattr(m, "lasers_disarm_now", None)
         if fn is None:
             return
