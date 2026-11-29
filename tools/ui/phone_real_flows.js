@@ -80,7 +80,9 @@ async function step(env, name, fn, wait = 600) {
   return {v, e};
 }
 const tap = (env, sel) => () => env.page.locator(sel).first().tap({timeout: 3000});
-const tapConfirm = (env) => async () => { await sleep(450); await env.page.locator('#sheet [data-act="ok"]').first().tap({timeout: 3000}); };
+// Start now and Resume are tap, then confirm (the review of the page, P0-3).
+const tapGo = (env) => async () => { await env.page.locator('[data-act="go"]').first().tap({timeout: 3000}); await sleep(800); await env.page.locator('#sheet [data-act="ok"]').first().tap({timeout: 3000}); };
+const tapConfirm = (env) => async () => { await sleep(800); await env.page.locator('#sheet [data-act="ok"]').first().tap({timeout: 3000}); };
 
 const FLOWS = {};
 
@@ -88,17 +90,17 @@ const FLOWS = {};
 FLOWS["1"] = async () => {
   const env = await open();
   await step(env, "loaded, show control on, nothing playing");
-  await step(env, "tap START NOW", tap(env, '[data-act="go"]'), 400);
+  await step(env, "tap START NOW", tapGo(env), 400);
   await step(env, "start now +1.5 s", null, 1500);
   await step(env, "start now +3 s", null, 1500);
   await step(env, "tap HOLD", tap(env, '[data-act="hold"]'), 800);
   await step(env, "hold +1.5 s", null, 1500);
-  await step(env, "tap RESUME", tap(env, '[data-act="go"]'), 800);
+  await step(env, "tap RESUME", tapGo(env), 800);
   await step(env, "resume +2 s", null, 2000);
   await step(env, "tap STOP once", tap(env, '[data-act="stop"]'), 400);
   await step(env, "tap STOP second time", tap(env, '[data-act="stop"]'), 900);
   await step(env, "stop +2 s", null, 2000);
-  await step(env, "tap RESUME after stop", tap(env, '[data-act="go"]'), 800);
+  await step(env, "tap RESUME after stop", tapGo(env), 800);
   await step(env, "after resume +2 s", null, 2000);
   await step(env, "after resume +5 s", null, 3000);
   await step(env, "after resume +10 s", null, 5000);
@@ -128,7 +130,7 @@ FLOWS["2"] = async () => {
   await step(env, "loaded, signed out (sign-in sheet?)");
   await step(env, "sign in Ollie (operator)", signinOn(env, "Ollie", "Ollie-pw-1234"), 1200);
   await step(env, "close any sheet", async () => { if (await env.page.locator('#cfg:not([hidden]) [data-act="close"]').count()) await env.page.locator('#cfg [data-act="close"]').first().tap(); }, 400);
-  await step(env, "tap START NOW (rig check will run, Video fails)", tap(env, '[data-act="go"]'), 600);
+  await step(env, "tap START NOW (rig check will run, Video fails)", tapGo(env), 600);
   await step(env, "check +2 s", null, 2000);
   await step(env, "check +4 s", null, 2000);
   await step(env, "tap CONTINUE ANYWAY", tap(env, '[data-act="cont"]'), 500);

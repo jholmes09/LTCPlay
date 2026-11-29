@@ -30,7 +30,7 @@ function makeRig(o) {
     users: o.users, user: o.users ? null : "Jeff", role: "admin", may: {show: true, arm: true, unlock: true},
     showControl: true, state: "STANDBY", length: 460, showStartedAt: 0,
     preroll: {state: "idle", window_s: 10, items: []}, prerollAt: 0, showCheck: null,
-    statusDead: false, statusDelayMs: 0, refuse: {}, armDelay: 700, armOutcome: "armed", ignore: new Set(),
+    statusDead: false, statusDelayMs: 0, morningDelayMs: 0, delay: {}, html: false, purge: null, refuse: {}, armDelay: 700, armOutcome: "armed", ignore: new Set(),
     posts: [], tickets: {}, nextIn: 754, stopHeld: false, held: false,
   };
   return rig;
@@ -73,20 +73,22 @@ function statusOf(rig) {
     st.hazer_test = {available: true, hazers: rig.hazers.map((h) => ({name: h.name, on: !!rig.hzTest[h.name], state: rig.hzTest[h.name] ? "on" : "off", left_s: rig.hzTest[h.name] ? Math.max(0, Math.round((rig.hzTest[h.name] - now) / 1000)) : 0})), on: on.length > 0, beat_s: 2, max_s: 60};
   }
   if (rig.laserBad) st.laser_arm = {error: "x", lasers: []};
+  if (rig.purge) { st.arming.purge = {run: rig.purge}; st.morning.timed = {left_s: 20}; }
   return st;
 }
 
 function morningOf(rig) {
   const groups = {};
   rig.groups.forEach((g) => { groups[g.name] = g.ids; });
-  return {machines: rig.machines, groups, lockout: {machines: {}, lasers: {}}, lasers: [], me: {}};
+  return {machines: rig.machines, timed_settings: {default_s: 5, max_s: 30, presets: [2, 5, 10]}, groups, lockout: {machines: {}, lasers: {}}, lasers: [], me: {}};
 }
 
 function start(rig, port) {
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, "http://x");
     const p = u.pathname;
-    const send = (code, body, type) => { res.writeHead(code, {"Content-Type": type || "application/json", "Cache-Control": "no-store"}); res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
+    // rig.html: every engine answer is a 200 web page, as behind a captive portal
+    const send = (code, body, type) => { if (rig.html && p.startsWith("/api/")) { code = 200; body = "<html>Sign in to WiFi</html>"; type = "text/html"; } res.writeHead(code, {"Content-Type": type || "application/json", "Cache-Control": "no-store"}); res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
     if (p === "/phone") return send(200, fs.readFileSync(path.join(REPO, "ltcplay", "web", "phone.html")), "text/html; charset=utf-8");
     if (p.startsWith("/brand/")) {
       const f = path.join(REPO, "ltcplay", "web", "brand", path.basename(p));
@@ -100,7 +102,7 @@ function start(rig, port) {
         const go = () => send(200, statusOf(rig));
         return rig.statusDelayMs ? setTimeout(go, rig.statusDelayMs) : go();
       }
-      if (p === "/api/remote/morning") return send(200, morningOf(rig));
+      if (p === "/api/remote/morning") return rig.morningDelayMs ? setTimeout(() => send(200, morningOf(rig)), rig.morningDelayMs) : send(200, morningOf(rig));
       if (p === "/api/remote/users") return send(200, {active: rig.users, names: ["Jeff", "Sam"], me: {}, local: false});
       return send(200, {});
     }
@@ -111,6 +113,10 @@ function start(rig, port) {
       const name = p.replace("/api/remote/", "");
       rig.posts.push({name, body: b, at: Date.now()});
       if (rig.ignore.has(name)) return;           // never answers
+      if (rig.delay[name]) { const ms = rig.delay[name]; delete rig.delay[name]; return setTimeout(() => answer(name, b), ms); }   // one reply, late
+      answer(name, b);
+    });
+    function answer(name, b) {
       if (rig.refuse[name]) return send(409, {error: rig.refuse[name]});
       const ok = (x) => send(200, Object.assign({ok: true, text: "ok"}, x || {}));
       const grp = (n) => rig.groups.find((g) => g.name === n);
@@ -154,7 +160,7 @@ function start(rig, port) {
         case "signout": rig.user = null; return ok();
         default: return ok();
       }
-    });
+    }
   });
   return new Promise((r) => server.listen(port || 0, "127.0.0.1", () => r({server, port: server.address().port})));
 }
