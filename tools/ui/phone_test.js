@@ -679,7 +679,8 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     rig.posts.length = 0;
     await A.page.touchscreen.tap(pt.x, pt.y); await sleep(1000);
     const okb = await A.page.locator('#sheet [data-act="ok"]').boundingBox();
-    check(okb && (pt.x < 195) === (okb.x >= 195 - 1), "3rd P0-2 CONFIRM is on the half away from the opening touch: " + JSON.stringify(okb));
+    const mw = await A.page.locator("#mainw").boundingBox();
+    check(okb && ((pt.y > mw.y + mw.height / 2) === (okb.y < mw.y + mw.height / 2)) && Math.abs(okb.y + okb.height / 2 - pt.y) > 56, "5th the Confirm bar is on the half of the panel away from the opening touch: " + JSON.stringify([pt, okb]));
     await A.page.touchscreen.tap(pt.x, pt.y); await sleep(600);
     check(!rig.posts.some((p) => p.name === "arm-confirm") && !rig.groups.some((g) => g.armed === "armed"), "3rd P0-2 the same spot tapped again 1 s later arms nothing");
     // P1-4: after Stop gives up, a tap on it reads TAP AGAIN, never still NO ANSWER
@@ -696,15 +697,21 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     // P0-1: DISARM, Hold and Stop act on the touch going down; no click is needed (a resting finger prevents one)
     const rig = makeRig({groups: 2, machines: 1}); rig.groups[0].armed = "armed"; rig.state = "SHOW"; rig.showStartedAt = Date.now();
     const A = await open(browser, [390, 844], rig);
-    const down = (sel) => A.page.evaluate((q) => { const b = document.querySelector(q), r = b.getBoundingClientRect();
-      b.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, pointerType: "touch"})); }, sel);
+    // a press with no click at all (what a browser gives while another finger rests on the screen): touch down, and for
+    // everything but the master, touch up inside the same button
+    const down = (sel, slideOff) => A.page.evaluate(([q, off]) => { const b = document.querySelector(q), r = b.getBoundingClientRect();
+      const o = {bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, pointerType: "touch", pointerId: 7, button: 0};
+      b.dispatchEvent(new PointerEvent("pointerdown", o));
+      if (q !== "#master") (off ? document.body : b).dispatchEvent(new PointerEvent("pointerup", off ? Object.assign({}, o, {clientX: 5, clientY: 5}) : o)); }, [sel, !!slideOff]);
     rig.posts.length = 0;
     await down("#master"); await sleep(600);
     check(rig.posts.some((p) => p.name === "master-disarm"), "4th P0-1 the master DISARM goes on the touch itself, with no click");
     await tab(A.page, "arm"); await sleep(200);
     check(await A.page.isVisible('[data-act="stop"]') && await A.page.isVisible('[data-act="hold"]'), "4th P1-5 Stop and Hold are on every tab");
+    await down('[data-act="hold"]', true); await sleep(400);
+    check(!rig.posts.some((p) => p.name === "hold"), "5th a touch that starts on Hold and comes up elsewhere (a swipe, a scroll start) does nothing");
     await down('[data-act="hold"]'); await sleep(500);
-    check(rig.posts.some((p) => p.name === "hold"), "4th P0-1 Hold goes on the touch itself");
+    check(rig.posts.some((p) => p.name === "hold"), "4th P0-1 Hold goes on the touch coming up inside it, with no click");
     await down('[data-act="stop"]'); await sleep(100); await down('[data-act="stop"]'); await sleep(300);
     check(!rig.posts.some((p) => p.name === "stop"), "4th P0-1 two Stop touches under 200 ms apart are one");
     await sleep(100); await down('[data-act="stop"]'); await sleep(500);
@@ -712,6 +719,41 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     const n = rig.posts.filter((p) => p.name === "master-disarm").length;
     await A.page.tap("#master"); await sleep(600);
     check(rig.posts.filter((p) => p.name === "master-disarm").length === n + 1, "4th P0-1 a real tap (touch, then its click) is one press, not two");
+    await A.close();
+  }
+  // ---- fifth review
+  {
+    const rig = makeRig({groups: 3, machines: 1}); rig.groups[1].armed = "armed";
+    const A = await open(browser, [390, 844], rig);
+    await tab(A.page, "arm");
+    // P0-1: CONFIRM is in the left third, never above HOLD or STOP; a touch aimed at STOP that lands high cancels
+    await A.page.tap('[data-act="arm"] >> nth=0'); await sleep(900);
+    const ok = await A.page.locator('#sheet [data-act="ok"]').boundingBox();
+    const hold = await A.page.locator('[data-act="hold"]').boundingBox(), stop = await A.page.locator('[data-act="stop"]').boundingBox();
+    check(ok.x + ok.width <= hold.x + 1 && hold.y - (ok.y + ok.height) >= 60, "5th P0-1 CONFIRM is left of HOLD and STOP and 60 px or more above the row: " + JSON.stringify([ok, hold]));
+    rig.posts.length = 0;
+    await A.page.touchscreen.tap(stop.x + stop.width / 2, stop.y - 47); await sleep(500);
+    check(!rig.posts.some((p) => p.name === "arm-confirm") && !rig.groups.some((g, i) => i !== 1 && g.armed === "armed"), "5th P0-1 a Stop touch landing 47 px high arms nothing: " + rig.posts.map((p) => p.name).join(","));
+    // P1-1/2: one long press on STOP is one press; two quick taps are one
+    await A.page.evaluate(() => { const b = document.querySelector('[data-act="stop"]'), r = b.getBoundingClientRect();
+      const o = {bubbles: true, cancelable: true, clientX: r.x + 20, clientY: r.y + 20, pointerType: "touch", pointerId: 9, button: 0};
+      b.dispatchEvent(new PointerEvent("pointerdown", o)); setTimeout(() => { b.dispatchEvent(new PointerEvent("pointerup", o)); b.dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 1})); }, 1700); });
+    await sleep(2300);
+    check(!rig.posts.some((p) => p.name === "stop"), "5th P1-1 one touch held 1.7 s on STOP is one press, not a Stop");
+    // P1-4: a row's DISARM goes with no click (a resting finger)
+    await A.page.evaluate(() => { const b = document.querySelectorAll('#main .card:not(.all) [data-act="dis"]')[1], r = b.getBoundingClientRect();
+      const o = {bubbles: true, cancelable: true, clientX: r.x + 20, clientY: r.y + 20, pointerType: "touch", pointerId: 11, button: 0};
+      b.dispatchEvent(new PointerEvent("pointerdown", o)); b.dispatchEvent(new PointerEvent("pointerup", o)); });
+    await sleep(700);
+    check(rig.posts.some((p) => p.name === "group-disarm"), "5th P1-4 a group's DISARM goes on the touch coming up, with no click");
+    // P0-2: an open alerts sheet shows the engine's words and severity now, and a gone alert reads CLEARED, never ACKED
+    rig.alerts = [{id: 1, ver: 1, text: "Flame link slow", severity: "warning"}]; await sleep(1300);
+    await A.page.tap("#alerts"); await sleep(300);
+    rig.alerts = [{id: 1, ver: 2, text: "Flame link LOST", severity: "fault"}]; await sleep(1300);
+    const row = await A.page.evaluate(() => { const r = document.querySelector("#cfg .alrow"); return r ? [r.textContent, r.className, r.querySelector("button").dataset.v] : null; });
+    check(row && /LOST/.test(row[0]) && /fault/.test(row[1]) && row[2] === "2", "5th P0-2 the open sheet shows the alert as the engine has it now: " + JSON.stringify(row));
+    rig.alerts = []; await sleep(1300);
+    check(/CLEARED/.test(await A.page.textContent("#cfg")) && !/ACKED/.test(await A.page.textContent("#cfg")), "5th P0-2 an alert that is gone reads CLEARED");
     await A.close();
   }
   await browser.close();

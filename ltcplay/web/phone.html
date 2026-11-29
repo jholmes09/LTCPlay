@@ -177,8 +177,14 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 
 /* the confirm bar: an overlay on the bottom edge of the panel, never part of the flow */
 #mainw>#sheet{position:absolute;left:0;right:0;bottom:0;z-index:8;padding:12px var(--gr) 32px var(--gl);background:var(--panel2);border-top:2px solid var(--gold);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center}
-/* a Confirm: CONFIRM on the half away from the touch that opened it and Cancel on the half under it, so a repeat tap on the same spot lands on Cancel */
-#mainw>#sheet.cf{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+/* a Confirm: CONFIRM always in the left third, over START NOW's column, and Cancel across the rest, over HOLD and STOP,
+   so a touch meant for Stop or Hold that lands high cancels; 72 px clear below it. The bar is on the half of the
+   panel away from the touch that opened it (top or bottom), so a repeat on that spot never reaches CONFIRM; the
+   same-spot rule (ACT.ok) is the backstop. */
+#mainw>#sheet.cf{grid-template-columns:minmax(0,1fr) minmax(0,2fr);padding-bottom:72px}
+/* opened from the lower half of the panel, or from the row below it: the bar is at the top, away from the touch and from HOLD and STOP */
+#mainw>#sheet.cf.up{bottom:auto;top:0;padding-bottom:12px;border-top:0;border-bottom:2px solid var(--gold)}
+#mainw>#blk.up{bottom:auto;top:0}
 #mainw>#sheet[hidden]{display:none}
 #mainw>#blk{position:absolute;left:0;right:0;bottom:0;z-index:9;background:transparent}
 #mainw>#blk[hidden]{display:none}
@@ -313,8 +319,11 @@ let P_LAST = null;       // where the last touch landed
 let AWAY = 0;            // counts times the page was hidden: a bounded retry (Stop, Hold) ends with it
 let BLK = 0;             // until when the box of a closed confirm bar stays up as an inert blocker
 const stampNow = () => ({tab:UI.tab, kind:UI.kind, n:TAPN, p:P_LAST});
+// The bar is drawn on the half of the panel away from the touch that opened it: at the top when that touch was in
+// the lower half or below the panel (the Stop, Hold, Start row), at the bottom otherwise.
+function barUp(p){ if(!p) return false; const r = $("mainw").getBoundingClientRect(); return p.y > r.top + r.height / 2; }
 // a Confirm opened by a reply: its opening touch is the one that sent the request
-function opened(b, stamp){ if(b && stamp && stamp.p){ b.at0 = stamp.p; b.flip = stamp.p.x > window.innerWidth / 2; render(); } return b; }
+function opened(b, stamp){ if(b && stamp && stamp.p){ b.at0 = stamp.p; b.up = barUp(stamp.p); render(); } return b; }
 const stampOk = s => s.tab === UI.tab && s.kind === UI.kind && s.n === TAPN && !(BAR && BAR.kind === "confirm");
 const num = x => (typeof x === "number" || (typeof x === "string" && x.trim() !== "")) && isFinite(+x) ? +x : null;
 // The master DISARM always disarms the flames. What else it does is the
@@ -460,7 +469,7 @@ function ask(what, tone, minMs, lifeMs, onConfirm, onCancel, key){
   minMs = Math.max(minMs, 700);          // never live before a separate tap could count (ACT.ok)
   BLK = 0;
   // opened from the right half of the screen: CONFIRM goes on the left
-  BAR = {kind:"confirm", at0:P_LAST, flip:!!(P_LAST && P_LAST.x > window.innerWidth / 2), what, tone, minAt:now + minMs, endAt:now + lifeMs, endW:wall() + lifeMs, life:lifeMs, onConfirm, onCancel, key};
+  BAR = {kind:"confirm", at0:P_LAST, up:barUp(P_LAST), what, tone, minAt:now + minMs, endAt:now + lifeMs, endW:wall() + lifeMs, life:lifeMs, onConfirm, onCancel, key};
   render();
   return BAR;
 }
@@ -468,7 +477,7 @@ function ask(what, tone, minMs, lifeMs, onConfirm, onCancel, key){
 function endBar(){
   const c = BAR && BAR.kind === "confirm";
   BAR = null;
-  if(c){ BLK = mono() + 600; $("blk").style.height = $("sheet").offsetHeight + "px"; }
+  if(c){ BLK = mono() + 600; $("blk").style.height = $("sheet").offsetHeight + "px"; $("blk").className = $("sheet").className.indexOf("up") >= 0 ? "up" : ""; }
 }
 function barClose(){ const f = BAR && BAR.kind === "confirm" && BAR.onCancel; endBar(); if(f) f(); render(); }
 function barGone(b){ return mono() > b.endAt || wall() > b.endW; }
@@ -1021,11 +1030,10 @@ function renderBar(){
     setHTML(s, `<button class="ln" data-act="line">${esc(BAR.text)}</button>`);
     return;
   }
-  s.className = "cf";
+  s.className = BAR.up ? "cf up" : "cf";
   const ready = mono() >= BAR.minAt && !lost();
   setHTML(s, `<i class="t" id="drain"></i><span class="what">${esc(BAR.what)}</span>` +
-    (BAR.flip ? B(`data-act="ok"`, "btn " + BAR.tone, ready ? "CONFIRM" : "WAIT", !ready) + B(`data-act="no" aria-label="Cancel"`, "btn x", "&#10005;")
-              : B(`data-act="no" aria-label="Cancel"`, "btn x", "&#10005;") + B(`data-act="ok"`, "btn " + BAR.tone, ready ? "CONFIRM" : "WAIT", !ready)));
+    B(`data-act="ok"`, "btn " + BAR.tone, ready ? "CONFIRM" : "WAIT", !ready) + B(`data-act="no" aria-label="Cancel"`, "btn x", "CANCEL"));
   const d = $("drain");
   if(d) d.style.transform = "scaleX(" + Math.min(1, (mono() - (BAR.endAt - BAR.life)) / BAR.life) + ")";
 }
@@ -1072,10 +1080,14 @@ function cfgHTML(){
 function alertsHTML(){
   const al = (ST && ST.alerts) || [];
   // rows shown since the sheet opened keep their place: an acknowledged one stays as ACKED, so the next never slides under the finger
-  for(const a of al) if(!UI.alSeen.some(x => x.id === a.id)) UI.alSeen.push({id:a.id, ver:a.ver, text:a.text, severity:a.severity});
+  for(const a of al){
+    const x = UI.alSeen.find(y => y.id === a.id);
+    if(x){ x.ver = a.ver; x.text = a.text; x.severity = a.severity; }      // the engine's words and severity now, never the first seen
+    else UI.alSeen.push({id:a.id, ver:a.ver, text:a.text, severity:a.severity});
+  }
   const live = new Set(al.map(a => a.id));
   return `<div class="box"><span class="cap">ALERTS</span>` + (UI.alSeen.length ? UI.alSeen.map(a => {
-    if(!live.has(a.id)) return `<div class="alrow"><span class="tx">${esc(a.text)}</span>` + B("", "btn", "ACKED", true) + `</div>`;
+    if(!live.has(a.id)) return `<div class="alrow"><span class="tx">${esc(a.text)}</span>` + B("", "btn", "CLEARED", true) + `</div>`;
     const pl = pendLabel("al:" + a.id);
     return `<div class="alrow ${a.severity === "fault" ? "fault" : "warning"}"><span class="tx">${esc(a.text)}</span>` +
       B(`data-act="ack" data-id="${esc(a.id)}" data-v="${esc(a.ver)}"`, "btn" + (pl === "NO ANSWER" ? " amber" : ""), pl || "ACK", pl === "PENDING") + `</div>`;
@@ -1091,11 +1103,23 @@ function reportHTML(){
 // Every touch, wherever it lands (a disabled button, blank space, a scroll): the
 // late-reply guard counts it, and a Confirm is taken only when the touch before
 // it was 700 ms or more earlier, so a finger tapping one spot never confirms.
-// The master DISARM, Hold and Stop act on the touch going down, never on a click: a browser makes no click
-// while another finger rests on the screen, when the press drifts, or when it is held long, and these three
-// must work then. The click that may follow is swallowed. Stop still takes two touches, 200 ms or more apart.
-const FAST = {master:1, hold:1, stop:1};
-let FAST_AT = {}, STOP_PD = -1e9;
+// How the presses that take risk away are taken (fifth review). A browser makes no click while another finger
+// rests on the screen, when a press drifts, or when it is held long, so none of them waits for a click:
+//   the master DISARM acts on the touch going down;
+//   Hold, Stop, STOP PURGE, a hazer run's STOP and every DISARM act on the touch coming up inside the same
+//   button (so a scroll or a swipe that only starts there does nothing, and a wrong touch can be slid off).
+// A click a pointer made is never acted on for these; a keyboard's click is. Stop still takes two presses,
+// 200 ms or more apart. With no pointer events the click is all there is, and it is used.
+const PTR = !!window.PointerEvent;
+const upAct = a => a === "hold" || a === "stop" || a === "pg-stop" || a === "run-stop" || (!!a && a.indexOf("dis") === 0);
+const PDOWN = {};        // pointer id -> the button's {a, n, id} a touch went down on
+let STOP_UP = -1e9;
+const btnKey = b => ({a:b.dataset.act || "", n:b.dataset.n || "", id:b.dataset.id || ""});
+function fire(a, b){
+  if(a === "stop"){ const t = mono(); if(t - STOP_UP < 200) return; STOP_UP = t; }
+  if(BAR && BAR.kind === "confirm") barClose();
+  try{ ACT[a](b.dataset, b); }catch(err){ line("Page error", "bad"); }
+}
 function touched(e){
   T_PREV = T_LAST; T_LAST = mono();
   const t = e && e.target;
@@ -1108,12 +1132,23 @@ function touched(e){
   // a Confirm is live only 700 ms after the last touch anywhere but on CONFIRM itself: a finger tapping around
   // never confirms, and an operator tapping CONFIRM in a hurry is taken as soon as that time is up
   if(!onOk && BAR && BAR.kind === "confirm" && BAR.minAt < T_LAST + 700){ BAR.minAt = T_LAST + 700; render(); }
-  if(b && !b.disabled && FAST[a] && ACT[a]){
-    if(a === "stop"){ if(T_LAST - STOP_PD < 200) return; STOP_PD = T_LAST; }
-    FAST_AT[a] = T_LAST;
-    if(BAR && BAR.kind === "confirm") barClose();
-    try{ ACT[a](b.dataset, b); }catch(err){ line("Page error", "bad"); }
-  }
+  if(!PTR || !b || b.disabled || !ACT[a]) return;
+  if(e.pointerType === "mouse" && e.button !== 0) return;      // never a right or middle button
+  if(a === "master") fire(a, b);
+  else if(upAct(a)) PDOWN[e.pointerId] = btnKey(b);
+}
+if(PTR){
+  document.addEventListener("pointerup", e => {
+    const d = PDOWN[e.pointerId]; delete PDOWN[e.pointerId];
+    if(!d) return;
+    // the button under the touch as it comes up (a redraw may have replaced the node): the same action on the same thing
+    const el = document.elementFromPoint(e.clientX, e.clientY), b = el && el.closest ? el.closest("button") : null;
+    if(!b || b.disabled) return;
+    const k = btnKey(b);
+    if(k.a !== d.a || k.n !== d.n || k.id !== d.id) return;
+    fire(d.a, b);
+  }, true);
+  document.addEventListener("pointercancel", e => { delete PDOWN[e.pointerId]; }, true);
 }
 // a Confirm is never taken from the spot that opened it (a second tap on the same place)
 function sameSpot(a, b){ return !!(a && b) && Math.abs(a.x - b.x) < 56 && Math.abs(a.y - b.y) < 56; }
@@ -1125,7 +1160,8 @@ document.addEventListener("click", e => {
   if(!b || b.disabled) return;
   const a = b.dataset.act; if(!a) return;
   const h = ACT[a]; if(!h) return;
-  if(FAST[a] && mono() - (FAST_AT[a] || -1e9) < 1500){ FAST_AT[a] = -1e9; return; }   // already done on the touch itself
+  // the master, Hold, Stop and the disarms were taken from the touch itself: a click a pointer made does nothing more
+  if(PTR && e.detail > 0 && (a === "master" || upAct(a))) return;
   TAPN++;
   // any other tap ends a live confirm: a new tap may open its own, nothing else may replace it
   if(a !== "ok" && a !== "no" && BAR && BAR.kind === "confirm") barClose();
@@ -1509,8 +1545,6 @@ function doGo(){
       track(key, st => { const s = st.schedule || {}, p = st.preroll || {}; return held ? (s.state === "SHOW" || (s.held !== true && s.stop_held !== true && s.state !== "HOLD" && s.state !== "PAUSED")) : (s.state === "SHOW" || p.state === "queued" || p.state === "checking" || !!(st.show && st.show.starting)); });
     });
   }, () => {}, key);
-  // CONFIRM on the left, over START NOW's own side: never right above HOLD and STOP
-  if(b) b.flip = true;
   if(b) b.chk = () => (heldNow() && !(((ST || {}).preroll || {}).state === "checking")) === held && !lost();
 }
 function doHold(){
