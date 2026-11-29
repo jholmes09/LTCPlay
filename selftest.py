@@ -84011,6 +84011,22 @@ def test_confirm_purge_tap_then_confirm():
               f"a ticket is taken once: {st} {st2} {out2}")
         R.ask("POST", "/api/remote/purge-stop", {"seen": R.seen()})
         run(2)
+        # A Purge tap inside the purge's own 2 s double tap window is
+        # refused at the tap, in its own words (second review, P2-2).
+        st, _h, out = tap()
+        check(st == 409 and "Wait a moment" in out["error"] and
+              "ticket" not in out,
+              f"a tap under 2 s after a purge ended: refused at the tap, "
+              f"saying to wait: {st} {out}")
+        _no_dashes(out["error"], "the wait sentence")
+        # The watcher's start hold is a window of its own: the page's own
+        # hold still works after a confirmed purge (P2-1).
+        check(cp().view()["run"] is not None and
+              CP.WINDOW == "confirm-purge" and
+              all(o[1] == CP.WINDOW or o[0] != phone
+                  for o in R.m.purge._timed_ended),
+              f"the engine's beats never count against the page's own "
+              f"hold: {list(R.m.purge._timed_ended)}")
         # A ticket is refused, before anything is selected, for a machine
         # purge-select would refuse.
         step(2.5)

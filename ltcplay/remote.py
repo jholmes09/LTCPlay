@@ -6275,6 +6275,24 @@ class Remote:
             if m.lockout.is_locked("machine", x):
                 return (f"{mach.name} is locked out. Unlock it, or leave "
                         f"it out. Nothing was changed."), None
+        # This screen's last tap on a machine (a purge just ended or
+        # stopped counts) starts the purge's own 2 s double tap window:
+        # said here, in its own words, before a ticket is given (second
+        # review of #310, P2-2).
+        try:
+            now = m.purge._clock()
+            wait = max((morning_mod.TAP_IGNORE_S - (now - t)
+                        for x in ids
+                        for t in [m.purge._taps.get((ctx.device, x))]
+                        if t is not None and
+                        0 <= now - t < morning_mod.TAP_IGNORE_S),
+                       default=0.0)
+        except Exception:                            # noqa: BLE001
+            wait = 0.0
+        if wait > 0:
+            return (f"A purge on this screen ended under "
+                    f"{morning_mod.TAP_IGNORE_S:g} s ago. Wait a moment, "
+                    f"then tap Purge again. Nothing was changed."), None
             never = m.cfg.purge_refusal(mach)
             if never:
                 return f"{mach.name}: {never}", None
@@ -6372,8 +6390,15 @@ class Remote:
                 # check, so it is asked here on every pass.
                 if not self.users_active():
                     return True
+                # session_check never waits on the users' lock (a
+                # password hash runs under it): Stop purge waits on this
+                # watcher's lock, so the watcher waits on nothing. Busy:
+                # asked again on the next pass, 0.1 s on.
                 token = getattr(ctx, "token", "")
-                s = self.users.session(token) if token else None
+                how, s = self.users.session_check(token) if token \
+                    else ("gone", None)
+                if how in ("busy", "off"):
+                    return True
                 return s is not None and \
                     self.users.may(s.get("role"), "arm") is True
             with self._confirm_arm_lock:

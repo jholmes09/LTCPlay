@@ -49,6 +49,7 @@ finger to lift (the cold review of #310, P0).
 
 Pure logic with injected handlers and clocks.
 """
+import copy
 import hmac
 import secrets
 import threading
@@ -90,6 +91,7 @@ NOT_SELECTED = ("Not every machine could be selected for the purge, so "
 STATES = ("arming", "holding", "firing", "done", "refused", "timeout",
           "stopped")
 LIVE = ("arming", "holding", "firing")
+WINDOW = "confirm-purge"
 
 
 class ConfirmPurge:
@@ -250,7 +252,15 @@ class ConfirmPurge:
             if self._run is not None and self._run["state"] in LIVE:
                 return refuse(BUSY)
             self._ids += 1
-            run = {"id": self._ids, "cut": t["cut"], "ctx": ctx, "token": token, "who": who,
+            # The watcher's steps go in the phone's name but as a window
+            # of their own: its start hold's beats never count against
+            # the page's own hold (morning.Purge._timed_dead), which
+            # would refuse every later hold from that page until a
+            # reload (second review of #310, P2-1).
+            ctx = copy.copy(ctx)
+            ctx.window = WINDOW
+            run = {"id": self._ids, "cut": t["cut"], "ctx": ctx,
+                   "token": token, "who": who,
                    "screen": screen, "ids": list(t["ids"]),
                    "label": t["label"], "seconds": secs, "state": "arming",
                    "text": "", "start": now, "ended": None,
