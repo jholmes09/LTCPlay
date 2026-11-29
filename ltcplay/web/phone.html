@@ -176,6 +176,8 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 
 /* the confirm bar: an overlay on the bottom edge of the panel, never part of the flow */
 #mainw>#sheet{position:absolute;left:0;right:0;bottom:0;z-index:8;padding:12px var(--gr) 10px var(--gl);background:var(--panel2);border-top:2px solid var(--gold);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center}
+/* a Confirm: CONFIRM on the half away from the touch that opened it and Cancel on the half under it, so a repeat tap on the same spot lands on Cancel */
+#mainw>#sheet.cf{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 #mainw>#sheet[hidden]{display:none}
 #mainw>#blk{position:absolute;left:0;right:0;bottom:0;z-index:9;background:transparent}
 #mainw>#blk[hidden]{display:none}
@@ -306,6 +308,7 @@ const RETRY = {};        // key -> true while a safe press is being retried
 let HZ = {run:null, timer:null, until:0};
 let TAPN = 0;            // counts touches outside the bar: a late reply is dropped if the operator has touched since
 let T_LAST = -1e9, T_PREV = -2e9;   // the last two touches anywhere: a Confirm counts only after 700 ms with no touch
+let P_LAST = null;       // where the last touch landed
 let AWAY = 0;            // counts times the page was hidden: a bounded retry (Stop, Hold) ends with it
 let BLK = 0;             // until when the box of a closed confirm bar stays up as an inert blocker
 const stampNow = () => ({tab:UI.tab, kind:UI.kind, n:TAPN});
@@ -354,10 +357,13 @@ function gcount(name){
   const ms = machinesOf(name); if(!ms) return null;
   const ln = lockedNames(); return {n:ms.length, k:ms.filter(m => ln.has(m.name)).length};
 }
+// A flame group is "on" when it is not disarmed or is asked for (wanted): the engine's own rule.
+// Only disarmed and not asked for is safe; armed is armed; asked for and not there yet is waiting; anything else is not known.
+const gOn = g => !!g && (g.armed !== "disarmed" || g.wanted === true);
 function gview(g){
   const c = gcount(g.name) || {n:0, k:0};
   let st = "unknown";
-  if(flamesKnown()) st = g.armed === "armed" ? "armed" : g.armed === "held" ? "held" : g.armed === "disarmed" ? "safe" : "unknown";
+  if(flamesKnown()) st = g.armed === "armed" ? "armed" : (g.armed === "held" || g.wanted === true) ? "held" : g.armed === "disarmed" ? "safe" : "unknown";
   return {name:g.name, st, n:c.n, k:c.k, full:c.n > 0 && c.k >= c.n, part:c.k > 0 && c.k < c.n};
 }
 function hazList(){ return (ST && ST.hazers && ST.hazers.hazers) || []; }
@@ -432,6 +438,8 @@ async function sendSafe(key, route, bodyFn, onAnswer, opt){
 
 /* ---------- the bar ---------- */
 // An ok line (a green statement) lasts 4 s; the engine has not said it again.
+// A reply dropped because the operator touched something meanwhile: said, unless a Confirm or another line is up.
+function dropped(){ if(!BAR) line("TAP AGAIN", "warn"); else render(); }
 // A line appearing voids every reply still out (TAPN), and a line that takes a Confirm's place cancels it.
 function line(text, tone, onTap){
   TAPN++;
@@ -448,7 +456,8 @@ function ask(what, tone, minMs, lifeMs, onConfirm, onCancel, key){
   if(BAR && BAR.kind === "line") minMs = Math.max(minMs, 1500);
   minMs = Math.max(minMs, 700);          // never live before a separate tap could count (ACT.ok)
   BLK = 0;
-  BAR = {kind:"confirm", what, tone, minAt:now + minMs, endAt:now + lifeMs, endW:wall() + lifeMs, life:lifeMs, onConfirm, onCancel, key};
+  // opened from the right half of the screen: CONFIRM goes on the left
+  BAR = {kind:"confirm", at0:P_LAST, flip:!!(P_LAST && P_LAST.x > window.innerWidth / 2), what, tone, minAt:now + minMs, endAt:now + lifeMs, endW:wall() + lifeMs, life:lifeMs, onConfirm, onCancel, key};
   render();
   return BAR;
 }
@@ -560,7 +569,7 @@ function clockText(){
 }
 function counts(){
   let a = 0, n = 0;
-  const gs = fgroups(); n += gs.length; a += gs.filter(g => g.armed === "armed").length;
+  const gs = fgroups(); n += gs.length; a += gs.filter(gOn).length;
   const hs = hazList(); n += hs.length; a += hs.filter(h => h.armed).length;
   const ls = lasers() || []; n += ls.length; a += ls.filter(l => l.armed).length;
   return {a, n};
@@ -574,7 +583,7 @@ function renderTop(){
   el.style.color = w.cls === "live" ? "var(--green)" : w.cls === "held" ? "var(--amber)" : "";
   const c = counts(), p = $("t-arm");
   // the flames, the hazer link and the laser list must all be known: one unknown makes the whole word unknown
-  const unk = !ST || lost() || !flamesKnown() || laserBad() || hazDown();
+  const unk = !ST || lost() || !flamesKnown() || laserBad() || hazDown() || fgroups().some(g => gview(g).st === "unknown");
   const testing = ST && ((ST.hazer_test && ST.hazer_test.on) || ((ST.morning || {}).laser_tests_on || []).length);
   let t, cls = "pill";
   if(unk){ t = "UNKNOWN"; cls += " warn"; }
@@ -683,7 +692,7 @@ function vTx(){
   // Hold is never disabled: the engine takes it at any time, and the page may be behind
   const hold = hpl ? B(`data-act="hold"`, "btn amber", hpl, false) : B(`data-act="hold"`, "btn amber", "HOLD", false);
   const spl = pendLabel("stop"), armed = mono() < UI.stopAt;
-  const stop = spl ? B(`data-act="stop"`, "btn red", spl, false) : B(`data-act="stop"`, "btn red", armed ? "TAP AGAIN" : "STOP<small>TAP TWICE</small>", false);
+  const stop = spl && !armed ? B(`data-act="stop"`, "btn red", spl, false) : B(`data-act="stop"`, "btn red", armed ? "TAP AGAIN" : "STOP<small>TAP TWICE</small>", false);
   return `<div class="transport">${go}${hold}${stop}</div>`;
 }
 function renderTx(){
@@ -693,7 +702,7 @@ function renderTx(){
 }
 
 /* ----- ARM ----- */
-function armedNFlame(){ return fgroups().filter(g => g.armed === "armed").length; }
+function armedNFlame(){ return fgroups().filter(gOn).length; }
 function vArm(){
   const k = UI.kind;
   const fN = flamesKnown() ? armedNFlame() : "?", fT = fgroups().length;
@@ -943,7 +952,7 @@ async function doPurge(k){
   PEND[key] = {state:"pending", at:mono()}; render();
   const r = await post("purge-request", {machines:ids, seconds:secs, seen:seenNow()});
   delete PEND[key];
-  if(!stampOk(stamp)){ render(); return; }     // the operator has moved on: a late reply opens nothing
+  if(!stampOk(stamp)){ dropped(); return; }     // the operator has moved on: a late reply opens nothing
   if(r.net){ line("NO ANSWER", "bad"); return; }
   if(!r.ok){ line(words(r), "bad"); return; }
   const min = (+r.j.min_s || 0.3) * 1000, life = (+r.j.expires_s || 5) * 1000;
@@ -1008,10 +1017,11 @@ function renderBar(){
     setHTML(s, `<button class="ln" data-act="line">${esc(BAR.text)}</button>`);
     return;
   }
-  s.className = "";
+  s.className = "cf";
   const ready = mono() >= BAR.minAt && !lost();
   setHTML(s, `<i class="t" id="drain"></i><span class="what">${esc(BAR.what)}</span>` +
-    B(`data-act="ok"`, "btn " + BAR.tone, "CONFIRM", !ready) + B(`data-act="no" aria-label="Cancel"`, "btn x", "&#10005;"));
+    (BAR.flip ? B(`data-act="ok"`, "btn " + BAR.tone, "CONFIRM", !ready) + B(`data-act="no" aria-label="Cancel"`, "btn x", "&#10005;")
+              : B(`data-act="no" aria-label="Cancel"`, "btn x", "&#10005;") + B(`data-act="ok"`, "btn " + BAR.tone, "CONFIRM", !ready)));
   const d = $("drain");
   if(d) d.style.transform = "scaleX(" + Math.min(1, (mono() - (BAR.endAt - BAR.life)) / BAR.life) + ")";
 }
@@ -1076,8 +1086,14 @@ function reportHTML(){
 function touched(e){
   T_PREV = T_LAST; T_LAST = mono();
   const t = e && e.target;
+  const q = e && e.touches && e.touches[0] ? e.touches[0] : e;
+  P_LAST = q && typeof q.clientX === "number" ? {x:q.clientX, y:q.clientY} : null;
   if(!(t && t.closest && t.closest("#sheet"))) TAPN++;
+  // a touch too soon before a Confirm would not count: the button says so by staying grey until one will
+  if(BAR && BAR.kind === "confirm" && T_LAST - T_PREV < 700 && BAR.minAt < T_LAST + 700){ BAR.minAt = T_LAST + 700; render(); }
 }
+// a Confirm is never taken from the spot that opened it (a second tap on the same place)
+function sameSpot(a, b){ return !!(a && b) && Math.abs(a.x - b.x) < 56 && Math.abs(a.y - b.y) < 56; }
 document.addEventListener(window.PointerEvent ? "pointerdown" : "touchstart", touched, true);
 $("main").addEventListener("scroll", () => { TAPN++; }, {passive:true});
 document.addEventListener("click", e => {
@@ -1116,6 +1132,7 @@ const ACT = {
     if(barGone(BAR)){ barClose(); return; }
     if(mono() < BAR.minAt || lost()) return;
     if(T_LAST - T_PREV < 700) return;      // not a deliberate, separate tap
+    if(sameSpot(P_LAST, BAR.at0)) return;  // a repeat on the spot that opened it
     const f = BAR.onConfirm; endBar(); render(); f();
   },
   async mm(d){
@@ -1185,7 +1202,7 @@ async function armGroup(name){
   PEND[key] = {state:"pending", at:mono()}; render();
   const q = await armRequest(name);
   delete PEND[key];
-  if(!stampOk(stamp)){ render(); return; }     // a late reply never puts a flame Confirm under the finger
+  if(!stampOk(stamp)){ dropped(); return; }     // a late reply never puts a flame Confirm under the finger
   if(q.err){ line(q.err, "bad"); return; }
   ask("ARM " + name.toUpperCase(), "green", q.min, q.life - (mono() - q.sent), async () => {
     PEND[key] = {state:"pending", at:mono()}; render();
@@ -1277,7 +1294,7 @@ function disGroup(name){
   sendSafe(key, "group-disarm", () => ({group:name, seen:seenNow()}), r => {
     if(!r.ok){ line(words(r), "bad"); return; }
     if(r.j.forced || r.j.confirmed === false) line(words(r), "warn");
-    track(key, st => { const g = ((st.flames || {}).groups || []).find(x => x.name === name); return !!(g && g.armed === "disarmed" && flamesKnown()); });
+    track(key, st => { const g = ((st.flames || {}).groups || []).find(x => x.name === name); return !!(g && !gOn(g) && flamesKnown()); });
   });
 }
 function disAllFlames(){
@@ -1286,7 +1303,7 @@ function disAllFlames(){
   sendSafe(key, "disarm-all", () => ({seen:seenNow()}), r => {
     if(!r.ok){ line(words(r), "bad"); return; }
     if(r.j.plain === false) line(words(r), "warn");
-    track(key, st => flamesKnown() && (st.flames.groups || []).every(g => g.armed === "disarmed"));
+    track(key, st => flamesKnown() && (st.flames.groups || []).every(g => !gOn(g)));
   });
 }
 /* lock */
@@ -1344,7 +1361,7 @@ function hazArm(who){
     PEND[key] = {state:"pending", at:mono()}; render();
     let r;
     if(who === "*") r = await post("hazers-arm-all", {seen:seenNow()});
-    else r = await post("hazer", {hazer:who, on:true});
+    else r = await post("hazer", {hazer:who, on:true, seen:seenNow()});
     if(r.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
     if(!r.ok){ delete PEND[key]; line(words(r), "bad"); return; }
     if(who === "*" && r.j.not_armed && r.j.not_armed.length) line(r.j.not_armed.map(x => x.name + ": " + x.why).join(" "), "warn");
@@ -1384,7 +1401,7 @@ function lasArm(ids, key0){
   const key = "arm:" + key0;
   ask("ARM " + (ids == null ? "ALL LASERS" : (ids.length === 1 ? (ls.find(l => l.id === ids[0]) || {}).name || ids[0] : key0.replace(/^laser:g:/, "")).toUpperCase()), "green", 300, 8000, async () => {
     PEND[key] = {state:"pending", at:mono()}; render();
-    const r = await post("laser-arm", {lasers:todo, on:true, confirmed:true});
+    const r = await post("laser-arm", {lasers:todo, on:true, confirmed:true, seen:seenNow()});
     if(r.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
     if(!r.ok){ delete PEND[key]; line(words(r), "bad"); return; }
     track(key, st => { const l = (st.laser_arm || {}).lasers || []; return todo.every(id => (l.find(x => x.id === id) || {}).armed); });
@@ -1496,7 +1513,7 @@ function doCont(){
   const sig = off.join("|");
   post("preroll-continue", {phase:"begin", token, seen:seenNow()}).then(r => {
     delete PEND[key];
-    if(!stampOk(stamp)){ render(); return; }     // a late reply never opens a Confirm the operator did not just ask for
+    if(!stampOk(stamp)){ dropped(); return; }     // a late reply never opens a Confirm the operator did not just ask for
     if(r.net){ line("NO ANSWER", "bad"); return; }
     if(!r.ok){ line(words(r), "bad"); return; }
     const hold = (+r.j.hold_s || +(((ST || {}).preroll || {}).continue_hold_s) || 1) * 1000 + 150;
@@ -1517,7 +1534,7 @@ async function doMaster(){
   // One press, one request: the engine does every step itself, so a bad
   // link can never land one disarm and lose another. Tried until answered.
   cancelSeq("DISARMED");
-  const key = "master", t0 = mono();
+  const key = "master", t0 = mono(), w0 = wall();
   let mm = masterMode();
   if(RETRY[key]) return;
   RETRY[key] = true; PEND[key] = {state:"sending", at:mono()}; render();
@@ -1526,7 +1543,7 @@ async function doMaster(){
   // With Stop among its steps the engine's answer waits for the Stop's fade: a longer wait, never a second request over the first.
   // With Stop among its steps the engine's answer waits for the Stop's fade, so that request is given longer; the flames do not wait on it: their own disarm goes at the tap, tried until answered.
   if(mm.stop) sendSafe("mflame", "disarm-all", () => ({seen:seenNow()}));
-  for(;;){ r = await post("master-disarm", {seen:seenNow(), age_ms:Math.round(mono() - t0)}, mm.stop ? 12000 : 2500); if(!r.net) break; await sleep(1000); }
+  for(;;){ r = await post("master-disarm", {seen:seenNow(), age_ms:Math.round(Math.max(mono() - t0, wall() - w0))}, mm.stop ? 12000 : 2500); if(!r.net) break; await sleep(1000); }
   delete RETRY[key];
   const m = r.j && r.j.mode;
   if(m && typeof m === "object") mm = {hazers:m.hazers !== false, lasers:m.lasers !== false, stop:m.stop === true};
@@ -1534,7 +1551,7 @@ async function doMaster(){
   else if(r.j && r.j.skipped && r.j.skipped.length) line("STOP NOT SENT", "bad");
   track(key, st => {
     const gs = (st.flames || {}).groups || [];
-    const fo = (st.flames && st.flames.connected && !st.flames.stale) ? gs.every(g => g.armed === "disarmed") : false;
+    const fo = (st.flames && st.flames.connected && !st.flames.stale) ? gs.every(g => !gOn(g)) : false;
     // a hazer link that is down or a laser list in error is not "disarmed": DISARMED needs what the mode covers to be known
     const hz = st.hazers || {}, la = st.laser_arm || {};
     const ho = !hz.down && (hz.hazers || []).every(h => !h.armed);
@@ -1602,6 +1619,9 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("pagehide", pageAway);
 window.addEventListener("resize", () => { try{ fitSheet(); }catch(e){} });
+let TY0 = null;
+document.addEventListener("touchstart", e => { const t = e.touches && e.touches[0]; TY0 = t && !(e.target.closest && e.target.closest("#main, #cfg .box, #sheet .ln")) ? t.clientY : null; }, {passive:true});
+document.addEventListener("touchmove", e => { const t = e.touches && e.touches[0]; if(TY0 != null && t && t.clientY - TY0 > 10 && e.cancelable) e.preventDefault(); }, {passive:false});
 let WL = null;
 async function wake(){ try{ if(navigator.wakeLock && document.visibilityState === "visible") WL = await navigator.wakeLock.request("screen"); }catch(e){} }
 wake();
