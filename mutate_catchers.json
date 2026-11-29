@@ -1,4 +1,8 @@
 {
+"confirm purge: a group disarmed on the Stream Deck's own key is not a cut": "test_confirm_purge_tap_then_confirm",
+"confirm purge: the show PC page's Stop does not void a Purge tap": "test_confirm_purge_tap_then_confirm",
+"confirm purge: an operator's Clear does not void a Purge tap": "test_confirm_purge_tap_then_confirm",
+"confirm purge: a cut inside the pass that starts the purge lets it run": "test_confirm_purge_tap_then_confirm",
 "confirm arm: 'nothing was armed' is said over a group that is": "test_confirm_arm_tap_then_confirm",
 "confirm arm: a Confirm after the ticket's 5 s arms": "test_confirm_arm_tap_then_confirm",
 "confirm arm: a Confirm with the Arm tap itself arms": "test_confirm_arm_tap_then_confirm",
