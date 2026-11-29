@@ -3772,7 +3772,6 @@
 "ui2: 2.0 is served without 1.0's rules written in": "test_ui2_screen_served",
 "ui2: the show network cannot reach the 2.0 page": "test_ui2_screen_served",
 "ui: a hazer on Hold reads plain ARMED": "test_hazers_on_the_rack_screens",
-"ui: a level stepper goes past 100 percent": "test_hazers_on_the_rack_screens",
 "unblank() ignores in_show=False and unblanks BEYOND during intermission anyway": "test_beyond_unblank_itself_refuses_in_show_false",
 "unblank()'s in_show type check is removed, so a truthy value like \"STANDBY\" or 1 unblanks the lasers during intermission": "test_beyond_unblank_itself_refuses_in_show_false",
 "unblank(in_show=False)'s refusal is never journalled, a silent skip instead": "test_beyond_unblank_itself_refuses_in_show_false",

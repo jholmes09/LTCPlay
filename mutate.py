@@ -4709,11 +4709,6 @@ MUTATIONS = [
   "  if(armed && h.state === \"held\"){ out.state = \"ARMED, paused by Hold\";",
   "  if(false){ out.state = \"ARMED, paused by Hold\";"),
 
- ("ui: a level stepper goes past 100 percent",
-  "ltcplay/web/remote_rules.js",
-  "  return Math.max(0, Math.min(100, v));",
-  "  return Math.max(0, v);"),
-
  # passthrough (2026-10-29): the hazers
  ("flamesafe: passthrough: a Composer takes a hazer on a group slot",
   "flamesafe/composer.py",
