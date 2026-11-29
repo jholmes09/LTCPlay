@@ -1084,6 +1084,57 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     await A.page.screenshot({path: path.join(SHOTS, "show-announce.png")});
     await A.close();
   }
+  // cold review of #324: a DISARM tile is never dead, a Confirm above a top tile is taken, long names keep both ends
+  {
+    const rig = realRig(); rig.groups[0].armed = "armed"; rig.stuck = true;
+    const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm"); await sleep(500);
+    const DF = '#main .tile[data-act="dis-all"]';
+    rig.posts.length = 0;
+    await A.page.tap(DF); await sleep(600);
+    check(!(await A.page.locator(DF).isDisabled()), "DISARM FLAMES stays live after an answered tap that left a group armed");
+    await A.page.tap(DF); await sleep(600);
+    check(rig.posts.filter((p) => p.name === "disarm-all").length >= 2, "and a second tap sends disarm-all again: " + rig.posts.filter((p) => p.name === "disarm-all").length);
+    rig.stuck = false; rig.groups[0].armed = "disarmed"; rig.armDelay = 6000; await sleep(4200);
+    // an arm that is out: its own tile is a live DISARM, not a dead PENDING tile
+    const G1 = '#main .tile[data-n="Group 1"]';
+    await A.page.tap(G1); await sleep(1100);
+    await A.page.tap('#sheet [data-act="ok"]'); await sleep(700);
+    const mid = await A.page.evaluate((q) => { const b = document.querySelector(q); return {act: b.dataset.act, dis: b.disabled, st: b.querySelector(".st").textContent}; }, G1);
+    check(mid.act === "dis" && !mid.dis, "an arm that is out: the group's tile is a live DISARM: " + JSON.stringify(mid));
+    rig.posts.length = 0;
+    await A.page.tap(G1); await sleep(700);
+    check(rig.posts.some((p) => p.name === "group-disarm" && p.body.group === "Group 1"), "and a tap on it disarms that group");
+    rig.armDelay = 300; rig.groups.forEach((g) => (g.armed = "disarmed")); rig.runs.length = 0; await sleep(4500);
+    // CONFIRM straight above the tile that asked is taken (the strip never moves, so it is never the same spot)
+    const G2 = '#main .tile[data-n="Group 2"]';
+    const bx = await A.page.locator(G2).boundingBox();
+    rig.posts.length = 0;
+    await A.page.touchscreen.tap(bx.x + bx.width / 2, bx.y + 4); await sleep(1100);
+    const ok = await A.page.locator('#sheet [data-act="ok"]').boundingBox();
+    await A.page.touchscreen.tap(bx.x + bx.width / 2, ok.y + ok.height - 3); await sleep(700);
+    check(rig.posts.some((p) => p.name === "arm-confirm" && p.body.group === "Group 2"), "CONFIRM tapped at its lower edge straight above the tile that asked is taken");
+    await A.close();
+  }
+  {
+    const rig = realRig();
+    const N = ["Upstage left catwalk flame bar section north", "Upstage left catwalk flame bar section south"];
+    N.forEach((n, i) => { const old = rig.groups[i].name; rig.groups[i].name = n; rig.machines.forEach((m) => { if (m.group === old) m.group = n; }); });
+    for (const w of [390, 320]) {
+      const A = await open(browser, [w, 664], rig);
+      await tab(A.page, "arm"); await sleep(500);
+      const nm = await A.page.evaluate(() => [...document.querySelectorAll("#main .tile .nm")].slice(0, 2).map((e) => e.textContent));
+      check(nm[0] !== nm[1] && /north$/i.test(nm[0]) && /south$/i.test(nm[1]), `${w}: two long names that differ in their last word read differently on their tiles: ${nm.join(" | ")}`);
+      const whats = [];
+      for (const i of [0, 1]) {
+        await A.page.locator("#main .tile").nth(i).tap(); await sleep(900);
+        whats.push(await A.page.evaluate(() => { const e = document.querySelector("#sheet .what"); return {t: e.textContent, fit: e.scrollWidth <= e.clientWidth + 1}; }));
+        await A.page.tap('#sheet [data-act="no"]'); await sleep(1700);
+      }
+      check(whats[0].t !== whats[1].t && /NORTH$/.test(whats[0].t) && /SOUTH$/.test(whats[1].t) && whats[0].fit && whats[1].fit, `${w}: and in the Confirm's words, whole on one line: ${JSON.stringify(whats)}`);
+      await A.close();
+    }
+  }
   await browser.close();
   console.log(`phone_test: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

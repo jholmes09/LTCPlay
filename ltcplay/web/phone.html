@@ -298,6 +298,9 @@ const hms = t => { t = Math.max(0, Math.round(t)); return p2(Math.floor(t / 3600
 function clock12(hm){ const m = /^(\d{1,2}):(\d{2})/.exec(String(hm || "")); if(!m) return String(hm || ""); let h = +m[1]; const ap = h >= 12 ? "PM" : "AM"; h = h % 12 || 12; return h + ":" + m[2] + " " + ap; }
 function short(t, n){ t = String(t || "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + "\u2026" : t; }
 
+// A long name keeps both ends: two names that differ only in their last word must never read the same.
+function midCut(t, n){ t = String(t || "").replace(/\s+/g, " ").trim(); if(t.length <= n) return t; const h = Math.ceil((n - 1) / 2); return t.slice(0, h).trimEnd() + "\u2026" + t.slice(t.length - (n - 1 - h)).trimStart(); }
+function whatFit(t){ let fs = 16; try{ fs = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16; }catch(e){} return midCut(t, Math.max(14, Math.floor((window.innerWidth - 32) / (0.72 * fs)))); }
 async function getJSON(p, ms){
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), ms || 1500);
@@ -751,14 +754,15 @@ function renderTx(){
 // the hazers, ARM ALL HAZERS, HAZERS OFF. Every state is the engine's; with no contact every state reads UNKNOWN.
 function tileBtn(act, data, key, name, word, cls, dis){
   const asking = !!(BAR && BAR.kind === "confirm" && BAR.key === key);
-  return `<button data-act="${act}" ${data || ""} class="tile ${cls || ""}${asking ? " asking" : ""}"${dis ? " disabled" : ""}><b class="nm">${esc(name)}</b>${word ? `<span class="st">${esc(word)}</span>` : ""}</button>`;
+  return `<button data-act="${act}" ${data || ""} class="tile ${cls || ""}${asking ? " asking" : ""}"${dis ? " disabled" : ""}><b class="nm">${esc(midCut(name, 24))}</b>${word ? `<span class="st">${esc(word)}</span>` : ""}</button>`;
 }
 // A tile for a thing that is armed, waiting or not known disarms; one that is safe arms. pendLabel() puts SENDING,
 // PENDING or NO ANSWER in the state line while a press is out.
 function stTile(armAct, disAct, data, kind, name, st, canArm, full){
   const ak = "arm:" + kind, dk = "dis:" + kind, ap = pendLabel(ak), dp = pendLabel(dk);
   if(st === "safe"){
-    if(ap) return tileBtn(armAct, data, ak, name, ap, ap === "NO ANSWER" ? "noans" : "", ap === "PENDING" || !canArm || !!full);
+    // an arm that is out may land: the tile is a live DISARM until the engine says which (never a dead tile)
+    if(ap) return tileBtn(disAct, data, dk, name, dp || ap, (dp || ap) === "NO ANSWER" ? "noans" : "wait", false);
     if(full) return tileBtn(armAct, data, ak, name, "LOCKED", "locked", true);
     return tileBtn(armAct, data, ak, name, "SAFE", "safe", !canArm);
   }
@@ -776,13 +780,13 @@ function laserTile(canArm){
   if(lost() || laserBad()) return tileBtn("dis-all-laser", "", dk, "LASERS", dp || "UNKNOWN", dp === "NO ANSWER" ? "noans" : "unk", false);
   // armed, or some armed: one tap disarms all of them
   if(a) return tileBtn("dis-all-laser", "", dk, "LASERS", dp || (a === n ? "ARMED" : a + "/" + n), dp === "NO ANSWER" ? "noans" : a === n ? "armed" : "part", false);
-  if(ap) return tileBtn("arm-all-laser", "", ak, "LASERS", ap, ap === "NO ANSWER" ? "noans" : "", ap === "PENDING" || !canArm);
+  if(ap) return tileBtn("dis-all-laser", "", dk, "LASERS", dp || ap, (dp || ap) === "NO ANSWER" ? "noans" : "wait", false);
   if(n > 0 && ls.every(l => l.locked)) return tileBtn("arm-all-laser", "", ak, "LASERS", "LOCKED", "locked", true);
   return tileBtn("arm-all-laser", "", ak, "LASERS", "SAFE", "safe", !canArm);
 }
 function actTile(act, key, name, cls, dis){
   const pl = pendLabel(key);
-  return tileBtn(act, "", key, name, pl || "", "act " + (cls || "") + (pl === "NO ANSWER" ? " noans" : ""), pl === "PENDING" ? true : dis);
+  return tileBtn(act, "", key, name, pl || "", "act " + (cls || "") + (pl === "NO ANSWER" ? " noans" : ""), pl === "PENDING" && act.indexOf("dis") !== 0 ? true : dis);   // a DISARM tile is never disabled
 }
 function vArm(){
   const known = flamesKnown(), canArm = may("arm") && !lost();
@@ -1026,7 +1030,7 @@ function renderBar(){
   }
   setCls(s, "cf");
   const ready = mono() >= BAR.minAt && !lost();
-  const html = (label, off) => `<i class="t" id="drain"></i><span class="what">${esc(BAR.what)}</span>` +
+  const html = (label, off) => `<i class="t" id="drain"></i><span class="what">${esc(whatFit(BAR.what))}</span>` +
     B(`data-act="no" aria-label="Cancel"`, "btn x", "CANCEL") + B(`data-act="ok"`, "btn " + BAR.tone, label, off);
   setHTML(s, html(ready ? "CONFIRM" : "WAIT", !ready));
   // a screen too short for it (a phone on its side): nothing is confirmed there, and the button says why
@@ -1170,6 +1174,7 @@ if(PTR){
   document.addEventListener("pointercancel", e => { delete PDOWN[e.pointerId]; }, true);
 }
 // a Confirm is never taken from the spot that opened it (a second tap on the same place)
+function inStrip(p){ if(!p) return false; const r = $("sheet").getBoundingClientRect(); return p.y >= r.top - 8 && p.y <= r.bottom + 8; }
 function sameSpot(a, b){ return !!(a && b) && Math.abs(a.x - b.x) < 56 && Math.abs(a.y - b.y) < 56; }
 document.addEventListener(window.PointerEvent ? "pointerdown" : "touchstart", touched, true);
 $("main").addEventListener("scroll", () => { TAPN++; }, {passive:true});
@@ -1208,7 +1213,9 @@ const ACT = {
     if(!BAR || BAR.kind !== "confirm") return;
     if(barGone(BAR)){ barClose(); return; }
     if(mono() < BAR.minAt || lost()) return;
-    if(sameSpot(P_LAST, BAR.at0)) return;  // a repeat on the spot that opened it
+    // a repeat on the spot that opened it: only a touch that went down in the strip itself can be one, since the strip
+    // never moves and no tile is under it
+    if(inStrip(BAR.at0) && sameSpot(P_LAST, BAR.at0)) return;
     if(!barFits()) return;                 // CONFIRM is not whole on the screen
     const f = BAR.onConfirm; endBar(); render(); f();
   },
