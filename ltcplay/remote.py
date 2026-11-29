@@ -7816,11 +7816,17 @@ class Remote:
 
     def hazer_test_show_busy(self):
         """Why a show owns the hazers now (the hazer test is refused, and
-        one running ends), or "": the scheduled show playing, or show
-        control on or starting (the timed purge's own test). Hold (between
-        shows, after a Stop, or a show paused mid show) and no schedule at
-        all are not busy (Jeff, 2026-11-14: hazers like flames); Resume
-        ends the test first (tests_off_for_show). Fails closed."""
+        one running ends), or "": only while a show is actively playing
+        (Jeff, 2026-11-29: "It's not supposed to lock out if show control
+        is running. It's supposed to lock out only if a show is actively
+        playing"). That is the scheduled show playing (SHOW), the show
+        clock playing a cue (a show file's cue outside the schedule), and
+        the seconds a show is starting or a Stop is being carried out.
+        Show control merely being on, between shows, refuses nothing; nor
+        does a Hold (between shows, after a Stop, or a show paused mid
+        show) or no schedule at all. A test that is running ends when a
+        show starts playing (this is asked on every beat of it), and
+        Resume ends it first (tests_off_for_show). Fails closed."""
         try:
             # Read here, not through hazer_show_state (which reads an error
             # as idle): an error is busy (fail closed).
@@ -7833,37 +7839,21 @@ class Remote:
             why = self.start_underway()
             if why:
                 return why
-            if self._on_hold_for_tests():
-                # On Hold (Jeff, 2026-11-14): show control stays on in a
-                # real night and does not refuse the test then; a show
-                # file starting still does.
-                try:
-                    starting = (self.control.state() or {}).get("starting")
-                except Exception:                # noqa: BLE001
-                    return ("show control's state could not be read, so "
-                            "the test is refused")
-                if starting:
-                    return ("a show file is starting; wait for it, or turn "
-                            "show control off first")
-                return ""
-            # Stop leaves show control on (#231): the way out is to turn
-            # it off (End rehearsal in a rehearsal), as the timed purge says.
-            if getattr(getattr(self.control, "session", None), "running",
-                       False):
-                return ("show control is on; turn show control off first "
-                        "(End rehearsal in a rehearsal)")
+            clock = self._ht_clock()
+            if clock == "playing":
+                return "a show is playing, and the show drives the hazers"
+            if clock == "unknown":
+                return ("show control is on with a show file that follows "
+                        "incoming timecode, so a show can play at any "
+                        "moment; turn show control off first")
             try:
-                cs = self.control.state() or {}
+                starting = (self.control.state() or {}).get("starting")
             except Exception:                    # noqa: BLE001
-                # Fail closed: not known is busy, never off.
-                return "show control's state could not be read"
-            # Starting or running is on here, stricter than the status's
-            # show_control_on (which reads a starting file under a Run gate
-            # as off): the test never runs while show control may be on.
-            if cs.get("starting") or cs.get("running") or \
-                    self.show_control_on(cs):
-                return ("show control is on; turn show control off first "
-                        "(End rehearsal in a rehearsal)")
+                # Fail closed: not known is busy.
+                return ("show control's state could not be read, so the "
+                        "test is refused")
+            if starting:
+                return "a show file is starting; wait for it"
         except Exception as e:                   # noqa: BLE001
             return f"the engine's state could not be read ({type(e).__name__})"
         return ""
@@ -7902,19 +7892,40 @@ class Remote:
 
     def hazer_test_gate(self):
         """The flame link's per-frame gate for the hazer test: True only
-        with no show playing or held and show control's session not
-        running (plain reads, no locks). False on any error."""
+        with no show playing (the scheduled show, or the show clock
+        playing a cue). Show control being on, between shows, does not
+        shut it (Jeff, 2026-11-29). Plain reads, no locks. False on any
+        error."""
         try:
             if self._ht_state() != "idle":
                 return False
-            if self._on_hold_for_tests():
-                return True
-            if getattr(getattr(self.control, "session", None), "running",
-                       False):
+            if self._ht_clock() != "idle":
                 return False
             return True
         except Exception:                        # noqa: BLE001
             return False
+
+    def _ht_clock(self):
+        """Is show control's show file playing, for the hazer test:
+        "playing", "idle" or "unknown". Only a show clock that says so
+        (the audio master's `playing`) is believed. A session running a
+        show file with no clock, or one that follows incoming timecode,
+        cannot say whether a show plays, so off a Hold it is "unknown"
+        and the test is refused as before 2026-11-29 (cold review of
+        #323, P1). Plain reads, no locks; raises on an error (the callers
+        fail closed)."""
+        s = getattr(self.control, "session", None)
+        if s is None:
+            return "idle"
+        clk = getattr(s, "clock", None)
+        p = getattr(clk, "playing", None) if clk is not None else None
+        if p is True:
+            return "playing"
+        if p is False:
+            return "idle"
+        if getattr(s, "running", False) and not self._on_hold_for_tests():
+            return "unknown"
+        return "idle"
 
     def hazer_test_signed_out(self, token, who):
         """As pump_signed_out, for the hazer test. Never raises."""

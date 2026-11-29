@@ -1121,13 +1121,14 @@ channel, and is either ARMED or DISARMED.
   (HAZE ON in the top bar, HAZE TEST on its tile) only when the engine
   says so; Not known with no contact, and then the button is Turn off.
   - Each turns off by itself 60 s after its press.
-  - Off on Stop, a Hold press, Hazers off, a show or show control
-    starting.
-  - Allowed on any Hold (between shows, after a Stop, or during a show),
-    show control on or off, and with no schedule loaded with show
-    control off. Refused while a show plays, while the show clock plays,
-    while a show file is starting, and with show control on when not on
-    Hold (Jeff, 2026-11-14). Resume turns it off first.
+  - Off on Stop, a Hold press, Hazers off, a show starting or a show
+    file starting.
+  - Refused only while a show plays: the scheduled show, the show clock
+    playing a cue, or a show file starting (Jeff, 2026-11-29). Between
+    shows and on any Hold it runs with show control on or off. One
+    exception: with show control on and a show file that follows
+    incoming timecode it is refused off a Hold, because a show can play
+    at any moment. Resume turns it off first.
   - Off if this screen goes quiet 10 s.
   It needs the arm row (as arming a hazer) and every check arming a
   hazer has, and a Haze level above 0 on each hazer turned on.
@@ -2024,7 +2025,12 @@ stop:
   again. On the Stop's Hold, before Resume, you may test anything, as on
   any Hold, also one pressed during a show (Jeff, 2026-11-14): fire a
   flame test, run a timed purge or the hazer test (show control may stay
-  on during any Hold), arm a laser and run its test. A laser armed on Hold stays dark
+  on during any Hold), arm a laser and run its test. The hazer test is
+  refused only while a show is playing: between shows it runs with show
+  control on or off, and a show starting ends it. One exception: with
+  show control on and a show file that follows incoming timecode, a show
+  can play at any moment, so off a Hold it is refused until show control
+  is off. A laser armed on Hold stays dark
   while held. Resume does not disarm it (Jeff's ruling): it lights with
   no fresh arm when the show plays again (at once after a Hold during a
   show, else at the next show start). Armed is not safe: disarm it
