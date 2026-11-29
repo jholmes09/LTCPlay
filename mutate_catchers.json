@@ -4273,6 +4273,7 @@
 "mid-show Hold: web.serve gives the Morning page the old live check": "test_laser_arm_through_web_serve",
 "hazer test: a show starting leaves it on": "test_hazer_test_at_the_engine",
 "hazer test: the show clock playing a cue leaves it on": "test_hold_and_no_schedule_allow_tests_not_a_live_show",
+"hazer test: a show file that follows timecode is read as not playing": "test_hold_and_no_schedule_allow_tests_not_a_live_show",
 "hazer test: a show file starting leaves it on": "test_hold_and_no_schedule_allow_tests_not_a_live_show",
 "hazer test: show control's state unreadable is read as not starting": "test_hold_and_no_schedule_allow_tests_not_a_live_show",
 "hazer test: ON skips the checks arming a hazer has": "test_hazer_test_at_the_engine",

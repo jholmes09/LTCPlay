@@ -77475,7 +77475,9 @@ def test_hazer_test_at_the_engine():
             reset()
         st, out, run = tap(True)
         sess = getattr(R.remote.control, "session", None)
-        R.remote.control.session = type("Sess", (), {"running": True})()
+        R.remote.control.session = type(
+            "Sess", (), {"running": True,
+                         "clock": type("Clk", (), {"playing": False})()})()
         try:
             check(wire()[0] == [102, 153, 0, 0, 0, 0],
                   "show control's session running, no show playing: still "
@@ -77486,6 +77488,10 @@ def test_hazer_test_at_the_engine():
             check(wire() == ([0] * 6, []),
                   "the show clock playing a cue: no hazer driven, before "
                   "the engine's pass")
+            R.remote.control.session = type("Sess", (), {"running": True})()
+            check(wire() == ([0] * 6, []),
+                  "a show file with no clock of its own (it follows "
+                  "timecode): no hazer driven")
         finally:
             R.remote.control.session = sess
         tap(False)
@@ -113905,7 +113911,11 @@ def test_show_control_refusals_say_turn_it_off():
     # file starting says wait, and never "End rehearsal in a rehearsal".
     for how, ctl, want in (
             ("the session running",
-             types.SimpleNamespace(session=run, state=lambda: {}), ""),
+             types.SimpleNamespace(
+                 session=types.SimpleNamespace(
+                     running=True,
+                     clock=types.SimpleNamespace(playing=False)),
+                 state=lambda: {}), ""),
             ("the engine's state starting",
              types.SimpleNamespace(session=None,
                                    state=lambda: {"starting": True}),
@@ -113913,8 +113923,8 @@ def test_show_control_refusals_say_turn_it_off():
         fake = types.SimpleNamespace(schedule=None, control=ctl,
                                      _ht_state=lambda: "idle",
                                      _on_hold_for_tests=lambda: False,
-                                     start_underway=lambda: "",
-                                     show_control_on=lambda cs: False)
+                                     start_underway=lambda: "")
+        fake._ht_clock = RM.Remote._ht_clock.__get__(fake)
         why = RM.Remote.hazer_test_show_busy(fake)
         check(why == want,
               f"the hazers on the Purge page with {how}: {why!r}")
@@ -113932,7 +113942,9 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
             "the operator tests anything: a timed purge, the hazer test, "
             "arming a laser (never lit there). Still refused: a show live "
             "(SHOW, or PAUSED mid show), the show clock playing a cue, "
-            "show control on, Stop under way, the night closing")
+            "show control on (the timed purge; the hazer test only with "
+            "a show file that follows timecode), Stop under way, the "
+            "night closing")
     import types
     from ltcplay import remote as RM
     NS = types.SimpleNamespace
@@ -113951,7 +113963,7 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
         for name in ("_ht_state", "laser_arm_blockers",
                      "show_live_refusal", "morning_live_refusal",
                      "_on_hold_for_tests", "_programming_paused",
-                     "start_underway"):
+                     "_ht_clock", "start_underway"):
             setattr(f, name, getattr(RM.Remote, name).__get__(f))
         return f
     # ALLOWED: the schedule's Hold, between shows and after a Stop, and no
@@ -114088,6 +114100,26 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
               "show file is starting" in RM.Remote.hazer_test_show_busy(f),
               f"{st_}, a show file starting: the timed purge and the hazer "
               f"test refused: {RM.Remote.hazer_test_show_busy(f)!r}")
+    # A show file that follows incoming timecode (no clock of its own, or
+    # one with no `playing`): whether a show plays cannot be read, so off
+    # a Hold the hazer test is refused as before (cold review of #323).
+    for clk_ in (None, NS()):
+        for st_, ok_ in (("IDLE", False), ("STANDBY", False),
+                         (None, False), ("HOLD", True), ("PAUSED", True)):
+            f = fake(st_, look="HELD", session_running=True,
+                     no_machine=st_ is None)
+            f.control.session.clock = clk_
+            f._ht_clock = RM.Remote._ht_clock.__get__(f)
+            busy_ = RM.Remote.hazer_test_show_busy(f)
+            gate_ = RM.Remote.hazer_test_gate(f)
+            check((busy_ == "" and gate_ is True) if ok_ else
+                  ("follows incoming timecode" in busy_ and gate_ is False),
+                  f"{st_}, a show file following timecode ({clk_!r}): "
+                  f"refused off a Hold: {busy_!r} {gate_!r}")
+            f.control.session.running = False
+            check(RM.Remote.hazer_test_show_busy(f) == "" and
+                  RM.Remote.hazer_test_gate(f) is True,
+                  f"{st_}, show control off: allowed")
     f = fake("HOLD", look="HELD")
 
     def _boom():

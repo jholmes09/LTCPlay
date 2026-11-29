@@ -2537,8 +2537,8 @@ class FlameLink:
                 if len(sp) == len(values) and not dropped \
                 else bytes(UNIVERSE_SIZE)
             # Never while a show cue plays (the show owns the hazers) or the
-            # engine's gate says a show or show control has begun: not
-            # even for the engine's next pass.
+            # engine's gate says a show has begun: not even for the
+            # engine's next pass.
             test = self._htest_live() if aid == self.abort_id and \
                 tgate and not self._haze_live else frozenset()
             wire = self._with_haze(values, run and gen == self._zero_gen)

@@ -27051,8 +27051,13 @@ def build():
 
  ('hazer test: the show clock playing a cue leaves it on',
   'ltcplay/remote.py',
-  '            if clk is not None and getattr(clk, "playing", False):\n                return "a show is playing, and the show drives the hazers"\n',
+  '            if clock == "playing":\n                return "a show is playing, and the show drives the hazers"\n',
   '            if False:\n                return "a show is playing, and the show drives the hazers"\n'),
+
+ ('hazer test: a show file that follows timecode is read as not playing',
+  'ltcplay/remote.py',
+  '        if getattr(s, "running", False) and not self._on_hold_for_tests():\n            return "unknown"\n',
+  ''),
 
  ('hazer test: a show file starting leaves it on',
   'ltcplay/remote.py',
@@ -27196,7 +27201,7 @@ def build():
 
  ('hazer test: the per-frame gate ignores the show clock playing a cue',
   'ltcplay/remote.py',
-  '            if clk is not None and getattr(clk, "playing", False):\n                return False\n            return True\n',
+  '            if self._ht_clock() != "idle":\n                return False\n            return True\n',
   '            return True\n'),
 
  ('hazer test: the per-frame gate lets a held show through',

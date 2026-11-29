@@ -7785,10 +7785,13 @@ class Remote:
             why = self.start_underway()
             if why:
                 return why
-            s = getattr(self.control, "session", None)
-            clk = getattr(s, "clock", None) if s is not None else None
-            if clk is not None and getattr(clk, "playing", False):
+            clock = self._ht_clock()
+            if clock == "playing":
                 return "a show is playing, and the show drives the hazers"
+            if clock == "unknown":
+                return ("show control is on with a show file that follows "
+                        "incoming timecode, so a show can play at any "
+                        "moment; turn show control off first")
             try:
                 starting = (self.control.state() or {}).get("starting")
             except Exception:                    # noqa: BLE001
@@ -7842,13 +7845,33 @@ class Remote:
         try:
             if self._ht_state() != "idle":
                 return False
-            s = getattr(self.control, "session", None)
-            clk = getattr(s, "clock", None) if s is not None else None
-            if clk is not None and getattr(clk, "playing", False):
+            if self._ht_clock() != "idle":
                 return False
             return True
         except Exception:                        # noqa: BLE001
             return False
+
+    def _ht_clock(self):
+        """Is show control's show file playing, for the hazer test:
+        "playing", "idle" or "unknown". Only a show clock that says so
+        (the audio master's `playing`) is believed. A session running a
+        show file with no clock, or one that follows incoming timecode,
+        cannot say whether a show plays, so off a Hold it is "unknown"
+        and the test is refused as before 2026-11-29 (cold review of
+        #323, P1). Plain reads, no locks; raises on an error (the callers
+        fail closed)."""
+        s = getattr(self.control, "session", None)
+        if s is None:
+            return "idle"
+        clk = getattr(s, "clock", None)
+        p = getattr(clk, "playing", None) if clk is not None else None
+        if p is True:
+            return "playing"
+        if p is False:
+            return "idle"
+        if getattr(s, "running", False) and not self._on_hold_for_tests():
+            return "unknown"
+        return "idle"
 
     def hazer_test_signed_out(self, token, who):
         """As pump_signed_out, for the hazer test. Never raises."""
