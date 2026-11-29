@@ -756,6 +756,36 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     check(/CLEARED/.test(await A.page.textContent("#cfg")) && !/ACKED/.test(await A.page.textContent("#cfg")), "5th P0-2 an alert that is gone reads CLEARED");
     await A.close();
   }
+  // ---- sixth review
+  {
+    // P0-1: on its side (a short panel) the panel never covers Stop and Hold: they still reach the engine, and nothing is confirmed there
+    const rig = makeRig({groups: 2, machines: 1, hazers: 2}); rig.state = "SHOW"; rig.showStartedAt = Date.now();
+    const A = await open(browser, [844, 390], rig);
+    const top = (sel) => A.page.evaluate((q) => { const b = document.querySelector(q), r = b.getBoundingClientRect(); const e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !!(e && e.closest("button") === b); }, sel);
+    check(await top('[data-act="hold"]') && await top('[data-act="stop"]'), "6th P0-1 on its side: nothing lies over HOLD or STOP");
+    rig.posts.length = 0;
+    await A.page.tap('[data-act="hold"]'); await sleep(500);
+    await A.page.tap('[data-act="stop"]'); await sleep(400); await A.page.tap('[data-act="stop"]'); await sleep(600);
+    check(rig.posts.some((p) => p.name === "hold") && rig.posts.some((p) => p.name === "stop"), "6th P0-1 on its side: Hold and Stop reach the engine: " + rig.posts.map((p) => p.name).join(","));
+    await A.close();
+  }
+  {
+    // P1-1: a hazer run's STOP pressed while a Confirm is open stops it and opens no RUN Confirm
+    const rig = makeRig({groups: 2, machines: 1, hazers: 2}); rig.hzTest = {"Hazer 1": Date.now() + 60000};
+    const A = await open(browser, [390, 844], rig);
+    await tab(A.page, "service"); await sleep(400);
+    await A.page.tap('[data-act="run"]:not([disabled]) >> nth=0'); await sleep(900);
+    check(await A.page.evaluate(() => !!(BAR && BAR.kind === "confirm")), "(set up: a RUN Confirm is open)");
+    rig.posts.length = 0;
+    await A.page.tap('[data-act="run-stop"] >> nth=0'); await sleep(900);
+    check(!(await A.page.evaluate(() => !!(BAR && BAR.kind === "confirm"))), "6th P1-1 a hazer STOP opens no RUN Confirm: " + await A.page.evaluate(() => BAR && BAR.what));
+    // P1-2: the bar's words are two lines at most, and CONFIRM is 60 px or more clear of the row
+    const fit = await A.page.evaluate(() => { ask("START WITHOUT VIDEO, AUDIO, LASERS, NETWORK, FLAME NODE, BEYOND, MADMAPPER, PIXELS, HAZERS AND EVERYTHING ELSE THAT COULD FAIL", "amber", 300, 8000, () => {}, () => {});
+      const w = document.querySelector("#sheet .what").getBoundingClientRect(), o = document.querySelector('#sheet [data-act="ok"]').getBoundingClientRect(), t = document.getElementById("tx").getBoundingClientRect();
+      return {h: w.height, gap: t.top - o.bottom}; });
+    check(fit.h <= 2 * 1.4 * 17 + 4 && fit.gap >= 60, "6th P1-2 the bar's words are two lines at most and CONFIRM is clear of the row: " + JSON.stringify(fit));
+    await A.close();
+  }
   await browser.close();
   console.log(`phone_test: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

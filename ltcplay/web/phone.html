@@ -71,7 +71,7 @@ input{font:inherit}
 #alerts.warning{background:var(--amber);color:var(--amber-ink);box-shadow:0 0 0 2px var(--amber-ink)}
 #link.lost #alerts{box-shadow:0 0 0 2px var(--white)}
 
-#mainw{grid-area:main;position:relative;min-height:0;min-width:0}
+#mainw{grid-area:main;position:relative;min-height:0;min-width:0;overflow:hidden}
 #main{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;overscroll-behavior:contain;padding:12px var(--gr) 120px var(--gl);display:flex;flex-direction:column;gap:12px}
 #main>*{flex:none;min-width:0}
 #main>.show{flex:1 0 auto;padding-bottom:0}
@@ -153,7 +153,7 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 .times .rn{border-color:var(--green);color:var(--green)}
 .times .dn{opacity:.45;text-decoration:line-through}
 .transport{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-#tx{grid-area:tx;padding:8px var(--gr) 8px var(--gl);background:var(--panel);border-top:1px solid var(--line)}
+#tx{grid-area:tx;position:relative;z-index:10;padding:8px var(--gr) 8px var(--gl);background:var(--panel);border-top:1px solid var(--line)}
 #tx[hidden]{display:none}
 #master,[data-act="hold"],[data-act="stop"]{touch-action:none}
 #tx .cap.bad{display:block;text-align:center;margin-bottom:6px;color:var(--red-hi)}
@@ -188,7 +188,7 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 #mainw>#sheet[hidden]{display:none}
 #mainw>#blk{position:absolute;left:0;right:0;bottom:0;z-index:9;background:transparent}
 #mainw>#blk[hidden]{display:none}
-#sheet .what{grid-column:1/-1;font-weight:800;font-size:1.0625rem;color:var(--champagne);overflow-wrap:anywhere}
+#sheet .what{grid-column:1/-1;font-weight:800;font-size:1.0625rem;color:var(--champagne);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 #sheet .btn{min-height:4rem;font-size:1.25rem}
 #sheet .x{min-width:4rem}
 #sheet .t{position:absolute;left:0;top:-2px;height:2px;background:var(--bg);right:0;transform-origin:right}
@@ -711,6 +711,7 @@ function renderTx(){
   const t = $("tx");
   // on every tab: Stop and Hold are always one touch away
   t.hidden = false;
+  if(pressing() && t.innerHTML) return;      // never redrawn under a finger
   setHTML(t, vTx());
 }
 
@@ -992,6 +993,7 @@ function purgeWatch(){
 
 function renderMain(){
   const m = $("main");
+  if(pressing() && m.__h != null && m.__tab === UI.tab) return;      // never redrawn under a finger
   const sc = m.scrollTop;
   const fn = {show:vShow, arm:vArm, haze:vHaze, service:vService}[UI.tab];
   const h = ST ? fn() : `<div class="none">NO DATA</div>`;
@@ -1032,10 +1034,21 @@ function renderBar(){
   }
   s.className = BAR.up ? "cf up" : "cf";
   const ready = mono() >= BAR.minAt && !lost();
-  setHTML(s, `<i class="t" id="drain"></i><span class="what">${esc(BAR.what)}</span>` +
-    B(`data-act="ok"`, "btn " + BAR.tone, ready ? "CONFIRM" : "WAIT", !ready) + B(`data-act="no" aria-label="Cancel"`, "btn x", "CANCEL"));
+  const html = (label, off) => `<i class="t" id="drain"></i><span class="what">${esc(BAR.what)}</span>` +
+    B(`data-act="ok"`, "btn " + BAR.tone, label, off) + B(`data-act="no" aria-label="Cancel"`, "btn x", "CANCEL");
+  setHTML(s, html(ready ? "CONFIRM" : "WAIT", !ready));
+  // a screen too short for it (a phone on its side): nothing is confirmed there, and the button says why
+  if(!barFits()) setHTML(s, html("NO ROOM", true));
   const d = $("drain");
   if(d) d.style.transform = "scaleX(" + Math.min(1, (mono() - (BAR.endAt - BAR.life)) / BAR.life) + ")";
+}
+// CONFIRM is whole inside the panel and 60 px or more clear of the Stop, Hold, Start row.
+function barFits(){
+  try{
+    const o = $("sheet").querySelector('[data-act="ok"]'); if(!o) return false;
+    const r = o.getBoundingClientRect(), m = $("mainw").getBoundingClientRect(), t = $("tx").getBoundingClientRect();
+    return r.height > 0 && r.top >= m.top - 1 && r.bottom <= m.bottom + 1 && t.top - r.bottom >= 60;
+  }catch(e){ return false; }
 }
 function renderSheet(){
   const c = $("cfg");
@@ -1115,12 +1128,24 @@ const upAct = a => a === "hold" || a === "stop" || a === "pg-stop" || a === "run
 const PDOWN = {};        // pointer id -> the button's {a, n, id} a touch went down on
 let STOP_UP = -1e9;
 const btnKey = b => ({a:b.dataset.act || "", n:b.dataset.n || "", id:b.dataset.id || ""});
-function fire(a, b){
-  if(a === "stop"){ const t = mono(); if(t - STOP_UP < 200) return; STOP_UP = t; }
+let TOOK = false;        // this touch's press was already taken from the touch itself: its click does nothing more
+// `down`: when this press went down (a Stop press counts only if it went down after the last one came up:
+// two contacts of one resting hand are one press).
+function fire(a, b, down){
+  const t = mono();
+  if(a === "stop"){
+    if(t - STOP_UP < 200 || (down != null && down < STOP_UP)) return;
+    STOP_UP = t;
+  }
+  TOOK = true;
   if(BAR && BAR.kind === "confirm") barClose();
   try{ ACT[a](b.dataset, b); }catch(err){ line("Page error", "bad"); }
 }
+// A finger is down on Hold, Stop or a DISARM: the row and the list are not redrawn under it (on iOS the touch's
+// events go to the node it went down on, and a node that was replaced loses them). Never for more than 3 s.
+function pressing(){ const t = mono(); for(const k in PDOWN) if(t - PDOWN[k].t < 3000) return true; return false; }
 function touched(e){
+  TOOK = false;                                                // a new touch: nothing of it is taken yet
   T_PREV = T_LAST; T_LAST = mono();
   const t = e && e.target;
   const q = e && e.changedTouches && e.changedTouches[0] ? e.changedTouches[0] : e;
@@ -1132,10 +1157,11 @@ function touched(e){
   // a Confirm is live only 700 ms after the last touch anywhere but on CONFIRM itself: a finger tapping around
   // never confirms, and an operator tapping CONFIRM in a hurry is taken as soon as that time is up
   if(!onOk && BAR && BAR.kind === "confirm" && BAR.minAt < T_LAST + 700){ BAR.minAt = T_LAST + 700; render(); }
+  if(PTR) delete PDOWN[e.pointerId];                           // a press whose end never came is forgotten
   if(!PTR || !b || b.disabled || !ACT[a]) return;
   if(e.pointerType === "mouse" && e.button !== 0) return;      // never a right or middle button
   if(a === "master") fire(a, b);
-  else if(upAct(a)) PDOWN[e.pointerId] = btnKey(b);
+  else if(upAct(a)){ const k = btnKey(b); k.t = T_LAST; PDOWN[e.pointerId] = k; }
 }
 if(PTR){
   document.addEventListener("pointerup", e => {
@@ -1146,7 +1172,7 @@ if(PTR){
     if(!b || b.disabled) return;
     const k = btnKey(b);
     if(k.a !== d.a || k.n !== d.n || k.id !== d.id) return;
-    fire(d.a, b);
+    fire(d.a, b, d.t);
   }, true);
   document.addEventListener("pointercancel", e => { delete PDOWN[e.pointerId]; }, true);
 }
@@ -1160,8 +1186,14 @@ document.addEventListener("click", e => {
   if(!b || b.disabled) return;
   const a = b.dataset.act; if(!a) return;
   const h = ACT[a]; if(!h) return;
-  // the master, Hold, Stop and the disarms were taken from the touch itself: a click a pointer made does nothing more
-  if(PTR && e.detail > 0 && (a === "master" || upAct(a))) return;
+  if(PTR && e.detail > 0){
+    // The click a touch makes comes after the press was already taken from the touch itself: it does nothing
+    // more, on whatever button is under it by then (a hazer's STOP redrawn as RUN must not open RUN).
+    if(TOOK){ TOOK = false; return; }
+    // No press was taken (the touch's end never reached the page): for the presses that take risk away the
+    // click is then the press, once.
+    if(a === "master" || upAct(a)){ fire(a, b); return; }
+  }
   TAPN++;
   // any other tap ends a live confirm: a new tap may open its own, nothing else may replace it
   if(a !== "ok" && a !== "no" && BAR && BAR.kind === "confirm") barClose();
@@ -1192,6 +1224,7 @@ const ACT = {
     if(barGone(BAR)){ barClose(); return; }
     if(mono() < BAR.minAt || lost()) return;
     if(sameSpot(P_LAST, BAR.at0)) return;  // a repeat on the spot that opened it
+    if(!barFits()) return;                 // no room for it on this screen
     const f = BAR.onConfirm; endBar(); render(); f();
   },
   async mm(d){
