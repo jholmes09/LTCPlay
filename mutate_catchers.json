@@ -1,4 +1,6 @@
 {
+"arm after cut: a laser arm delayed in flight arms over a disarm": "test_arm_after_a_disarm_is_refused",
+"arm after cut: a hazer arm delayed in flight arms over Hazers off": "test_arm_after_a_disarm_is_refused",
 "master disarm: a change that could not be put back is said as done": "test_phone_master_disarm",
 "master disarm: a press that arrives late still stops the show": "test_phone_master_disarm",
 "master disarm: time in flight does not count toward a press's age": "test_phone_master_disarm",

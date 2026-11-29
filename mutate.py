@@ -12304,6 +12304,16 @@ def build():
   "                best = max(best, self.wall() - sn / 1000.0)",
   "                pass"),
 
+ ("arm after cut: a laser arm delayed in flight arms over a disarm",
+  "ltcplay/remote.py",
+  "                body.get(\"on\") is True and \\\n                self.risk_cut_since(\"lasers\", body.get(\"seen\")):",
+  "                body.get(\"on\") is True and \\\n                False:"),
+
+ ("arm after cut: a hazer arm delayed in flight arms over Hazers off",
+  "ltcplay/remote.py",
+  "        elif name in (\"hazer\", \"hazers-arm-all\") and \\\n                self.risk_cut_since(\"hazers\", body.get(\"seen\")):",
+  "        elif False:"),
+
  ('master disarm: a failed step stops the steps after it',
   'ltcplay/remote.py',
   '        if mode["lasers"]:\n            step("laser-arm", {"all": True, "on": False}, "Lasers")',

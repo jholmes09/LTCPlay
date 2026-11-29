@@ -240,6 +240,14 @@ PHONE_MASTER_DEFAULT = {"hazers": True, "lasers": True, "stop": False}
 # A master DISARM older than this when it arrives (a phone that lost its
 # link and kept trying) disarms everything and does not Stop.
 MASTER_STOP_FRESH_S = 10.0
+# An arm of a hazer or a laser that carries the status it was pressed on
+# (`seen`, the phone page sends it) is refused when a Stop, a Hold or a
+# disarm of that kind was pressed after that status was served: a request
+# delayed in flight never arms over a disarm it could not have known of.
+# A press with no `seen` (the station page's) is as before.
+ARM_AFTER_CUT = ("A Stop, a Hold or a Disarm was pressed after this screen "
+                 "last heard from the show PC. Nothing was armed. Tap "
+                 "again.")
 
 
 def master_switches(v, path=""):
@@ -7502,6 +7510,7 @@ class Remote:
         and audit lines on a thread of their own. Never raises, never
         waits."""
         hz = self.hazers
+        self._risk_cut("hazers")
         if hz is None:
             return False
         try:
@@ -7516,6 +7525,36 @@ class Remote:
         except Exception:                        # noqa: BLE001
             return False
 
+    def _risk_cut(self, kind):
+        """A Stop ("all"), or a disarm of the hazers ("hazers") or the
+        lasers ("lasers", a Hold's included: it disarms them), was pressed
+        now. A Hold leaves the hazers armed, so it is no cut to them.
+        Never raises."""
+        try:
+            cuts = getattr(self, "_risk_cuts", None)
+            if cuts is None:
+                cuts = self._risk_cuts = {}
+            cuts[kind] = self.wall()
+        except Exception:                        # noqa: BLE001
+            pass
+
+    def risk_cut_since(self, kind, seen):
+        """True when a Stop, a Hold or a disarm of `kind` was pressed at
+        or after the status a press says it was made on (`seen`, wall
+        clock ms). A press that says nothing, or no number: False."""
+        try:
+            if isinstance(seen, bool) or not isinstance(seen, (int, float)) \
+                    or not math.isfinite(seen):
+                return False
+            cuts = getattr(self, "_risk_cuts", None) or {}
+            at = max((t for k, t in cuts.items() if k in ("all", kind)),
+                     default=None)
+            # strictly after, in whole milliseconds as `seen` is: a press
+            # made on the very status that showed the disarm is fresh
+            return at is not None and int(at * 1000) > int(seen)
+        except Exception:                        # noqa: BLE001
+            return True
+
     def hazer_post(self, name, body, ctx):
         """POST hazer {"hazer": name, "on": true|false} (arm or disarm),
         hazers-off, and hazer-level {"hazer": name or "all", "haze": 0 to
@@ -7527,6 +7566,15 @@ class Remote:
         if hz is None:
             return 404, {"error": "There are no hazers in this engine."}
         who, device, _surface = self._actor(ctx, body)
+        if name == "hazers-off" or (name == "hazer" and
+                                    body.get("on") is not True):
+            self._risk_cut("hazers")
+        elif name in ("hazer", "hazers-arm-all") and \
+                self.risk_cut_since("hazers", body.get("seen")):
+            self._journal(who, device, name, "refused",
+                          f"{who or 'Someone'}'s hazer arm from the "
+                          f"{device} was refused. {ARM_AFTER_CUT}")
+            return 409, {"error": ARM_AFTER_CUT}
         if name == "hazers-off":
             ht = self.hazer_test
             testing = self._ht_running()
@@ -9149,6 +9197,12 @@ class Remote:
                                       "network screen_arming, in "
                                       "ltcplay_remote.json).",
                              "let_go": True}
+        if name == "laser-arm" and body.get("on") is not True:
+            self._risk_cut("lasers")
+        elif name in ("laser-arm", "laser-test") and \
+                body.get("on") is True and \
+                self.risk_cut_since("lasers", body.get("seen")):
+            return 409, {"error": ARM_AFTER_CUT}
         if ((name == "lock" and body.get("on") is False) or
                 (name == "laser-test" and body.get("on") is True) or
                 (name == "laser-arm" and body.get("on") is True)) and \
@@ -9415,6 +9469,7 @@ class Remote:
         thread, at once. Never raises; nothing when there is no Morning
         page (and so no laser arm) in this engine."""
         m = self.morning
+        self._risk_cut("lasers")
         fn = getattr(m, "lasers_disarm_now", None)
         if fn is None:
             return
@@ -9828,6 +9883,7 @@ class Remote:
         what = "Stop" if hold else "Show control off"
         # A start waiting for the purge's groups never outlives a Stop
         # (purge_off_before_start): Stop wins.
+        self._risk_cut("all")
         self._halt_seq = getattr(self, "_halt_seq", 0) + 1
         out = {"flames": None, "lasers": None, "lasers_blank": None,
                "show": None, "show_ended": False, "hold": None,
