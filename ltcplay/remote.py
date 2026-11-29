@@ -893,8 +893,10 @@ def check_show_address(text):
 # "hazer_presets" (percent), these when it says nothing.
 HAZER_PRESET_IDS = ("low", "med", "high")
 HAZER_PRESET_NAMES = {"low": "LOW", "med": "MED", "high": "HIGH"}
-HAZER_PRESETS_DEFAULT = {"low": {"haze": 25, "fan": 50},
-                         "med": {"haze": 50, "fan": 75},
+# Haze 30, 65 and 100 are Jeff's (2026-11-29); the Fan numbers are
+# placeholders until he gives his.
+HAZER_PRESETS_DEFAULT = {"low": {"haze": 30, "fan": 50},
+                         "med": {"haze": 65, "fan": 75},
                          "high": {"haze": 100, "fan": 100}}
 
 

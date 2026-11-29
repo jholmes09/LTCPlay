@@ -75018,7 +75018,7 @@ def test_hazers_at_the_engine():
         hvp = sv["hazers"]
         check([(p_["id"], p_["name"], p_["haze"], p_["fan"])
                for p_ in hvp["presets"]] ==
-              [("low", "LOW", 25, 50), ("med", "MED", 50, 75),
+              [("low", "LOW", 30, 50), ("med", "MED", 65, 75),
                ("high", "HIGH", 100, 100)] and
               all(h["preset"] is None for h in hvp["hazers"]),
               f"the status carries the three presets; no hazer is on one "
@@ -75027,7 +75027,7 @@ def test_hazers_at_the_engine():
         st, _h, out = level("Hazer 2", preset="med")
         st2, _h, sv = R.ask("GET", "/api/remote/status", client=loop)
         by = {h["name"]: h for h in sv["hazers"]["hazers"]}
-        check(st == 200 and hz.levels.levels["Hazer 2"] == (128, 191) and
+        check(st == 200 and hz.levels.levels["Hazer 2"] == (166, 191) and
               by["Hazer 2"]["preset"] == "med" and
               by["Hazer 1"]["preset"] is None and
               hz.levels.levels["Hazer 1"] == keep["Hazer 1"],
