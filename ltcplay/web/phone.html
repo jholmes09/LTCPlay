@@ -157,6 +157,9 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 
 .show{display:flex;flex-direction:column;gap:14px;justify-content:space-between;min-height:min-content}
 .show>.btn.wide{width:100%}
+.ann{display:flex;flex-direction:column;gap:6px}
+.anng{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.anng .btn{min-width:0;max-width:none;padding:0 4px;font-size:.875rem;letter-spacing:0}
 .hero{text-align:center;display:flex;flex-direction:column;gap:6px;align-items:center;padding-top:8px;min-width:0;width:100%}
 .hero .cap{font-size:.8125rem;letter-spacing:.3em;overflow-wrap:anywhere}
 .hero .big{font-weight:800;font-size:clamp(2rem,17vw,6.5rem);line-height:1;color:var(--champagne);letter-spacing:-.02em;max-width:100%}
@@ -685,7 +688,21 @@ function vShow(){
     cont = B(`data-act="cont"`, "btn amber wide", cpl || `CONTINUE ANYWAY${off.length ? `<small>${esc(short("WITHOUT " + off.join(", ").toUpperCase(), 40))}</small>` : ""}`, !may("show") || cpl === "PENDING");
   }
   return `<div class="show"><div class="hero"><span class="cap ${w.cls === "bad" ? "bad" : ""}">${esc(w.w)}</span>${mid}` +
-    `<span class="name">${name}</span><div class="times">${slots}</div></div>${cont}</div>`;
+    `<span class="name">${name}</span><div class="times">${slots}</div></div>${cont}${vAnn(dead)}</div>`;
+}
+// ANNOUNCE (Jeff, 2026-11-29): the engine's recordings, on the SHOW tab only. A recording is a tap, then Confirm;
+// STOP SOUND is one tap and never disabled. The names and what is playing are the engine's.
+function annV(){ return (ST && (ST.announce_net || ST.announce)) || {}; }
+function vAnn(dead){
+  const an = annV(), items = Array.isArray(an.items) ? an.items : [];
+  if(!an.configured || !items.length) return "";
+  const p = an.playing, nope = dead || !!an.stale || !may("show");
+  const bs = items.map(i => {
+    const pl = pendLabel("ann:" + i.id), on = !!(p && p.id === i.id), nm = esc(short(String(i.name || "").toUpperCase(), 18));
+    const sub = on ? "PLAYING" : i.missing ? "MISSING" : !i.available ? "NOT READY" : "";
+    return B(`data-act="ann" data-id="${esc(i.id)}"`, "btn" + (on ? " green" : ""), pl || nm + (sub ? `<small>${sub}</small>` : ""), nope || !i.available || !!p || pl === "PENDING");
+  }).join("");
+  return `<div class="ann"><span class="cap">ANNOUNCE</span><div class="anng">${bs}${B('data-act="ann-stop"', "btn red", pendLabel("ann-stop") || "STOP SOUND", false)}</div></div>`;
 }
 // STOP, HOLD and START: a fixed row above the tabs, never in the scroller, never moved by state.
 function vTx(){
@@ -1196,6 +1213,7 @@ const ACT = {
   },
   master(){ doMaster(); },
   go(){ doGo(); }, hold(){ doHold(); }, stop(){ doStop(); }, cont(){ doCont(); },
+  ann(d){ doAnn(d.id); }, "ann-stop"(){ doAnnStop(); },
   arm(d){ armGroup(d.n); },
   "arm-all"(){ armAllFlames(); },
   dis(d){ disGroup(d.n); },
@@ -1534,6 +1552,20 @@ function doGo(){
     });
   }, () => {}, key);
   if(b) b.chk = () => (heldNow() && !(((ST || {}).preroll || {}).state === "checking")) === held && !lost();
+}
+function doAnn(id){
+  const it = (annV().items || []).find(i => i.id === id); if(!it) return;
+  const key = "ann:" + id;
+  ask("PLAY " + short(String(it.name || "").toUpperCase(), 18), "amber", 300, 8000, async () => {
+    PEND[key] = {state:"pending", at:mono()}; render();
+    const r = await post("announce-play", {id, seen:seenNow()}, 10000);
+    if(r.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
+    if(!r.ok){ delete PEND[key]; line(words(r), "bad"); return; }
+    track(key, st => { const p = (st.announce_net || st.announce || {}).playing; return !!(p && p.id === id); });
+  }, () => {}, key);
+}
+function doAnnStop(){
+  sendSafe("ann-stop", "announce-stop", () => ({}), r => { if(!r.ok) line(words(r), "bad"); }, {max:10000, fail:"NO ANSWER"});
 }
 function doHold(){
   sendSafe("hold", "hold", age => ({seen:seenNow(), age_ms:age}), r => {

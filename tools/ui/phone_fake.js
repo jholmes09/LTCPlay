@@ -72,6 +72,7 @@ function statusOf(rig) {
     const on = Object.keys(rig.hzTest);
     st.hazer_test = {available: true, hazers: rig.hazers.map((h) => ({name: h.name, on: !!rig.hzTest[h.name], state: rig.hzTest[h.name] ? "on" : "off", left_s: rig.hzTest[h.name] ? Math.max(0, Math.round((rig.hzTest[h.name] - now) / 1000)) : 0})), on: on.length > 0, beat_s: 2, max_s: 60};
   }
+  if (rig.announce) st.announce_net = {configured: true, ok: true, items: rig.announce.items, playing: rig.announce.playing ? {id: rig.announce.playing, name: rig.announce.playing, heard: true} : null};
   if (rig.laserBad) st.laser_arm = {error: "x", lasers: []};
   if (rig.purge) { st.arming.purge = {run: rig.purge}; st.morning.timed = {left_s: 20}; }
   return st;
@@ -153,6 +154,8 @@ function start(rig, port) {
         case "master-disarm-mode": rig.master = Object.assign({hazers: true, lasers: true, stop: false}, rig.master); for (const k of ["hazers", "lasers", "stop"]) if (typeof b[k] === "boolean") rig.master[k] = b[k]; return ok({mode: rig.master});
         case "master-disarm": rig.groups.forEach((g) => (g.armed = "disarmed")); rig.hazers.forEach((h) => (h.armed = false)); rig.lasers.forEach((l) => (l.armed = false)); return ok({mode: Object.assign({hazers: true, lasers: true, stop: false}, rig.master), done: ["Flames", "Hazers", "Lasers"], skipped: []});
         case "hold": rig.state = "PAUSED"; return ok();
+        case "announce-play": if (!rig.announce) return send(409, {error: "Announcements are off."}); rig.announce.playing = b.id; return ok();
+        case "announce-stop": if (rig.announce) rig.announce.playing = null; return ok();
         case "stop": rig.state = "HOLD"; rig.stopHeld = true; rig.groups.forEach((g) => (g.armed = "disarmed")); return ok({stopped: true});
         case "alert": rig.alerts = rig.alerts.filter((a) => a.id !== b.id); return ok();
         case "preroll-continue": if (b.phase === "done") { rig.preroll = {state: "passed", items: [], continued: {by: "Jeff", off: ["VIDEO"]}}; rig.showCheck = null; rig.state = "SHOW"; rig.showStartedAt = Date.now(); } return ok({holding: true, hold_s: 1.0});
