@@ -88971,7 +88971,8 @@ _SU_PLAIN_ROUTES = (
     "/api/remote/master-disarm", "/api/remote/master-disarm-mode",
     "/api/remote/mark-a", "/api/remote/mark-b", "/api/remote/mesonet",
     "/api/remote/morning", "/api/remote/morning-open",
-    "/api/remote/my-password", "/api/remote/network", "/api/remote/nws_obs",
+    "/api/remote/my-password", "/api/remote/network",
+    "/api/remote/note-add", "/api/remote/notes", "/api/remote/nws_obs",
     "/api/remote/open-beyond", "/api/remote/open-folder", "/api/remote/pause",
     "/api/remote/play-from", "/api/remote/play-from-cues",
     "/api/remote/play-from-cues-save", "/api/remote/preroll-check",
@@ -115796,6 +115797,7 @@ _UI2_ROUTES = {
     "/api/remote/morning-open": None,
     "/api/remote/my-password": None,
     "/api/remote/network": "settings",
+    "/api/remote/note-add": "checklist",
     # Remote access over Tailscale: the SuperUser's card (its own gate,
     # users.may_manage_tailscale), never the role matrix's.
     "/api/remote/tailscale": None,
@@ -140146,6 +140148,98 @@ def _sp_status():
     return st
 
 
+def test_operator_notes():
+    section("operator notes (notes.py; Jeff, 2026-11-29): a note is saved "
+            "with the engine's time, who and which screen, from the rack "
+            "screen or the show network; only ever added; on the disk "
+            "before the press is answered; a torn line never loses a "
+            "note; empty, too long and not text are refused; writing one "
+            "is the checklist row")
+    import json as _j
+    import tempfile
+    from ltcplay import notes as N
+    from ltcplay import users as U
+    from ltcplay import remote as RM
+    check("notes" in RM.GET_ROUTES and "note-add" in RM.POST_ROUTES and
+          U.classify("/api/remote/note-add", {"text": "x"}) == "checklist",
+          "the routes are there, and writing a note is the checklist row")
+    d = tempfile.mkdtemp(prefix="ltcplay_notes_")
+    t = [1764450000.25]
+    n = N.Notes(d, lambda: t[0])
+    check(n.view() == {"notes": [], "unreadable": 0, "error": "",
+                       "max_chars": N.MAX_CHARS},
+          f"no file yet: no notes, no error: {n.view()}")
+    a = n.add("  Hazer 2\n is  low on fluid\t", "Dallen", "iPad")
+    check(a == {"at": 1764450000250, "who": "Dallen", "screen": "iPad",
+                "text": "Hazer 2 is low on fluid"},
+          f"stored as one plain line with the engine's time: {a}")
+    with open(n.path, "rb") as fh:
+        raw = fh.read()
+    check(raw.endswith(b"\n") and _j.loads(raw) == a,
+          "on the disk, one whole line, when add returns")
+    for bad in ("", "   \n", "x" * (N.MAX_CHARS + 1), None, 5, ["a"]):
+        try:
+            n.add(bad, "Dallen", "iPad")
+            check(False, f"a bad note was saved: {bad!r}")
+        except ValueError:
+            pass
+    with open(n.path, "rb") as fh:
+        check(fh.read() == raw, "a refused note writes nothing")
+    # A torn last line (the power went mid write): the next note is still
+    # its own line, and the torn one is counted, never fatal.
+    with open(n.path, "ab") as fh:
+        fh.write(b'{"at": 1, "who": "x", "te')
+    t[0] += 60
+    b = n.add("x" * N.MAX_CHARS, "Jeff", "Rack screen")
+    v = n.view()
+    check([x["text"] for x in v["notes"]] ==
+          ["x" * N.MAX_CHARS, "Hazer 2 is low on fluid"] and
+          v["unreadable"] == 1 and v["notes"][0]["at"] == b["at"] and
+          b["at"] - a["at"] == 60000,
+          f"newest first; the torn line skipped and counted: "
+          f"{v['unreadable']} {[x['text'][:10] for x in v['notes']]}")
+    for i in range(N.VIEW_MAX + 5):
+        n.add(f"note {i}", "Jeff", "Rack screen")
+    v = n.view()
+    check(len(v["notes"]) == N.VIEW_MAX and
+          v["notes"][0]["text"] == f"note {N.VIEW_MAX + 4}",
+          f"a page gets the newest {N.VIEW_MAX}: {len(v['notes'])}")
+    with open(n.path, "rb") as fh:
+        check(fh.read().startswith(raw), "nothing already written changed")
+    # At the engine: from the rack screen and from the show network.
+    S = _sched()
+    if S is None:
+        return
+    R = _RemoteRig(S)
+    loop = ("127.0.0.1", 5000)
+    try:
+        st, _h, out = R.ask("GET", "/api/remote/notes")
+        check(st == 200 and out["notes"] == [] and
+              isinstance(out.get("served_at"), int),
+              f"a network screen reads the notes: {st} {out}")
+        st, _h, out = _ask(R.httpd, "POST", "/api/remote/note-add",
+                           {"text": "Group 3 slow to arm"}, client=loop)
+        check(st == 200 and out["note"]["text"] == "Group 3 slow to arm" and
+              out["note"]["screen"] == "Rack screen",
+              f"a note from the rack screen: {st} {out}")
+        st, _h, out = R.ask("POST", "/api/remote/note-add",
+                            {"text": "seen from the phone"})
+        check(st == 200 and out["note"]["screen"] != "Rack screen",
+              f"a note from the show network names that screen: {out}")
+        st, _h, out = R.ask("POST", "/api/remote/note-add", {"text": " "})
+        check(st == 400 and "empty" in out["error"],
+              f"an empty note is refused in words: {st} {out}")
+        st, _h, out = R.ask("GET", "/api/remote/notes")
+        check([x["text"] for x in out["notes"]] ==
+              ["seen from the phone", "Group 3 slow to arm"],
+              f"both are there, newest first: {out['notes']}")
+        check(os.path.exists(os.path.join(R.work, N.NOTES_FILE)),
+              "kept in the settings folder")
+    finally:
+        R.close()
+    print("  ok")
+
+
 def test_phone_page_and_phones_sent_to_it():
     section("the phone page (/phone): served to the network signed out; a "
             "phone asking for the station page (/, /remote, /remote2) is "
@@ -141734,6 +141828,7 @@ if __name__ == "__main__":
         test_special_dates_tab_in_a_browser,
         test_phone_page_and_phones_sent_to_it,
         test_arm_after_a_disarm_is_refused,
+        test_operator_notes,
     ]
     _stopped = _run_tests(TESTS)
     for arg in (sys.argv[1:] if _stopped is None else []):

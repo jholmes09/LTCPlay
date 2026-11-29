@@ -27037,6 +27037,11 @@ def build():
   '                live_check=httpd.remote.morning_test_refusal,\n',
   '                live_check=httpd.remote.morning_live_refusal,\n'),
 
+ ("notes: a torn last line swallows the next note",
+  'ltcplay/notes.py',
+  '                        if fh.read(1) != b"\\n":\n                            lead = "\\n"\n',
+  '                        if False:\n                            lead = "\\n"\n'),
+
  ('hazer test: a show starting leaves it on',
   'ltcplay/remote.py',
   '            if st == "playing":\n                return "a show is playing, and the show drives the hazers"\n',
