@@ -263,10 +263,55 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     const rig = makeRig({groups: 2, machines: 2, hazers: 2, lasers: 2}); rig.hazers[1].haze = 70;
     const A = await open(browser, [390, 844], rig);
     await tab(A.page, "haze"); await sleep(300);
-    check((await A.page.evaluate(() => document.querySelector(".card.all .val").textContent)) === "MIX", "ALL shows MIX when hazers differ");
+    const cards = () => A.page.evaluate(() => [...document.querySelectorAll("#main .card")].map((c) => ({nm: c.querySelector(".nm").textContent.trim(), btns: [...c.querySelectorAll('[data-act="lv"]')].map((b) => b.textContent.trim()), sel: [...c.querySelectorAll('[data-act="lv"].sel')].map((b) => b.textContent.trim()), rd: (c.querySelector(".lvr") || {textContent: ""}).textContent.trim()})));
+    let cs = await cards();
+    check(cs.length === 3 && cs.every((c) => c.btns.join("|") === "LOW|MED|HIGH"), "each hazer card has LOW, MED, HIGH in the engine's order: " + JSON.stringify(cs.map((c) => c.btns)));
+    check(cs[0].rd === "MIX" && cs[0].sel.length === 0, "ALL shows MIX and no preset when hazers differ: " + cs[0].rd);
+    check(!(await A.page.locator('#main [data-f], #main .step, #main .bar').count()), "no stepper or bar is left on the HAZE tab");
     await A.page.screenshot({path: path.join(SHOTS, "tab-haze.png")});
-    await A.page.tap('.card:not(.all) [data-f="haze"][data-d="5"] >> nth=0'); await sleep(900);
-    check(rig.hazers[0].haze === 55 && rig.posts.some((p) => p.name === "hazer-level" && p.body.haze === 55), "haze + posts 55 percent");
+    await A.page.tap('.card:not(.all) >> nth=0 >> [data-act="lv"][data-p="med"]'); await sleep(900);
+    const pp = rig.posts.filter((p) => p.name === "hazer-level");
+    check(pp.length === 1 && pp[0].body.hazer === "Hazer 1" && pp[0].body.preset === "med" && typeof pp[0].body.seen === "number" && pp[0].body.haze === undefined, "a tap posts that hazer's preset: " + JSON.stringify(pp.map((p) => p.body)));
+    check(rig.hazers[0].haze === 50 && rig.hazers[0].fan === 75, "the engine moved haze and fan together");
+    cs = await cards();
+    check(cs[1].sel.join() === "MED" && cs[1].rd === "HAZE 50% FAN 75%", "the card shows MED selected with the real levels: " + JSON.stringify(cs[1]));
+    check(cs[2].sel.length === 0 && cs[2].rd === "HAZE 70% FAN 40%", "a hazer on no preset has none selected: " + JSON.stringify(cs[2]));
+    check(!(await barOn(A.page)), "a preset tap opens no Confirm");
+    rig.posts.length = 0;
+    await A.page.tap('.card.all [data-act="lv"][data-p="high"]'); await sleep(900);
+    const pa = rig.posts.filter((p) => p.name === "hazer-level");
+    check(pa.length === 1 && pa[0].body.hazer === "all" && pa[0].body.preset === "high", "ALL HAZERS posts all: " + JSON.stringify(pa.map((p) => p.body)));
+    cs = await cards();
+    check(cs.every((c) => c.sel.join() === "HIGH" && c.rd === "HAZE 100% FAN 100%"), "every card is on HIGH after ALL: " + JSON.stringify(cs));
+    rig.may = {show: true, arm: false, unlock: true}; await sleep(700);
+    check(await A.page.locator('#main [data-act="lv"]').evaluateAll((bs) => bs.length === 9 && bs.every((b) => b.disabled)), "without the arm permission every preset button is disabled");
+    rig.may = {show: true, arm: true, unlock: true}; await sleep(700);
+    check(await A.page.locator('#main [data-act="lv"]').evaluateAll((bs) => bs.every((b) => !b.disabled)), "with the arm permission they are live");
+    rig.statusDead = true; await sleep(7500);
+    check(await A.page.locator('#main [data-act="lv"]').evaluateAll((bs) => bs.length === 9 && bs.every((b) => b.disabled)), "with the link lost every preset button is disabled");
+    await A.close();
+  }
+  {
+    const rig = makeRig({groups: 1, machines: 1, hazers: 2}); rig.noPresets = true;
+    const A = await open(browser, [390, 844], rig);
+    await tab(A.page, "haze"); await sleep(300);
+    const n = await A.page.evaluate(() => ({b: document.querySelectorAll('#main [data-act="lv"]').length, cards: document.querySelectorAll("#main .card").length, rd: document.querySelector(".card:not(.all) .lvr").textContent.trim()}));
+    check(n.b === 0 && n.cards === 3 && n.rd === "HAZE 50% FAN 40%", "an engine with no presets draws no buttons and keeps the readout: " + JSON.stringify(n));
+    await A.close();
+  }
+  for (const w of [320, 390]) {
+    const rig = makeRig({groups: 1, machines: 1, hazers: 2, long: true});
+    const A = await open(browser, [w, 664], rig);
+    await tab(A.page, "haze"); await sleep(300);
+    const m = await A.page.evaluate(() => [...document.querySelectorAll('#main [data-act="lv"]')].map((b) => ({h: b.getBoundingClientRect().height, over: b.scrollWidth > b.clientWidth + 1, t: b.textContent.trim()})));
+    check(m.length === 9 && m.every((x) => x.h >= 44 && !x.over && /^\w+$/.test(x.t)), `${w} wide: every preset button is 44 px or more high, one word, and fits: ` + JSON.stringify(m.slice(0, 3)));
+    check(!(await A.page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), `${w} wide: the HAZE tab does not scroll sideways`);
+    await A.close();
+  }
+  {
+    const rig = makeRig({groups: 2, machines: 2, hazers: 2, lasers: 2});
+    const A = await open(browser, [390, 844], rig);
+    await tab(A.page, "haze"); await sleep(300);
     await tab(A.page, "service"); await sleep(300);
     check((await btnText(A.page, '[data-act="lt"] >> nth=1')) === "DISARMED" && await A.page.locator('[data-act="lt"]').nth(1).isDisabled(), "laser test reads DISARMED, disabled");
     rig.lasers[0].armed = true; await sleep(600);
@@ -1011,7 +1056,7 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     check((await stOf(A.page, tileOf("Group 2"))) === "SAFE" && !(await A.page.locator(tileOf("Group 2")).isDisabled()), "a partly locked group reads SAFE and can still be asked to arm");
     check(!(await A.page.locator('#main [data-act="lock"], #main [data-act="lock-all"], #main [data-act="lock-m"], #main [data-act="open"]').count()), "no lockout control on the ARM tab");
     await tab(A.page, "haze"); await sleep(300);
-    check(!(await A.page.locator('#main [data-act^="arm"], #main [data-act^="dis"], #main .tile').count()) && (await A.page.locator('#main [data-act="lv"]').count()) > 0, "the HAZE tab keeps only the level controls");
+    check(!(await A.page.locator('#main [data-act^="arm"], #main [data-act^="dis"], #main .tile').count()) && (await A.page.locator('#main [data-act="lv"]').count()) > 0, "the HAZE tab keeps only the preset controls");
     await tab(A.page, "service"); await sleep(500);
     const first = await A.page.evaluate(() => [...document.querySelectorAll("#main h2")].map((h) => h.textContent));
     check(first[0] === "LOCKOUT", "LOCKOUT is the SERVICE tab's first section: " + first.join(","));

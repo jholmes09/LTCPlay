@@ -78397,7 +78397,7 @@ def test_streamdeck_hazers_page():
 def test_hazers_on_the_rack_screens():
     section("hazers on the rack screens (1.0 and 2.0): three tiles named "
             "from the config, ARMED or DISARMED in words, Hazers off and "
-            "Levels; a plain tap; levels by large steppers; arming and "
+            "Levels; a plain tap; levels by Low, Med and High presets; arming and "
             "levels greyed for a role that may not arm; drawn at every rack "
             "size beside the flame groups with nothing squeezed, covered or "
             "under Abort")
@@ -78409,9 +78409,25 @@ def test_hazers_on_the_rack_screens():
     for name, p in (("the screen", page),):
         check("renderHazers(s)" in p and "/api/remote/hazer" in p and
               "/api/remote/hazers-off" in p and "Hazers off" in p and
-              "/api/remote/hazer-level" in p and "hazerStep(" in p and
-              "Same for all" in p,
+              "/api/remote/hazer-level" in p and "Same for all" in p,
               f"{name}: the row, its taps, Hazers off and the levels")
+        sh = p[p.find("function renderHazerSheet"):
+               p.find("async function hazerTap")]
+        check("v.presets" in sh and "preset" in sh and
+              'data-preset="${esc(p.id)}"' in sh and
+              "async function hazerLevel(i, preset)" in sh and
+              "body = {hazer: HZ_SAME ? \"all\" : h.name, preset}" in sh and
+              "post(\"/api/remote/hazer-level\", actor(body))" in sh,
+              f"{name}: the Levels sheet posts a preset, and takes the "
+              f"list from the status")
+        check("hazerStep" not in p and "data-d=" not in sh and
+              'data-role=' not in sh and 'aria-label="${esc(h.name)} ${r}'
+              not in sh and ">-</button>" not in sh and
+              ">+</button>" not in sh,
+              f"{name}: no minus or plus level buttons are left")
+        check("b.disabled = !mayArm;" in sh,
+              f"{name}: preset buttons are greyed for a role that may not "
+              f"arm")
         check(("b.disabled = !look.armed && !mayArm;" in p or
                ('const hzWhy = look.armed ? "" :' in p and
                 '!mayArm ? signWhy(s, "arm") :' in p and
@@ -78445,7 +78461,7 @@ L = hazerLook(Object.assign({armed:true, state:"waiting"}, base), false);
 t(L.cls === "held" && /^Waiting for flamesafe/.test(L.line), "waiting: " + JSON.stringify(L));
 L = hazerLook(Object.assign({armed:true}, base), true);
 t(L.cls === "unknown" && /Not known/.test(L.line) && L.act === "Tap to disarm", "stale: " + JSON.stringify(L));
-t(hazerStep(40, 5) === 45 && hazerStep(98, 5) === 100 && hazerStep(3, -5) === 0 && hazerStep("x", 5) === 5, "steps clamp to 0 to 100");
+t(typeof hazerStep === "undefined", "the level stepper is gone");
 t(!/[\u2013\u2014]/.test(JSON.stringify([L, hazerLook({armed:false}, false)])), "no dashes");
 console.log(JSON.stringify(out));
 """

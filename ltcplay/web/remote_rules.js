@@ -1009,11 +1009,6 @@ function hazerLook(h, stale){
   if(armed && h.state === "held"){ out.state = "ARMED, paused by Hold"; out.label = name + " ARMED, paused by Hold"; }
   return out;
 }
-// One step of a level stepper: 0 to 100 percent, never outside.
-function hazerStep(pct, delta){
-  const v = Math.round(Number(pct) || 0) + Number(delta || 0);
-  return Math.max(0, Math.min(100, v));
-}
 // The timed purge (Jeff, 2026-10-29; morning.py). What the Startup page's
 // control may do now: mo is GET morning, secs the seconds chosen here,
 // holding this page's own start hold, stale and viewOnly the page's.
