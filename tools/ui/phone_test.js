@@ -1054,6 +1054,14 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     check(names.join("|") === "DELAYED|CANCELLATION|CANNOT CONTINUEMISSING|STOP SOUND", "ANNOUNCE: the engine's recordings by name, then STOP SOUND: " + names.join("|"));
     const fit = await A.page.evaluate(() => [...document.querySelectorAll("#main .anng button")].every((b) => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().height >= 44));
     check(fit, "ANNOUNCE: every button is 44 px or more and its words fit");
+    for (const sz of [[390, 664], [375, 548], [320, 568]]) {
+      await A.page.setViewportSize({width: sz[0], height: sz[1]}); await sleep(400);
+      const f = await A.page.evaluate(() => { const m = document.getElementById("main"); return {sh: m.scrollHeight, ch: m.clientHeight, ok: [...document.querySelectorAll("#main .anng button")].every((b) => b.scrollWidth <= b.clientWidth + 1 && b.scrollHeight <= b.clientHeight + 1 && b.getBoundingClientRect().height >= 44)}; });
+      check(f.ok, `${sz.join("x")} ANNOUNCE: the words fit their buttons`);
+      if (sz[1] >= 664) check(f.sh <= f.ch, `${sz.join("x")} SHOW with ANNOUNCE, between shows: no scrolling (${f.sh} <= ${f.ch})`);
+    }
+    await A.page.setViewportSize({width: 390, height: 664}); await sleep(300);
+    await A.page.screenshot({path: path.join(SHOTS, "show-announce.png")});
     const D = '#main [data-act="ann"][data-id="delayed"]';
     check(await A.page.locator('#main [data-act="ann"][data-id="cannot_continue"]').isDisabled(), "a missing recording cannot be tapped");
     rig.posts.length = 0;

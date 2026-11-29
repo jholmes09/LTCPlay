@@ -157,9 +157,16 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 
 .show{display:flex;flex-direction:column;gap:14px;justify-content:space-between;min-height:min-content}
 .show>.btn.wide{width:100%}
-.ann{display:flex;flex-direction:column;gap:6px}
-.anng{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.anng .btn{min-width:0;max-width:none;padding:0 4px;font-size:.875rem;letter-spacing:0}
+.anng{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:center}
+.anng .btn{min-width:0;max-width:none;min-height:44px;height:44px;padding:0 3px;font-size:min(.75rem,3.1vw);line-height:1.05;letter-spacing:0}
+.anng .btn small{font-size:.625rem}
+.anng .cap{grid-column:1}
+.anng .btn.red{grid-column:2/4}
+.show.hasann{gap:8px}
+.show.hasann .hero{gap:4px;padding-top:0}
+.show.hasann .hero .big{font-size:clamp(2rem,10vw,2.5rem)}
+.show.hasann .hero .name{font-size:1rem;min-height:1.3em}
+.show.hasann .times span{padding:3px 10px;font-size:.875rem}
 .hero{text-align:center;display:flex;flex-direction:column;gap:6px;align-items:center;padding-top:8px;min-width:0;width:100%}
 .hero .cap{font-size:.8125rem;letter-spacing:.3em;overflow-wrap:anywhere}
 .hero .big{font-weight:800;font-size:clamp(2rem,17vw,6.5rem);line-height:1;color:var(--champagne);letter-spacing:-.02em;max-width:100%}
@@ -687,8 +694,9 @@ function vShow(){
     const cpl = pendLabel("cont"), off = offOf(fc);
     cont = B(`data-act="cont"`, "btn amber wide", cpl || `CONTINUE ANYWAY${off.length ? `<small>${esc(short("WITHOUT " + off.join(", ").toUpperCase(), 40))}</small>` : ""}`, !may("show") || cpl === "PENDING");
   }
-  return `<div class="show"><div class="hero"><span class="cap ${w.cls === "bad" ? "bad" : ""}">${esc(w.w)}</span>${mid}` +
-    `<span class="name">${name}</span><div class="times">${slots}</div></div>${cont}${vAnn(dead)}</div>`;
+  const ann = vAnn(dead);
+  return `<div class="show${ann ? " hasann" : ""}"><div class="hero"><span class="cap ${w.cls === "bad" ? "bad" : ""}">${esc(w.w)}</span>${mid}` +
+    `<span class="name">${name}</span><div class="times">${slots}</div></div>${cont}${ann}</div>`;
 }
 // ANNOUNCE (Jeff, 2026-11-29): the engine's recordings, on the SHOW tab only. A recording is a tap, then Confirm;
 // STOP SOUND is one tap and never disabled. The names and what is playing are the engine's.
@@ -702,7 +710,7 @@ function vAnn(dead){
     const sub = on ? "PLAYING" : i.missing ? "MISSING" : !i.available ? "NOT READY" : "";
     return B(`data-act="ann" data-id="${esc(i.id)}"`, "btn" + (on ? " green" : ""), pl || nm + (sub ? `<small>${sub}</small>` : ""), nope || !i.available || !!p || pl === "PENDING");
   }).join("");
-  return `<div class="ann"><span class="cap">ANNOUNCE</span><div class="anng">${bs}${B('data-act="ann-stop"', "btn red", pendLabel("ann-stop") || "STOP SOUND", false)}</div></div>`;
+  return `<div class="ann"><div class="anng">${bs}<span class="cap">ANNOUNCE</span>${B('data-act="ann-stop"', "btn red", pendLabel("ann-stop") || "STOP SOUND", false)}</div></div>`;
 }
 // STOP, HOLD and START: a fixed row above the tabs, never in the scroller, never moved by state.
 function vTx(){
