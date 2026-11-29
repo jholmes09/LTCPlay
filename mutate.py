@@ -21065,10 +21065,20 @@ def build():
   "        if False:\n"
   "            why = (\"The page's status"),
 
- ("fireball: Run pressed does not hold it off",
+ ("cleaning: a show file starting does not hold it off",
   "ltcplay/fireball.py",
-  "        if cs.get(\"running\") or cs.get(\"starting\"):",
-  "        if False:"),
+  "            if starting:\n                return \"a show file is starting; wait for it.\"",
+  "            if False:\n                return \"a show file is starting; wait for it.\""),
+
+ ("cleaning: a show file that follows timecode does not hold it off",
+  "ltcplay/fireball.py",
+  "            if clock == \"unknown\":\n                return (\"show control is on with a show file that follows \"",
+  "            if False:\n                return (\"show control is on with a show file that follows \""),
+
+ ("tests off: a show start leaves the wave flamer cleaning running",
+  "ltcplay/remote.py",
+  "                cl.on_abort(who, screen, what=what, why=why)\n",
+  "                pass\n"),
 
  ("fireball: a purge selection does not hold it off",
   "ltcplay/fireball.py",

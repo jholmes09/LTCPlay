@@ -777,19 +777,28 @@ def engine_blockers(remote, link=None, cleaning=True, during_show=False):
             st = getattr(getattr(svc, "machine", None), "state", None)
             if st == "HOLD":
                 return "a Hold is standing; Resume first."
-            s = getattr(remote.control, "session", None)
-            if s is not None and getattr(s, "running", False):
-                return ("Show control is on (a show file is running), so "
-                        "the show file owns the flame channels; turn show "
-                        "control off first (End rehearsal in a rehearsal).")
+            # Show control being on refuses nothing (Jeff, 2026-11-29:
+            # "The only refusal is if a show is actually running"). A show
+            # live or the show clock playing is refused above; left here
+            # are a show file starting and a running show file that
+            # cannot say whether it plays (it follows incoming timecode:
+            # Remote._ht_clock). A show starting ends a cleaning that is
+            # running (Remote.tests_off_for_show).
+            clock = remote._ht_clock()
+            if clock == "playing":
+                return ("a show is playing, and the show file owns the "
+                        "flame channels.")
+            if clock == "unknown":
+                return ("show control is on with a show file that follows "
+                        "incoming timecode, so a show can play at any "
+                        "moment; turn show control off first.")
             try:
-                cs = remote.control.state() or {}
+                starting = (remote.control.state() or {}).get("starting")
             except Exception:                            # noqa: BLE001
-                cs = {}
-            if cs.get("running") or cs.get("starting"):
-                return ("Show control is on (a show file is running), so the "
-                        "show file owns the flame channels; turn show control "
-                        "off first (End rehearsal in a rehearsal).")
+                return ("show control's state could not be read, so "
+                        "nothing fires from this page.")
+            if starting:
+                return "a show file is starting; wait for it."
         why = m._locks_confirmed()
         if why:
             return why

@@ -830,6 +830,11 @@ lockout). It needs screen arming on (Programming, Arming from a screen)
 and the Stream Deck program running, signed in as someone who may arm.
 Signed out it is view only; Stop always works.
 
+**Show control may be on** (Jeff, 2026-11-29): the cleaning is refused
+only while a show is playing, on a Hold, while a show file is starting,
+and with show control on and a show file that follows incoming timecode.
+A show starting stops it before the rig comes up.
+
 **It stops at once, the ignition off first and then the wave flamers
 disarmed,** on: Stop (anywhere); Hold; any disarm anywhere; the
 wave flamers disarming by themselves; flamesafe not reporting; a wave

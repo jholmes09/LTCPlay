@@ -106245,13 +106245,32 @@ def test_fireball_at_the_engine():
             # The wave flamer cleaning (the same rules without
             # during_show) is still held off by Run pressed.
             cl_why = FB.engine_blockers(R.remote, link, cleaning=False)
+            R.remote.control.state = lambda: {"starting": True}
+            cl_start = FB.engine_blockers(R.remote, link, cleaning=False)
+            R.remote.control.state = real_state
+            real_sess = R.remote.control.session
+            R.remote.control.session = types.SimpleNamespace(running=True)
+            try:
+                cl_tc = FB.engine_blockers(R.remote, link, cleaning=False)
+                R.remote.control.session = types.SimpleNamespace(
+                    running=True,
+                    clock=types.SimpleNamespace(playing=False))
+                cl_on = FB.engine_blockers(R.remote, link, cleaning=False)
+            finally:
+                R.remote.control.session = real_sess
         finally:
             R.remote.control.state = real_state
         check(st == 200 and link.cur[54] == 255 and v["blocked"] == "",
               f"Run pressed: the Fireball page still works (Jeff: at any "
               f"time, during a show too): {out} {v['blocked']!r}")
-        check("Show control is on" in cl_why,
-              f"but the cleaning's rules still refuse Run pressed: {cl_why}")
+        check(cl_why == "" and cl_on == "",
+              f"and the cleaning's rules no longer refuse show control on "
+              f"(Jeff, 2026-11-29): {cl_why!r} {cl_on!r}")
+        check("a show file is starting" in cl_start,
+              f"the cleaning is refused while a show file starts: "
+              f"{cl_start!r}")
+        check("follows incoming timecode" in cl_tc,
+              f"and with a show file that follows timecode: {cl_tc!r}")
         st, out = beat(set(), "a9", 2)
         check(st == 200 and link.cur is None, "all off")
         # The lock state not trusted: nothing, said why.
@@ -114258,9 +114277,13 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
         def running(self):
             return {"Hazer 1"}
     armed = ["l1", "l2"]
+    cleaning_on = [True]
     f = NS(morning=NS(purge=_Purge(), lasers=_Tests(),
                       laser_arm=NS(armed_ids=lambda: list(armed))),
            hazer_test=_HT(),
+           cleaning=NS(active=lambda: cleaning_on[0],
+                       on_abort=lambda who, screen, what="", why=None:
+                       calls.append(("cleaning cut", why))),
            timed_purge_cut=lambda why, who, screen: calls.append(
                ("timed purge cut", why)) or True,
            hazer_test_cut=lambda why, who, screen: calls.append(
@@ -114268,10 +114291,12 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
            _journal=lambda *a, **k: lines.append(a))
     said = RM.Remote.tests_off_for_show(f, "Resume", "Andy", "Rack screen")
     check(said == "Tests turned off for Resume: the timed purge, the "
-                  "purge, the hazer test, the laser tests.",
+                  "purge, the hazer test, the laser tests, the wave "
+                  "flamer cleaning.",
           f"Resume: every test named in one line: {said!r}")
     check([c[0] for c in calls] == ["timed purge cut", "purge stop",
-                                    "hazer test cut", "laser tests off"]
+                                    "hazer test cut", "laser tests off",
+                                    "cleaning cut"]
           and all("Andy pressed Resume on the Rack screen" in c[1]
                   for c in calls),
           f"each test ended, with who and where: {calls}")
@@ -114282,6 +114307,7 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
     del calls[:], lines[:]
     f.morning.purge.timed_running = lambda: False
     f.hazer_test = NS(run=None, running=lambda: set())
+    cleaning_on[0] = False
     check(RM.Remote.tests_off_for_show(f, "Start now", "Andy", "Rack") ==
           "" and calls == [] and lines == [],
           f"nothing on: nothing said, nothing journaled: {calls} {lines}")

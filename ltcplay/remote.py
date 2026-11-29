@@ -9036,6 +9036,21 @@ class Remote:
                 ended.append("the laser tests")
         except Exception:                        # noqa: BLE001
             pass
+        # The wave flamer cleaning (Jeff, 2026-11-29: it may run with show
+        # control on, so a show start ends it here): its Abort path, which
+        # never waits (the frame dropped at once, the stop and its disarm
+        # on a thread of their own).
+        cl = getattr(self, "cleaning", None)
+        try:
+            cl_on = cl is not None and bool(cl.active())
+        except Exception:                        # noqa: BLE001
+            cl_on = True
+        if cl_on:
+            try:
+                cl.on_abort(who, screen, what=what, why=why)
+                ended.append("the wave flamer cleaning")
+            except Exception:                    # noqa: BLE001
+                pass
         if not ended:
             return ""
         text = (f"Tests turned off for {what}: "
