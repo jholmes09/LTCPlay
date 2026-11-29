@@ -3049,7 +3049,11 @@ class Remote:
             return 403, {"error": "Continue anyway needs a signed-in "
                                   "operator or admin. Nothing was changed."}
         token = str(body.get("token") or "")[:64]
-        screen = ctx.screen if ctx.local else ctx.device
+        # The screen as the screen list names it ("iPad", "Phone"), from
+        # the network too: the scheduler refuses any other name, and with
+        # the device's own ("iPad at 10.20.0.44") a Continue anyway from
+        # an iPad or a phone ended in an error and no show.
+        screen = ctx.screen
         r = pr.last_failed()
         if r is None:
             return 409, {"error": "There is no failed rig check to continue "
