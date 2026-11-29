@@ -240,6 +240,16 @@ PHONE_MASTER_DEFAULT = {"hazers": True, "lasers": True, "stop": False}
 # A master DISARM older than this when it arrives (a phone that lost its
 # link and kept trying) disarms everything and does not Stop.
 MASTER_STOP_FRESH_S = 10.0
+# An arm of a hazer or a laser, or a laser test, from the network that
+# carries the status it was pressed on (`seen`; the phone page and the
+# station page both send it) is refused when a Stop came, or anything of
+# that kind went off by any path, after that status was served: a request
+# delayed in flight never arms over a disarm it could not have known of.
+# Never judged for a press on this machine itself (its own screen, the
+# Stream Deck program), and a press with no `seen` is as before.
+ARM_AFTER_CUT = ("A Stop, a Hold or a Disarm was pressed after this screen "
+                 "last heard from the show PC. Nothing was armed. Tap "
+                 "again.")
 
 
 def master_switches(v, path=""):
@@ -2353,6 +2363,11 @@ class Remote:
         self._master_mode = None     # (clock, mode): read once a second
         self._master_lock = threading.RLock()
         self._master_last = None     # the last mode read, whatever its age
+        # Arms delayed in flight (ARM_AFTER_CUT): when each kind last went
+        # off (clock, wall), and what was armed when last looked at.
+        self._risk_cuts = {}
+        self._risk_prev = {}
+        self._risk_lock = threading.Lock()
         # confirmpurge.ConfirmPurge, built on the first Purge tap.
         self.confirm_purge = None
         self.confirm_purge_threaded = True
@@ -2376,6 +2391,9 @@ class Remote:
         self.live_flame = None       # flameprog.LiveFlame, set by web.serve
         self.clock = clock
         self.wall = wall
+        # An engine start is a cut to every arm pressed on a status from
+        # the engine before it (everything starts disarmed).
+        self._risk_cut("all")
         self._log = log
         self.marks = {"a": None, "b": None}     # loop marks, show seconds
         # The Programming playhead on the show audio (playhead.py): one
@@ -2773,7 +2791,17 @@ class Remote:
         return 404, {"error": "no such thing here"}
 
     def post(self, route, body, ctx):
-        """(code, body, extra headers)."""
+        """(code, body, extra headers). Every press is bracketed by a look
+        at what is armed (_risk_observe), before it and after it: whatever
+        a press from any screen, or the Stream Deck, took off is a cut by
+        the time the next arm is judged, with no status poll in between."""
+        self._risk_observe()
+        try:
+            return self._post(route, body, ctx)
+        finally:
+            self._risk_observe()
+
+    def _post(self, route, body, ctx):
         name = route[len("/api/remote/"):]
         body = body if isinstance(body, dict) else {}
         # The nightly upload (users.UPLOAD): a SuperUser here, or the same
@@ -7502,6 +7530,7 @@ class Remote:
         and audit lines on a thread of their own. Never raises, never
         waits."""
         hz = self.hazers
+        self._risk_cut("hazers")
         if hz is None:
             return False
         try:
@@ -7516,6 +7545,108 @@ class Remote:
         except Exception:                        # noqa: BLE001
             return False
 
+    def _risk_cut(self, kind):
+        """Something of `kind` was taken away now: "all" (a Stop),
+        "hazers", "lasers" (a Hold's disarm included) or "lasertest". Kept
+        on both clocks. A Hold leaves the hazers armed, so it is no cut to
+        them. Never raises."""
+        try:
+            self._risk_cuts[kind] = (self.clock(), self.wall())
+        except Exception:                        # noqa: BLE001
+            pass
+
+    def _risk_observe(self):
+        """What is armed now against what was armed when this last
+        looked: a hazer, a laser or a laser test that was on and is not
+        is a cut, however it went off (a press, the Stream Deck, the
+        conductor's Hold or Stop, the laser arm's own watch, the flame
+        link's disarm, the night closing). Looked at on every status
+        served and before every arm is judged, so no path that disarms
+        has to remember to say so. A state that cannot be read counts as
+        a cut. Never raises."""
+        try:
+            with self._risk_lock:
+                # The PC's clock was set (it moved against the clock that
+                # never steps): `seen` and a cut can no longer be put in
+                # order, so everything pressed before now is cut once.
+                try:
+                    off = self.wall() - self.clock()
+                    was_off = self._risk_prev.get("clock")
+                    if was_off is not None and abs(off - was_off) > 0.05:
+                        self._risk_cut("all")
+                    self._risk_prev["clock"] = off
+                except Exception:                # noqa: BLE001
+                    self._risk_cut("all")
+                now = {}
+                try:
+                    m = self.morning
+                    now["lasers"] = frozenset(
+                        m.laser_arm.armed_ids()) if m is not None else \
+                        frozenset()
+                    now["lasertest"] = frozenset(
+                        list(getattr(m.lasers, "on", None) or ())) \
+                        if m is not None else frozenset()
+                except Exception:                # noqa: BLE001
+                    now["lasers"] = now["lasertest"] = None
+                try:
+                    # the flame link's own set, which cannot raise
+                    hz = self.hazers
+                    now["hazers"] = frozenset(hz.on()) \
+                        if hz is not None else frozenset()
+                except Exception:                # noqa: BLE001
+                    now["hazers"] = None
+                for kind, cur in now.items():
+                    was = self._risk_prev.get(kind, frozenset())
+                    if cur is None or was - cur:
+                        self._risk_cut(kind)
+                    if cur is not None:
+                        # a look that could not read keeps what the last
+                        # good one saw, so the next still sees it go off
+                        self._risk_prev[kind] = cur
+        except Exception:                        # noqa: BLE001
+            pass
+
+    def risk_cut_since(self, kinds, seen):
+        """True when a Stop, or something of one of `kinds` going off, came
+        after the status a press says it was made on (`seen`, the wall
+        clock ms that status was served at). Judged by age, the cut's on
+        the clock that never steps: a PC clock set back or forward after
+        a cut refuses nothing for longer than it should. A press that
+        says nothing, or no finite number: False. Anything that cannot be
+        judged: True (refused)."""
+        try:
+            if isinstance(seen, bool) or not isinstance(seen, (int, float)) \
+                    or not math.isfinite(seen):
+                return False
+            self._risk_observe()
+            kinds = (kinds,) if isinstance(kinds, str) else tuple(kinds)
+            seen_age = self.wall() * 1000.0 - seen
+            if seen_age < -1.0:
+                # a status from this clock's future: the PC's clock was set
+                # back while the press was in flight. Not judged: refused.
+                return True
+            now = self.clock()
+            for k, (mono, _wall) in list(self._risk_cuts.items()):
+                if k != "all" and k not in kinds:
+                    continue
+                # the cut is newer than the status by a millisecond or
+                # more: a press made on the very status that showed it is
+                # a fresh press
+                if (now - mono) * 1000.0 < seen_age - 1.0:
+                    return True
+            return False
+        except Exception:                        # noqa: BLE001
+            return True
+
+    def arm_after_cut(self, ctx, kinds, seen):
+        """ARM_AFTER_CUT, or "", for an arm from `ctx`. Only a press from
+        the network is judged: a request is delayed in flight there, never
+        on this machine itself (its own screen, and the Stream Deck
+        program, whose `seen` is its own press time)."""
+        if getattr(ctx, "local", False):
+            return ""
+        return ARM_AFTER_CUT if self.risk_cut_since(kinds, seen) else ""
+
     def hazer_post(self, name, body, ctx):
         """POST hazer {"hazer": name, "on": true|false} (arm or disarm),
         hazers-off, and hazer-level {"hazer": name or "all", "haze": 0 to
@@ -7527,6 +7658,19 @@ class Remote:
         if hz is None:
             return 404, {"error": "There are no hazers in this engine."}
         who, device, _surface = self._actor(ctx, body)
+        def late():
+            # after every check of its own, just before it would arm
+            why = self.arm_after_cut(ctx, "hazers", body.get("seen"))
+            if why:
+                self._journal(who, device, name, "refused",
+                              f"{who or 'Someone'}'s hazer arm from the "
+                              f"{device} was refused. {why}")
+            return why
+        if name == "hazers-off" or (name == "hazer" and
+                                    body.get("on") is not True):
+            # the press itself is a cut, armed or not: a disarm that found
+            # nothing armed still outranks an arm pressed before it
+            self._risk_cut("hazers")
         if name == "hazers-off":
             ht = self.hazer_test
             testing = self._ht_running()
@@ -7553,6 +7697,9 @@ class Remote:
                               f"{who or 'Someone'}'s Arm all hazers from "
                               f"the {device} was refused. {why}")
                 return 403, {"error": why}
+            if late():
+                return 409, {"error": ARM_AFTER_CUT,
+                             "code": "arm_after_cut"}
             ok, text, armed, missed = hz.arm_all(who=who, screen=device)
             out = {"ok": ok, "text": text, "armed": armed,
                    "not_armed": [{"name": n, "why": w} for n, w in missed]}
@@ -7588,6 +7735,8 @@ class Remote:
             if not ok:
                 return 400, {"error": text}
             return 200, {"ok": True, "text": text}
+        if on and late():
+            return 409, {"error": ARM_AFTER_CUT, "code": "arm_after_cut"}
         ok, text = hz.set(hname, on, who=who, screen=device)
         if not ok:
             return 409, {"error": text}
@@ -9149,6 +9298,9 @@ class Remote:
                                       "network screen_arming, in "
                                       "ltcplay_remote.json).",
                              "let_go": True}
+        if name in ("laser-arm", "laser-test") and body.get("on") is not True:
+            # the press itself is a cut, armed or not
+            self._risk_cut("lasers" if name == "laser-arm" else "lasertest")
         if ((name == "lock" and body.get("on") is False) or
                 (name == "laser-test" and body.get("on") is True) or
                 (name == "laser-arm" and body.get("on") is True)) and \
@@ -9159,6 +9311,15 @@ class Remote:
                          " from a device on the show network needs "
                          "screen_arming true in ltcplay_remote.json. Do it on "
                          "the show machine itself."}
+        if name in ("laser-arm", "laser-test") and body.get("on") is True:
+            _why = self.arm_after_cut(
+                ctx, ("lasers", "lasertest") if name == "laser-test"
+                else "lasers", body.get("seen"))
+            if _why:
+                self._journal(who, screen, name, "refused",
+                              f"{who or 'Someone'}'s {name} from the "
+                              f"{screen} was refused. {_why}")
+                return 409, {"error": _why, "code": "arm_after_cut"}
         if (name == "purge-select" and body.get("on") is not False) or \
                 timed_start:
             try:
@@ -9393,6 +9554,8 @@ class Remote:
         this thread: no lock taken, nothing journaled, no disk touched.
         ok is None when no flame link is connected in this engine."""
         fn = self._disarm_fn()
+        # the flame link's disarm takes every hazer off too
+        self._risk_cut("hazers")
         if fn is None:
             return None, ("No flame link is connected in this engine, so no "
                           "disarm could be sent from here. Disarm from the "
@@ -9415,6 +9578,7 @@ class Remote:
         thread, at once. Never raises; nothing when there is no Morning
         page (and so no laser arm) in this engine."""
         m = self.morning
+        self._risk_cut("lasers")
         fn = getattr(m, "lasers_disarm_now", None)
         if fn is None:
             return
@@ -9828,6 +9992,7 @@ class Remote:
         what = "Stop" if hold else "Show control off"
         # A start waiting for the purge's groups never outlives a Stop
         # (purge_off_before_start): Stop wins.
+        self._risk_cut("all")
         self._halt_seq = getattr(self, "_halt_seq", 0) + 1
         out = {"flames": None, "lasers": None, "lasers_blank": None,
                "show": None, "show_ended": False, "hold": None,
@@ -12248,6 +12413,7 @@ class Remote:
 
     def status(self, ctx):
         self.users_file_check()
+        self._risk_observe()
         out = {"served_at": int(self.wall() * 1000), "fresh_s": FRESH_S,
                "me": self.whoami(ctx), "version": self.version_line()}
         svc = self.schedule
