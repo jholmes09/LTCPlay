@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="LTC Phone">
 <title>LTC Phone</title>
 <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
-<meta name="theme-color" content="#070605">
+<meta name="theme-color" content="#15110d">
 <style>
 @font-face{font-family:"Playfair Display";font-weight:900;font-style:normal;font-display:swap;src:url(/brand/PlayfairDisplay-900.woff2) format("woff2")}
 @font-face{font-family:"Cinzel";font-weight:700;font-style:normal;font-display:swap;src:url(/brand/Cinzel-700.woff2) format("woff2")}
@@ -35,7 +35,7 @@
 }
 *,*::before,*::after{box-sizing:border-box}
 html,body{height:100%;margin:0;overflow-x:hidden;overscroll-behavior:none}
-html{font-size:16px;-webkit-text-size-adjust:100%}
+html{background:var(--panel);font-size:16px;-webkit-text-size-adjust:100%}
 body{background:var(--bg);color:var(--cream);font-family:var(--sans);font-size:1rem;
   font-variant-numeric:tabular-nums lining-nums;overflow:hidden;touch-action:pan-y;
   -webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
@@ -45,7 +45,7 @@ button:disabled{opacity:.35;cursor:default}
 input{font:inherit}
 #app{height:100%;max-width:520px;margin:0 auto;display:grid;grid-template:"top" auto "link" 30px "bar" auto "main" minmax(0,1fr) "tx" auto "tabs" auto "master" auto / minmax(0,1fr);overflow:hidden}
 
-#top{grid-area:top;display:flex;align-items:center;gap:10px;padding:8px var(--gr) 8px var(--gl);background:var(--panel);min-width:0}
+#top{grid-area:top;display:flex;align-items:center;gap:10px;padding:max(8px, env(safe-area-inset-top, 0px)) var(--gr) 8px var(--gl);background:var(--panel);min-width:0}
 #top img{height:34px;width:auto;flex:none}
 #top .st{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.1;overflow:hidden}
 .cap{font-family:var(--caps);font-weight:700;letter-spacing:.14em;font-size:.6875rem;color:var(--gold);text-transform:uppercase}
@@ -91,17 +91,16 @@ input{font:inherit}
 .seg.sm button{min-height:2.875rem;font-size:.8125rem}
 .seg.sm .sel{box-shadow:none}
 
-/* ARM: three labeled bands (FLAMES, LASERS, HAZERS), each its own row of a 3-column grid: a caption, the state tiles, then
-   one flat action row. A state tile is a rounded square: name, then the state word (the big line). An action button is a pill, not a tile. On a short screen (compact) the action buttons take the
-   free cells after the last tile so the whole ARM tab still fits without scrolling. */
-.bands{flex:1 0 auto;display:flex;flex-direction:column;gap:var(--bgap,10px);min-height:0}
-.band{flex:var(--g,1) 1 auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:var(--tt);gap:var(--ag,8px);min-height:0}
-.band .bcap{grid-column:1/-1;margin-bottom:-4px;line-height:1;align-self:end;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.band .acts{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ag,8px);min-height:0}
-.tile{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0;min-height:0;padding:2px 4px;border-radius:var(--r);border:1px solid var(--line);
+/* ARM: three columns side by side, one per kind (FLAMES, LASERS, HAZERS), in one grid for the whole panel so the rows line up. Each column: its
+   caption, its state tiles stacked one per row, and its action buttons pinned on the two bottom rows (ARM ALL then DISARM / OFF). A state tile is a
+   rounded square: name, then the state word (the big line). An action button is a pill, not a tile. A kind with an empty list has no column. */
+.bands{--ag:8px;--abh:46px;flex:1 0 auto;display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));grid-template-rows:auto repeat(var(--tr),minmax(44px,1fr)) repeat(var(--ar),var(--abh));gap:var(--ag);min-height:0}
+.band{display:contents}
+.band .bcap{margin-bottom:-4px;line-height:1;align-self:end;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0;min-height:0;padding:2px 3px;border-radius:var(--r);border:1px solid var(--line);
   background:var(--panel);color:var(--champagne);overflow:hidden;text-align:center;font-weight:800}
 .tile .nm{flex:0 1 auto;min-height:0;max-width:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:.8125rem;font-weight:700;line-height:1.1;overflow-wrap:anywhere;text-transform:capitalize}
-.tile .st{flex:none;max-width:100%;font-size:1.1875rem;font-weight:800;line-height:1.1;letter-spacing:.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile .st{flex:none;max-width:100%;font-size:min(1.1875rem,5vw);font-weight:800;line-height:1.1;letter-spacing:.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tile.armed{background:var(--green);color:var(--green-ink);border-color:var(--green)}
 .tile.part{background:var(--bronze);color:var(--green);box-shadow:inset 0 0 0 2px var(--green)}
 .tile.safe{background:var(--bronze);box-shadow:inset 0 0 0 2px var(--gold)}
@@ -111,23 +110,19 @@ input{font:inherit}
 .tile:disabled{opacity:.5}
 .tile:disabled.locked,.tile:disabled.unk,.tile:disabled.noans{opacity:1}
 .tile:active{filter:brightness(1.3)}
-.tile.asking{box-shadow:inset 0 0 0 3px var(--gold)}
+.tile.asking{background:#5b4a28;color:var(--champagne);box-shadow:inset 0 0 0 4px var(--gold)}
 /* an action button: a flat pill, 46 px, one line; ARM ALL outlined and neutral, DISARM and OFF the one red */
-.tile.ab{flex-direction:row;height:46px;min-height:0;border-radius:23px;background:transparent;border:2px solid var(--cream);box-shadow:none;color:var(--champagne);padding:0 8px}
-.tile.ab .nm{display:block;font-size:.875rem;font-weight:800;letter-spacing:.06em;line-height:1.2;white-space:nowrap;text-overflow:ellipsis;text-transform:none}
+.tile.ab{flex-direction:row;min-height:0;border-radius:23px;background:transparent;border:2px solid var(--cream);box-shadow:none;color:var(--champagne);padding:0 4px}
+.tile.ab .nm{display:block;max-width:100%;font-size:min(.875rem,3.5vw);font-weight:800;letter-spacing:.04em;line-height:1.1;white-space:normal;text-wrap:balance;text-transform:none}
 .tile.ab.offb{background:var(--red);border-color:var(--red);color:var(--white)}
 .tile.ab.noans{background:var(--amber);border-color:var(--amber);color:var(--amber-ink)}
 .tile.ab:disabled{opacity:.45}
 .tile.ab:disabled.noans{opacity:1}
-.tile.ab.asking{box-shadow:0 0 0 3px var(--gold)}
+.tile.ab.asking{background:#5b4a28;box-shadow:0 0 0 4px var(--gold)}
 @media (max-height:780px){
-  .band{grid-template-rows:var(--tc)}
-  .bands{--bgap:6px}
-  .tile .st{font-size:1.125rem}
+  .bands{--ag:6px;--abh:44px}
   .tile .nm{font-size:.75rem}
   #tabs button{min-height:2.75rem}
-  .band .acts{display:contents}
-  .tile.ab{height:44px;align-self:center}
 }
 
 .card{border:1px solid var(--line);border-radius:var(--r);background:var(--panel);display:flex;flex-direction:column;min-width:0}
@@ -174,11 +169,12 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 .anng{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:center}
 .anng .btn{min-width:0;max-width:none;min-height:44px;height:44px;padding:0 3px;font-size:min(.75rem,3.1vw);line-height:1.05;letter-spacing:0}
 .anng .btn small{font-size:.625rem}
-.anng .cap{grid-column:1}
-.anng .btn.red{grid-column:2/4}
-.show.hasann{gap:8px}
-.show.hasann .hero{gap:4px;padding-top:0}
-.show.hasann .hero .big{font-size:clamp(2rem,10vw,2.5rem)}
+.ann h2{margin:0 0 4px;font-size:.6875rem;line-height:1}
+.anng .btn.playing{opacity:1;background:var(--green);color:var(--green-ink);border-color:var(--green)}
+.anng .btn.red{grid-column:1/-1}
+.show.hasann{gap:6px}
+.show.hasann .hero{gap:2px;padding-top:0}
+.show.hasann .hero .big{font-size:clamp(1.75rem,9vw,2.25rem)}
 .show.hasann .hero .name{font-size:1rem;min-height:1.3em}
 .show.hasann .times span{padding:3px 10px;font-size:.875rem}
 .hero{text-align:center;display:flex;flex-direction:column;gap:6px;align-items:center;padding-top:8px;min-width:0;width:100%}
@@ -245,7 +241,7 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 #master.noans{background:var(--amber);border-color:var(--amber-ink);color:var(--amber-ink)}
 
 /* short screens (a small phone with its bars, or on its side): the pinned bars give height back so the ARM grid still fits and the master DISARM stays whole */
-@media (max-height:600px){.tile .nm{font-size:.6875rem}.tile .st{font-size:1.0625rem}.band .bcap{font-size:.625rem}.band{--ag:3px}.bands{--bgap:3px}#main.arm{padding-top:4px;padding-bottom:4px}#master{min-height:3.5rem}#tabs button{min-height:2.75rem}}
+@media (max-height:600px){.tile .nm{font-size:.6875rem}.band .bcap{font-size:.625rem}.bands{--ag:3px}#main.arm{padding-top:4px;padding-bottom:4px}#master{min-height:3.5rem}#tabs button{min-height:2.75rem}}
 @media (max-height:520px){.transport .btn{min-height:3.5rem}}
 
 #cfg{position:fixed;left:0;right:0;top:0;bottom:var(--sb,0px);z-index:20;background:rgba(7,6,5,.86);display:flex;align-items:flex-end;justify-content:center;
@@ -456,7 +452,7 @@ function finish(w, how, text){
   else { delete PEND[w.key]; if(w.onFail) w.onFail(text); else if(text) line(text, "bad"); }
 }
 function pendLabel(key, normal){
-  const p = PEND[key]; if(!p) return null;
+  const p = PEND[key]; if(!p || p.state === "ticket") return null;     // "ticket": the Confirm is on its way, the tile reads CONFIRM
   return p.state === "sending" ? "SENDING" : p.state === "noans" ? "NO ANSWER" : "PENDING";
 }
 function expirePends(){
@@ -731,9 +727,9 @@ function vAnn(dead){
   const bs = items.map(i => {
     const pl = pendLabel("ann:" + i.id), on = !!(p && p.id === i.id), nm = esc(short(String(i.name || "").toUpperCase(), 18));
     const sub = on ? "PLAYING" : i.missing ? "MISSING" : !i.available ? "NOT READY" : "";
-    return B(`data-act="ann" data-id="${esc(i.id)}"`, "btn" + (on ? " green" : ""), pl || nm + (sub ? `<small>${sub}</small>` : ""), nope || !i.available || !!p || pl === "PENDING");
+    return B(`data-act="ann" data-id="${esc(i.id)}"`, "btn" + (on ? " green playing" : ""), pl || nm + (sub ? `<small>${sub}</small>` : ""), nope || !i.available || !!p || pl === "PENDING");
   }).join("");
-  return `<div class="ann"><div class="anng">${bs}<span class="cap">ANNOUNCE</span>${B('data-act="ann-stop"', "btn red", pendLabel("ann-stop") || "STOP SOUND", false)}</div></div>`;
+  return `<div class="ann"><h2>ANNOUNCE</h2><div class="anng">${bs}${B('data-act="ann-stop"', "btn red", pendLabel("ann-stop") || "STOP SOUND", false)}</div></div>`;
 }
 // STOP, HOLD and START: a fixed row above the tabs, never in the scroller, never moved by state.
 function vTx(){
@@ -771,8 +767,10 @@ function renderTx(){
 // Three bands, each on its own row: FLAMES, LASERS, HAZERS. A band is a caption, its state tiles three across (name and state word) and one action row (ARM ALL, DISARM / OFF). A band whose list is empty is not
 // drawn. A tile that would DISARM when tapped is a dis* action, so it goes through the touch-up path; a tile that would
 // ARM is an arm* action and only opens a Confirm. Every state is the engine's; with no contact every state reads UNKNOWN.
+// a Confirm is open for this key, or its ticket is on the way: the tile reads CONFIRM and is outlined
+function askingKey(key){ const p = PEND[key]; return !!((BAR && BAR.kind === "confirm" && BAR.key === key) || (p && p.state === "ticket")); }
 function tileBtn(act, data, key, name, word, cls, dis){
-  const asking = !!(BAR && BAR.kind === "confirm" && BAR.key === key);
+  const asking = askingKey(key);
   return `<button data-act="${act}" ${data || ""} class="tile ${cls || ""}${asking ? " asking" : ""}"${dis ? " disabled" : ""}><b class="nm">${esc(midCut(name, 24))}</b>${word ? `<span class="st">${esc(word)}</span>` : ""}</button>`;
 }
 // A tile for a thing that is armed, waiting or not known disarms; one that is safe arms. pendLabel() puts SENDING,
@@ -783,6 +781,7 @@ function stTile(armAct, disAct, data, kind, name, st, canArm, full){
     // an arm that is out may land: the tile is a live DISARM until the engine says which (never a dead tile)
     if(ap) return tileBtn(disAct, data, dk, name, dp || ap, (dp || ap) === "NO ANSWER" ? "noans" : "wait", false);
     if(full) return tileBtn(armAct, data, ak, name, "LOCKED", "locked", true);
+    if(askingKey(ak)) return tileBtn(armAct, data, ak, name, "CONFIRM", "safe", !canArm);
     return tileBtn(armAct, data, ak, name, "SAFE", "safe", !canArm);
   }
   const word = st === "armed" ? "ARMED" : st === "wait" || st === "held" ? "WAITING" : "UNKNOWN";
@@ -801,37 +800,46 @@ function laserTile(canArm){
   if(a) return tileBtn("dis-all-laser", "", dk, "LASERS", dp || (a === n ? "ARMED" : a + "/" + n), dp === "NO ANSWER" ? "noans" : a === n ? "armed" : "part", false);
   if(ap) return tileBtn("dis-all-laser", "", dk, "LASERS", dp || ap, (dp || ap) === "NO ANSWER" ? "noans" : "wait", false);
   if(n > 0 && ls.every(l => l.locked)) return tileBtn("arm-all-laser", "", ak, "LASERS", "LOCKED", "locked", true);
+  if(askingKey(ak)) return tileBtn("arm-all-laser", "", ak, "LASERS", "CONFIRM", "safe", !canArm);
   return tileBtn("arm-all-laser", "", ak, "LASERS", "SAFE", "safe", !canArm);
 }
 // An action button: one line, a pill. While a press is out the line says SENDING, PENDING or NO ANSWER instead.
 function actTile(act, key, name, cls, dis){
-  const pl = pendLabel(key), asking = !!(BAR && BAR.kind === "confirm" && BAR.key === key);
+  const pl = pendLabel(key), asking = askingKey(key);
   return `<button data-act="${act}" class="tile ab ${cls || ""}${pl === "NO ANSWER" ? " noans" : ""}${asking ? " asking" : ""}"${(pl === "PENDING" && act.indexOf("dis") !== 0 ? true : dis) ? " disabled" : ""}><b class="nm">${esc(pl || name)}</b></button>`;
 }
 // one band: --tt is its rows when the action row stands alone, --tc when the actions take the free cells (a short screen)
-function band(cap, tiles, acts){
-  const tr = Math.ceil(tiles.length / 3), rep = (n) => `repeat(${n},minmax(44px,1fr))`;
-  const tt = "auto " + rep(tr) + (acts.length ? " 46px" : ""), tc = "auto " + rep(Math.ceil((tiles.length + acts.length) / 3));
-  return `<section class="band" data-band="${esc(cap)}" style="--g:${tr};--tt:${tt};--tc:${tc}"><div class="cap bcap">${esc(cap)}</div>${tiles.join("")}${acts.length ? `<div class="acts">${acts.join("")}</div>` : ""}</section>`;
+// one column: its caption on row 1, its tiles on the rows below, its action buttons on the two bottom rows (every column shares the row lines)
+function band(cap, tiles, acts, col, tr){
+  const at = (h, r) => h.replace(/^<(\w+) /, `<$1 style="grid-area:${r}/${col}" `);
+  return `<section class="band" data-band="${esc(cap)}">${at(`<div class="cap bcap">${esc(cap)}</div>`, 1)}${tiles.map((t, i) => at(t, 2 + i)).join("")}${acts.map((t, i) => at(t, 2 + tr + i)).join("")}</section>`;
 }
 function vArm(){
   const known = flamesKnown(), canArm = may("arm") && !lost();
-  const gs = fgroups().map(gview), hs = hazList(), bands = [];
+  const gs = fgroups().map(gview), hs = hazList(), cols = [];
   if(gs.length){
     // ARM ALL: every group that is safe and not wholly locked out; DISARM is always live
     const targets = gs.filter(g => g.st === "safe" && !g.full);
-    bands.push(band("FLAMES", gs.map(g => flameTile(g, canArm)), [
-      actTile("arm-all", "arm:flame:*", "ARM ALL", "", !known || !canArm || !targets.length),
-      actTile("dis-all", "dis:flame:*", "DISARM", "offb", false)]));
+    // one button at the foot of the column: ARM ALL while nothing in it is armed or could be, DISARM ALL (never disabled) otherwise
+    const anyOut = !known || lost() || !!pendLabel("arm:flame:*") || gs.some(g => g.st !== "safe" || pendLabel("arm:flame:" + g.name));
+    cols.push(["FLAMES", gs.map(g => flameTile(g, canArm)), [anyOut ? actTile("dis-all", "dis:flame:*", "DISARM FLAMES", "offb", false)
+      : actTile("arm-all", "arm:flame:*", "ARM FLAMES", "", !canArm || !targets.length)]]);
   }
-  if(hasLasers()) bands.push(band("LASERS", [laserTile(canArm)], []));
+  if(hasLasers()){
+    const ls = lasers() || [], bad = lost() || laserBad();
+    const anyOut = bad || !!pendLabel("arm:laser:*") || ls.some(l => l.armed);
+    const allLocked = ls.length > 0 && ls.every(l => l.locked);
+    cols.push(["LASERS", [laserTile(canArm)], [anyOut ? actTile("dis-all-laser", "dis:laser:*", "DISARM LASERS", "offb", false)
+      : actTile("arm-all-laser", "arm:laser:*", "ARM LASERS", "", !canArm || allLocked)]]);
+  }
   if(hs.length){
-    bands.push(band("HAZERS", hs.map(h => hazTile(h, canArm)), [
-      actTile("arm-all-haze", "arm:haze:*", "ARM ALL", "", hazUnk() || !canArm || !hs.some(h => hazState(h) === "safe")),
-      actTile("dis-all-haze", "dis:haze:*", "OFF", "offb", false)]));
+    const anyOut = hazUnk() || lost() || !!pendLabel("arm:haze:*") || hs.some(h => hazState(h) !== "safe" || pendLabel("arm:haze:" + h.name));
+    cols.push(["HAZERS", hs.map(h => hazTile(h, canArm)), [anyOut ? actTile("dis-all-haze", "dis:haze:*", "DISARM HAZE", "offb", false)
+      : actTile("arm-all-haze", "arm:haze:*", "ARM HAZE", "", !canArm)]]);
   }
-  if(!bands.length) return `<div class="none">${flamesKnown() ? "NONE" : "UNKNOWN"}</div>`;
-  return `<div class="bands">${bands.join("")}</div>`;
+  if(!cols.length) return `<div class="none">${flamesKnown() ? "NONE" : "UNKNOWN"}</div>`;
+  const tr = Math.max(...cols.map(c => c[1].length)), ar = Math.max(...cols.map(c => c[2].length));
+  return `<div class="bands" style="--cols:${cols.length};--tr:${tr};--ar:${ar}">${cols.map((c, i) => band(c[0], c[1], c[2], i + 1, tr)).join("")}</div>`;
 }
 // the resting strip's one line: armed over total for each kind the engine lists, "?" where the state is not known
 function restLine(){
@@ -1382,9 +1390,9 @@ function followArm(name, runId){
 }
 async function armGroup(name){
   const key = "arm:flame:" + name;
-  if(PEND[key] && PEND[key].state === "pending") return;
+  if(PEND[key] && (PEND[key].state === "pending" || PEND[key].state === "ticket")) return;
   const stamp = stampNow();
-  PEND[key] = {state:"pending", at:mono()}; render();
+  PEND[key] = {state:"ticket", at:mono()}; render();
   const q = await armRequest(name);
   delete PEND[key];
   if(!stampOk(stamp)){ dropped(); return; }     // a late reply never puts a flame Confirm under the finger
