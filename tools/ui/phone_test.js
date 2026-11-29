@@ -455,13 +455,19 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     const r = await A.page.locator('#sheet [data-act="ok"]').boundingBox();
     const pt = {x: r.x + r.width / 2, y: r.y + r.height / 2};
     rig.posts.length = 0;
-    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(350);
-    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(350);
-    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(300);
-    check(!rig.posts.some((p) => /arm/.test(p.name)) && (await A.page.evaluate(() => !!(BAR && BAR.kind === "confirm"))),
-      "2nd P0-1 taps 350 ms apart on the Confirm spot confirm nothing: " + rig.posts.map((p) => p.name).join(","));
-    await sleep(800);
-    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(100);
+    // touches anywhere but on CONFIRM itself keep it from going live: three on the header, 350 ms apart, then CONFIRM at once is not taken
+    await A.page.touchscreen.tap(60, 20); await sleep(350);
+    await A.page.touchscreen.tap(60, 20); await sleep(350);
+    await A.page.touchscreen.tap(60, 20); await sleep(300);
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(200);
+    check(!rig.posts.some((p) => /arm-confirm/.test(p.name)) && (await A.page.evaluate(() => !!(BAR && BAR.kind === "confirm"))) &&
+      /WAIT/.test(await A.page.textContent('#sheet [data-act="ok"]')),
+      "4th a Confirm is not live until 700 ms after the last touch elsewhere, and says WAIT: " + rig.posts.map((p) => p.name).join(","));
+    // a hurried operator tapping CONFIRM itself is taken as soon as that time is up
+    await sleep(350); await A.page.touchscreen.tap(pt.x, pt.y); await sleep(250);
+    const took = rig.posts.some((p) => /arm/.test(p.name));
+    if (!took) { await A.page.touchscreen.tap(pt.x, pt.y); }
+    await sleep(100);
     const under = await A.page.evaluate((p) => { const e = document.elementFromPoint(p.x, p.y); return e && e.id; }, pt);
     check(under === "blk", "P1-4 an inert blocker holds the spot right after Confirm: " + under);
     await sleep(900);
@@ -683,6 +689,29 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     await sleep(12500);
     await A.page.tap('[data-act="stop"]'); await sleep(200);
     check(/TAP AGAIN/.test(await A.page.textContent('[data-act="stop"]')), "3rd P1-4 a tap on Stop after it gave up reads TAP AGAIN: " + await A.page.textContent('[data-act="stop"]'));
+    await A.close();
+  }
+  // ---- fourth review
+  {
+    // P0-1: DISARM, Hold and Stop act on the touch going down; no click is needed (a resting finger prevents one)
+    const rig = makeRig({groups: 2, machines: 1}); rig.groups[0].armed = "armed"; rig.state = "SHOW"; rig.showStartedAt = Date.now();
+    const A = await open(browser, [390, 844], rig);
+    const down = (sel) => A.page.evaluate((q) => { const b = document.querySelector(q), r = b.getBoundingClientRect();
+      b.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, pointerType: "touch"})); }, sel);
+    rig.posts.length = 0;
+    await down("#master"); await sleep(600);
+    check(rig.posts.some((p) => p.name === "master-disarm"), "4th P0-1 the master DISARM goes on the touch itself, with no click");
+    await tab(A.page, "arm"); await sleep(200);
+    check(await A.page.isVisible('[data-act="stop"]') && await A.page.isVisible('[data-act="hold"]'), "4th P1-5 Stop and Hold are on every tab");
+    await down('[data-act="hold"]'); await sleep(500);
+    check(rig.posts.some((p) => p.name === "hold"), "4th P0-1 Hold goes on the touch itself");
+    await down('[data-act="stop"]'); await sleep(100); await down('[data-act="stop"]'); await sleep(300);
+    check(!rig.posts.some((p) => p.name === "stop"), "4th P0-1 two Stop touches under 200 ms apart are one");
+    await sleep(100); await down('[data-act="stop"]'); await sleep(500);
+    check(rig.posts.some((p) => p.name === "stop"), "4th P0-1 Stop goes on its second touch, with no click");
+    const n = rig.posts.filter((p) => p.name === "master-disarm").length;
+    await A.page.tap("#master"); await sleep(600);
+    check(rig.posts.filter((p) => p.name === "master-disarm").length === n + 1, "4th P0-1 a real tap (touch, then its click) is one press, not two");
     await A.close();
   }
   await browser.close();
