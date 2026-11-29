@@ -834,6 +834,14 @@ lockout). It needs screen arming on (Programming, Arming from a screen)
 and the Stream Deck program running, signed in as someone who may arm.
 Signed out it is view only; Stop always works.
 
+**Show control may be on** (Jeff, 2026-11-29): the cleaning is refused
+only while a show is playing, on a Hold, while a show file is starting,
+and with show control on and a show file that follows incoming timecode.
+A show starting stops it before the rig comes up, and Resume or Start
+now waits for flamesafe to report the wave flamers off: if it does not,
+the start is refused and the show stays held. A scheduled start cannot
+be refused, so it raises a flames alert instead.
+
 **It stops at once, the ignition off first and then the wave flamers
 disarmed,** on: Stop (anywhere); Hold; any disarm anywhere; the
 wave flamers disarming by themselves; flamesafe not reporting; a wave
@@ -1088,10 +1096,13 @@ channel, and is either ARMED or DISARMED.
   ANNOUNCE, and a hold (0.7 s, the ring fills) is the hazers. The
   announcements page's key 5 is always BACK.
 - **Levels.** Levels on the show screen (Hazers on the narrow tile): each
-  hazer's Haze and Fan, 0 to 100 percent, 5 a tap. **Same for all
-  hazers** sets every hazer at once. They take effect at once, during a
-  show too, and are kept on the show PC (ltcplay_hazers.json in the
-  settings folder) for the next night. They start at 0. The Stream Deck
+  hazer has **Low**, **Med** and **High**. One press sets that hazer's
+  Haze and Fan together, and the Haze and Fan percent it is on show beside
+  the buttons. **Same for all hazers** sets every hazer at once. The
+  numbers behind the three are `hazer_presets` in ltcplay_remote.json.
+  They take effect at once, during a show too, and are kept on the show
+  PC (ltcplay_hazers.json in the settings folder) for the next night. They
+  start at 0. The Stream Deck
   does not set levels.
 - **When they run.** An armed hazer runs at its levels for the whole time
   a show is playing, from its start to its end. Not during the rig check
@@ -2022,12 +2033,12 @@ stop:
   again. On the Stop's Hold, before Resume, you may test anything, as on
   any Hold, also one pressed during a show (Jeff, 2026-11-14): fire a
   flame test, run a timed purge or the hazer test (show control may stay
-  on during any Hold), arm a laser and run its test. The hazer test is
-  refused only while a show is playing: between shows it runs with show
-  control on or off, and a show starting ends it. One exception: with
-  show control on and a show file that follows incoming timecode, a show
-  can play at any moment, so off a Hold it is refused until show control
-  is off. A laser armed on Hold stays dark
+  on during any Hold), arm a laser and run its test. The timed purge and
+  the hazer test are refused only while a show is playing (Jeff,
+  2026-11-29): between shows they run with show control on or off, and
+  a show starting ends them. One exception: with show control on and a
+  show file that follows incoming timecode, a show can play at any
+  moment, so off a Hold they are refused until show control is off. A laser armed on Hold stays dark
   while held. Resume does not disarm it (Jeff's ruling): it lights with
   no fresh arm when the show plays again (at once after a Hold during a
   show, else at the next show start). Armed is not safe: disarm it

@@ -75011,6 +75011,61 @@ def test_hazers_at_the_engine():
                                 for n, _s in _HZ) and
               hz.levels.levels["Hazer 1"][0] == 102,
               f"same for all hazers: every fan, haze kept: {out}")
+        # Presets (Jeff, 2026-11-29): Low, Med and High set a hazer's
+        # Haze and Fan together, from the engine's own numbers; the
+        # status says the three and which one each hazer is on.
+        st, _h, sv = R.ask("GET", "/api/remote/status", client=loop)
+        hvp = sv["hazers"]
+        check([(p_["id"], p_["name"], p_["haze"], p_["fan"])
+               for p_ in hvp["presets"]] ==
+              [("low", "LOW", 30, 50), ("med", "MED", 65, 75),
+               ("high", "HIGH", 100, 100)] and
+              all(h["preset"] is None for h in hvp["hazers"]),
+              f"the status carries the three presets; no hazer is on one "
+              f"yet: {hvp.get('presets')}")
+        keep = dict(hz.levels.levels)
+        st, _h, out = level("Hazer 2", preset="med")
+        st2, _h, sv = R.ask("GET", "/api/remote/status", client=loop)
+        by = {h["name"]: h for h in sv["hazers"]["hazers"]}
+        check(st == 200 and hz.levels.levels["Hazer 2"] == (166, 191) and
+              by["Hazer 2"]["preset"] == "med" and
+              by["Hazer 1"]["preset"] is None and
+              hz.levels.levels["Hazer 1"] == keep["Hazer 1"],
+              f"a preset sets that hazer's haze and fan together, and the "
+              f"status names it: {out} {hz.levels.levels}")
+        st, _h, out = level("all", preset="high")
+        check(st == 200 and all(hz.levels.levels[n] == (255, 255)
+                                for n, _s in _HZ),
+              f"a preset for every hazer: {out}")
+        for bad in ("loud", "", None, 3, ["low"]):
+            st, _h, out = level("Hazer 1", preset=bad, haze=10, fan=10)
+            check(st == 400 and "not a hazer preset" in out["error"] and
+                  hz.levels.levels["Hazer 1"] == (255, 255),
+                  f"a preset the engine does not have is refused, and the "
+                  f"numbers beside it are not used: {bad!r} {out}")
+        with open(os.path.join(R.work, RM.SETTINGS_FILE)) as fh:
+            doc_ = _j.load(fh)
+        RM.save_settings(R.work, hazer_presets={
+            "low": {"haze": 10, "fan": 20}, "med": {"haze": 40, "fan": 50},
+            "high": {"haze": 90, "fan": 100}})
+        st, _h, out = level("Hazer 3", preset="low")
+        check(st == 200 and hz.levels.levels["Hazer 3"] ==
+              (HZ.pct_to_value(10), HZ.pct_to_value(20)),
+              f"the settings file's own numbers are used: {out}")
+        for badp in ({"low": {"haze": 0, "fan": 0}}, "high",
+                     {"low": {"haze": 10, "fan": 20},
+                      "med": {"haze": 40, "fan": 50},
+                      "high": {"haze": 90, "fan": 101}}):
+            try:
+                RM.settings_from_doc({"hazer_presets": badp}, "x.json")
+                check(False, f"bad presets were read: {badp}")
+            except ValueError:
+                pass
+        RM.save_settings(R.work, hazer_presets=doc_.get(
+            "hazer_presets", RM.HAZER_PRESETS_DEFAULT))
+        for n, (h_, f_) in keep.items():
+            hz.levels.set(n, haze=h_, fan=f_)
+        hz.push_levels()
         st, _h, out = tap("Hazer 1", True)
         check(st == 200 and link.hazers_on == {"Hazer 1"} and
               out["text"] == "Hazer 1 is ARMED.",
@@ -78357,7 +78412,7 @@ def test_streamdeck_hazers_page():
 def test_hazers_on_the_rack_screens():
     section("hazers on the rack screens (1.0 and 2.0): three tiles named "
             "from the config, ARMED or DISARMED in words, Hazers off and "
-            "Levels; a plain tap; levels by large steppers; arming and "
+            "Levels; a plain tap; levels by Low, Med and High presets; arming and "
             "levels greyed for a role that may not arm; drawn at every rack "
             "size beside the flame groups with nothing squeezed, covered or "
             "under Abort")
@@ -78369,9 +78424,25 @@ def test_hazers_on_the_rack_screens():
     for name, p in (("the screen", page),):
         check("renderHazers(s)" in p and "/api/remote/hazer" in p and
               "/api/remote/hazers-off" in p and "Hazers off" in p and
-              "/api/remote/hazer-level" in p and "hazerStep(" in p and
-              "Same for all" in p,
+              "/api/remote/hazer-level" in p and "Same for all" in p,
               f"{name}: the row, its taps, Hazers off and the levels")
+        sh = p[p.find("function renderHazerSheet"):
+               p.find("async function hazerTap")]
+        check("v.presets" in sh and "preset" in sh and
+              'data-preset="${esc(p.id)}"' in sh and
+              "async function hazerLevel(i, preset)" in sh and
+              "body = {hazer: HZ_SAME ? \"all\" : h.name, preset}" in sh and
+              "post(\"/api/remote/hazer-level\", actor(body))" in sh,
+              f"{name}: the Levels sheet posts a preset, and takes the "
+              f"list from the status")
+        check("hazerStep" not in p and "data-d=" not in sh and
+              'data-role=' not in sh and 'aria-label="${esc(h.name)} ${r}'
+              not in sh and ">-</button>" not in sh and
+              ">+</button>" not in sh,
+              f"{name}: no minus or plus level buttons are left")
+        check("b.disabled = !mayArm;" in sh,
+              f"{name}: preset buttons are greyed for a role that may not "
+              f"arm")
         check(("b.disabled = !look.armed && !mayArm;" in p or
                ('const hzWhy = look.armed ? "" :' in p and
                 '!mayArm ? signWhy(s, "arm") :' in p and
@@ -78405,7 +78476,7 @@ L = hazerLook(Object.assign({armed:true, state:"waiting"}, base), false);
 t(L.cls === "held" && /^Waiting for flamesafe/.test(L.line), "waiting: " + JSON.stringify(L));
 L = hazerLook(Object.assign({armed:true}, base), true);
 t(L.cls === "unknown" && /Not known/.test(L.line) && L.act === "Tap to disarm", "stale: " + JSON.stringify(L));
-t(hazerStep(40, 5) === 45 && hazerStep(98, 5) === 100 && hazerStep(3, -5) === 0 && hazerStep("x", 5) === 5, "steps clamp to 0 to 100");
+t(typeof hazerStep === "undefined", "the level stepper is gone");
 t(!/[\u2013\u2014]/.test(JSON.stringify([L, hazerLook({armed:false}, false)])), "no dashes");
 console.log(JSON.stringify(out));
 """
@@ -106262,13 +106333,39 @@ def test_fireball_at_the_engine():
             # The wave flamer cleaning (the same rules without
             # during_show) is still held off by Run pressed.
             cl_why = FB.engine_blockers(R.remote, link, cleaning=False)
+            R.remote.control.state = lambda: {"starting": True}
+            cl_start = FB.engine_blockers(R.remote, link, cleaning=False)
+
+            def _cs_boom():
+                raise RuntimeError("selftest")
+            R.remote.control.state = _cs_boom
+            cl_boom = FB.engine_blockers(R.remote, link, cleaning=False)
+            R.remote.control.state = real_state
+            real_sess = R.remote.control.session
+            R.remote.control.session = types.SimpleNamespace(running=True)
+            try:
+                cl_tc = FB.engine_blockers(R.remote, link, cleaning=False)
+                R.remote.control.session = types.SimpleNamespace(
+                    running=True,
+                    clock=types.SimpleNamespace(playing=False))
+                cl_on = FB.engine_blockers(R.remote, link, cleaning=False)
+            finally:
+                R.remote.control.session = real_sess
         finally:
             R.remote.control.state = real_state
         check(st == 200 and link.cur[54] == 255 and v["blocked"] == "",
               f"Run pressed: the Fireball page still works (Jeff: at any "
               f"time, during a show too): {out} {v['blocked']!r}")
-        check("Show control is on" in cl_why,
-              f"but the cleaning's rules still refuse Run pressed: {cl_why}")
+        check(cl_why == "" and cl_on == "",
+              f"and the cleaning's rules no longer refuse show control on "
+              f"(Jeff, 2026-11-29): {cl_why!r} {cl_on!r}")
+        check("a show file is starting" in cl_start,
+              f"the cleaning is refused while a show file starts: "
+              f"{cl_start!r}")
+        check("could not be read" in cl_boom,
+              f"and when show control's state cannot be read: {cl_boom!r}")
+        check("follows incoming timecode" in cl_tc,
+              f"and with a show file that follows timecode: {cl_tc!r}")
         st, out = beat(set(), "a9", 2)
         check(st == 200 and link.cur is None, "all off")
         # The lock state not trusted: nothing, said why.
@@ -113900,19 +113997,34 @@ def test_show_control_refusals_say_turn_it_off():
     import types
     from ltcplay import remote as RM
     from ltcplay import display as DP
-    want = "turn show control off first (End rehearsal in a rehearsal)"
     run = types.SimpleNamespace(running=True)
-    for how, ctl in (
+    # The timed purge (Jeff, 2026-11-29): show control being on refuses
+    # nothing; a show file starting says wait; a show file that follows
+    # timecode says turn show control off; never "End rehearsal".
+    for how, ctl, want in (
             ("the session running",
-             types.SimpleNamespace(session=run, state=lambda: {})),
+             types.SimpleNamespace(
+                 session=types.SimpleNamespace(
+                     running=True,
+                     clock=types.SimpleNamespace(playing=False)),
+                 state=lambda: {}), ""),
+            ("a show file that follows timecode",
+             types.SimpleNamespace(session=run, state=lambda: {}),
+             "Show control is on with a show file that follows incoming "
+             "timecode, so a show can play at any moment; turn show "
+             "control off first."),
             ("the engine's state starting",
              types.SimpleNamespace(session=None,
-                                   state=lambda: {"starting": True}))):
+                                   state=lambda: {"starting": True}),
+             "A show file is starting; wait for it.")):
         fake = types.SimpleNamespace(schedule=None, control=ctl,
+                                     morning=None,
                                      _on_hold_for_tests=lambda: False,
-                                     start_underway=lambda: "")
+                                     start_underway=lambda: "",
+                                     users_active=lambda: False)
+        fake._ht_clock = RM.Remote._ht_clock.__get__(fake)
         why = RM.Remote.timed_purge_blockers(fake, None)
-        check(why.startswith("Show control is on") and want in why and
+        check(why == want and "rehearsal" not in why and
               "press Stop" not in why,
               f"a timed purge with {how}: {why!r}")
     fake = types.SimpleNamespace(
@@ -113959,8 +114071,8 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
             "the operator tests anything: a timed purge, the hazer test, "
             "arming a laser (never lit there). Still refused: a show live "
             "(SHOW, or PAUSED mid show), the show clock playing a cue, "
-            "show control on (the timed purge; the hazer test only with "
-            "a show file that follows timecode), Stop under way, the "
+            "a show file starting, a show file that follows "
+            "timecode with show control on, Stop under way, the "
             "night closing")
     import types
     from ltcplay import remote as RM
@@ -114053,10 +114165,13 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
         if "starting" in str(kw):
             fs_ += [fake("HOLD", **kw), fake("PAUSED", look="HELD", **kw)]
         for f in fs_:
-            check("show control is on" in
-                  RM.Remote.timed_purge_blockers(f, None).lower(),
-                  f"show control on ({label}): a timed purge refused: "
-                  f"{RM.Remote.timed_purge_blockers(f, None)!r}")
+            tp_ = RM.Remote.timed_purge_blockers(f, None)
+            check(("show file is starting" in tp_ and
+                   "rehearsal" not in tp_)
+                  if "starting" in str(kw) else tp_ == "",
+                  f"show control on ({label}): the timed purge is refused "
+                  f"only while a show file starts (Jeff, 2026-11-29): "
+                  f"{tp_!r}")
             # The hazer test (Jeff, 2026-11-29): show control being on
             # refuses nothing; a show file starting does.
             got_ = RM.Remote.hazer_test_show_busy(f)
@@ -114086,7 +114201,7 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
                   f"{RM.Remote.hazer_test_show_busy(f)!r}")
             f = fake(st_, look="HELD", playing=True, **kw)
             check(f._on_hold_for_tests() is False and
-                  "show control is on" in
+                  "a show is playing" in
                   RM.Remote.timed_purge_blockers(f, None).lower() and
                   "a show is playing" in
                   RM.Remote.hazer_test_show_busy(f) and
@@ -114094,10 +114209,12 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
                   f"{st_} with the show clock playing ({label}): refused")
         for st_ in ("SHOW", "IDLE", "STANDBY"):
             f = fake(st_, look="PLAYING", **kw)
+            tp_ = RM.Remote.timed_purge_blockers(f, None)
             check(f._on_hold_for_tests() is False and
-                  RM.Remote.timed_purge_blockers(f, None) != "",
+                  (("A show is playing" in tp_) if st_ == "SHOW" else
+                   tp_ == ""),
                   f"{st_} with show control on ({label}): the timed purge "
-                  f"still refused")
+                  f"is refused only while the show plays: {tp_!r}")
             # The hazer test: refused only while the show plays (SHOW);
             # between shows show control being on refuses nothing.
             busy_ = RM.Remote.hazer_test_show_busy(f)
@@ -114112,8 +114229,8 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
           "held mid show, Stop under way: the timed purge refused")
     for st_ in ("PAUSED", "HOLD"):
         f = fake(st_, look="HELD", cs={"starting": True})
-        check("show control is on" in
-              RM.Remote.timed_purge_blockers(f, None).lower() and
+        check("show file is starting" in
+              RM.Remote.timed_purge_blockers(f, None) and
               "show file is starting" in RM.Remote.hazer_test_show_busy(f),
               f"{st_}, a show file starting: the timed purge and the hazer "
               f"test refused: {RM.Remote.hazer_test_show_busy(f)!r}")
@@ -114129,10 +114246,13 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
             f._ht_clock = RM.Remote._ht_clock.__get__(f)
             busy_ = RM.Remote.hazer_test_show_busy(f)
             gate_ = RM.Remote.hazer_test_gate(f)
-            check((busy_ == "" and gate_ is True) if ok_ else
-                  ("follows incoming timecode" in busy_ and gate_ is False),
-                  f"{st_}, a show file following timecode ({clk_!r}): "
-                  f"refused off a Hold: {busy_!r} {gate_!r}")
+            tp_ = RM.Remote.timed_purge_blockers(f, None)
+            check((busy_ == "" and gate_ is True and tp_ == "") if ok_ else
+                  ("follows incoming timecode" in busy_ and gate_ is False
+                   and "follows incoming timecode" in tp_),
+                  f"{st_}, a show file following timecode ({clk_!r}): the "
+                  f"hazer test and the timed purge refused off a Hold: "
+                  f"{busy_!r} {gate_!r} {tp_!r}")
             f.control.session.running = False
             check(RM.Remote.hazer_test_show_busy(f) == "" and
                   RM.Remote.hazer_test_gate(f) is True,
@@ -114142,6 +114262,9 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
     def _boom():
         raise RuntimeError("selftest")
     f.control.state = _boom
+    check("could not be read" in RM.Remote.timed_purge_blockers(f, None),
+          f"on Hold, show control's state unreadable: the timed purge "
+          f"refused: {RM.Remote.timed_purge_blockers(f, None)!r}")
     check("could not be read" in RM.Remote.hazer_test_show_busy(f),
           f"on Hold, show control's state unreadable: the hazer test "
           f"refused: {RM.Remote.hazer_test_show_busy(f)!r}")
@@ -114158,10 +114281,10 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
     f.schedule = NS(machine=_Raises(), conductor=NS(_look=None),
                     halting=lambda: False)
     check(f._on_hold_for_tests() is False and
-          "show control is on" in
-          RM.Remote.timed_purge_blockers(f, None).lower(),
-          f"a state read that raises is not a Hold (fail closed): the show "
-          f"control rule refuses the timed purge: "
+          "could not be read" in
+          RM.Remote.timed_purge_blockers(f, None),
+          f"a state read that raises is not a Hold (fail closed): the "
+          f"timed purge is refused: "
           f"{RM.Remote.timed_purge_blockers(f, None)!r}")
     # Stop under way refuses every test, mid show too (cold review of
     # #266, 2): before the PR PAUSED was live and refused everything.
@@ -114249,9 +114372,13 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
         def running(self):
             return {"Hazer 1"}
     armed = ["l1", "l2"]
+    cleaning_on = [True]
     f = NS(morning=NS(purge=_Purge(), lasers=_Tests(),
                       laser_arm=NS(armed_ids=lambda: list(armed))),
            hazer_test=_HT(),
+           cleaning=NS(active=lambda: cleaning_on[0],
+                       end_for_show=lambda why:
+                       calls.append(("cleaning cut", why)) or "wave flamer"),
            timed_purge_cut=lambda why, who, screen: calls.append(
                ("timed purge cut", why)) or True,
            hazer_test_cut=lambda why, who, screen: calls.append(
@@ -114259,10 +114386,12 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
            _journal=lambda *a, **k: lines.append(a))
     said = RM.Remote.tests_off_for_show(f, "Resume", "Andy", "Rack screen")
     check(said == "Tests turned off for Resume: the timed purge, the "
-                  "purge, the hazer test, the laser tests.",
+                  "purge, the hazer test, the laser tests, the wave "
+                  "flamer cleaning.",
           f"Resume: every test named in one line: {said!r}")
     check([c[0] for c in calls] == ["timed purge cut", "purge stop",
-                                    "hazer test cut", "laser tests off"]
+                                    "hazer test cut", "laser tests off",
+                                    "cleaning cut"]
           and all("Andy pressed Resume on the Rack screen" in c[1]
                   for c in calls),
           f"each test ended, with who and where: {calls}")
@@ -114270,9 +114399,86 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
           said in lines[0][4],
           f"journaled once: {lines}")
     check(armed == ["l1", "l2"], "armed lasers are left armed")
+    check(getattr(f, "_start_wait_groups", None) == {"wave flamer"},
+          f"the cleaning's group is left for the start to wait on: "
+          f"{getattr(f, '_start_wait_groups', None)}")
+    # ... and the start waits for flamesafe to report it off (cold review
+    # of #328, P1-1): refused while it is still armed, taken once off, and
+    # never on the Stream Deck's read alone.
+    t_ = [0.0]
+    grp_ = {"name": "wave flamer", "armed": "armed", "wanted": True}
+
+    class _FS:
+        last_at = 0.0
+
+        def clock(self):
+            return t_[0]
+
+        def view(self):
+            self.last_at = t_[0]
+            return {"stale": False, "groups": [dict(grp_)]}
+    w = NS(morning=NS(purge=NS(purge_groups=lambda: set(),
+                               purge_groups_forget=lambda names: None)),
+           flame_status=_FS(), _halt_seq=0, _deck_reads=0,
+           _start_wait_groups={"wave flamer"},
+           _journal=lambda *a, **k: None)
+
+    def _pause(dt):
+        t_[0] += dt
+        w._deck_reads += 5
+    w._pause = _pause
+    why = RM.Remote.purge_off_before_start(w, "Start now", "Andy", "Rack")
+    check("wave flamer cleaning was stopped" in why and
+          "wave flamer" in why and "show stays held" in why,
+          f"a start with the cleaning's group still armed is refused: "
+          f"{why!r}")
+    why2 = RM.Remote.purge_off_before_start(w, "Resume", "Andy", "Rack")
+    check(w._start_wait_groups == {"wave flamer"} and
+          "wave flamer cleaning was stopped" in why2,
+          f"and so is the next press, while it is still armed (the wait "
+          f"is kept until flamesafe reports it off): {why2!r}")
+    w._halt_seq = 1
+    why3 = RM.Remote.purge_off_before_start(w, "Resume", "Andy", "Rack",
+                                            seq0=0)
+    w._halt_seq = 0
+    check("Stop or Hold was pressed" in why3 and
+          w._start_wait_groups == {"wave flamer"},
+          f"a Stop or Hold during the wait refuses and keeps it: {why3!r}")
+    grp_.update(armed="disarmed", wanted=False)
+    check(RM.Remote.purge_off_before_start(w, "Start now", "Andy",
+                                           "Rack") == "" and
+          w._start_wait_groups == set(),
+          "once flamesafe reports it off the start goes, and the wait is "
+          "over")
+    check(RM.Remote.purge_off_before_start(w, "Start now", "Andy",
+                                           "Rack") == "",
+          "a later start waits for nothing")
+    stale_ = NS(clock=lambda: t_[0], last_at=0.0,
+                view=lambda: {"stale": True, "groups": []})
+    w.flame_status = stale_
+    w._start_wait_groups = {"wave flamer"}
+    why = RM.Remote.purge_off_before_start(w, "Start now", "Andy", "Rack")
+    check("wave flamer cleaning was stopped" in why,
+          f"with flamesafe not answering, the Stream Deck's reads alone "
+          f"never pass the cleaning's group as off: {why!r}")
+
+    class _CL:
+        def active(self):
+            raise RuntimeError("selftest")
+
+        def end_for_show(self, why):
+            calls.append(("cleaning cut", why))
+            return "wave flamer"
+    del calls[:]
+    g = NS(morning=None, hazer_test=None, cleaning=_CL(),
+           _journal=lambda *a, **k: None)
+    check("the wave flamer cleaning" in RM.Remote.tests_off_for_show(
+              g, "Resume", "Andy", "Rack") and calls,
+          "a cleaning whose state cannot be read is ended all the same")
     del calls[:], lines[:]
     f.morning.purge.timed_running = lambda: False
     f.hazer_test = NS(run=None, running=lambda: set())
+    cleaning_on[0] = False
     check(RM.Remote.tests_off_for_show(f, "Start now", "Andy", "Rack") ==
           "" and calls == [] and lines == [],
           f"nothing on: nothing said, nothing journaled: {calls} {lines}")

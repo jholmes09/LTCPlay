@@ -4709,11 +4709,6 @@ MUTATIONS = [
   "  if(armed && h.state === \"held\"){ out.state = \"ARMED, paused by Hold\";",
   "  if(false){ out.state = \"ARMED, paused by Hold\";"),
 
- ("ui: a level stepper goes past 100 percent",
-  "ltcplay/web/remote_rules.js",
-  "  return Math.max(0, Math.min(100, v));",
-  "  return Math.max(0, v);"),
-
  # passthrough (2026-10-29): the hazers
  ("flamesafe: passthrough: a Composer takes a hazer on a group slot",
   "flamesafe/composer.py",
@@ -21058,10 +21053,40 @@ def build():
   "        if False:\n"
   "            why = (\"The page's status"),
 
- ("fireball: Run pressed does not hold it off",
+ ("cleaning: a show file starting does not hold it off",
   "ltcplay/fireball.py",
-  "        if cs.get(\"running\") or cs.get(\"starting\"):",
-  "        if False:"),
+  "            if starting:\n                return \"a show file is starting; wait for it.\"",
+  "            if False:\n                return \"a show file is starting; wait for it.\""),
+
+ ("cleaning: a show file that follows timecode does not hold it off",
+  "ltcplay/fireball.py",
+  "            if clock == \"unknown\":\n                return (\"show control is on with a show file that follows \"",
+  "            if False:\n                return (\"show control is on with a show file that follows \""),
+
+ ("tests off: a show start leaves the wave flamer cleaning running",
+  "ltcplay/remote.py",
+  "                name = cl.end_for_show(why)\n",
+  "                name = \"\"\n"),
+
+ ("tests off: a show start does not wait for the cleaning's group to disarm",
+  "ltcplay/remote.py",
+  "        groups = set(groups) | extra\n",
+  "        groups = set(groups)\n"),
+
+ ("tests off: a refused start forgets the cleaning's group (the next press starts)",
+  "ltcplay/remote.py",
+  "            extra = set(getattr(self, \"_start_wait_groups\", ()) or ())\n        groups = set(groups) | extra\n",
+  "            extra = set(getattr(self, \"_start_wait_groups\", ()) or ())\n            self._start_wait_groups = set()\n        groups = set(groups) | extra\n"),
+
+ ("tests off: the Stream Deck's read alone passes the cleaning's group as off",
+  "ltcplay/remote.py",
+  "                if stale and not extra and \\\n",
+  "                if stale and \\\n"),
+
+ ("cleaning: show control's state unreadable does not hold it off",
+  "ltcplay/fireball.py",
+  "                return (\"show control's state could not be read, so \"\n                        \"nothing fires from this page.\")\n",
+  "                starting = None\n"),
 
  ("fireball: a purge selection does not hold it off",
   "ltcplay/fireball.py",
@@ -26922,10 +26947,30 @@ def build():
   '        if clk is not None and getattr(clk, "playing", False):\n            return ("the show clock is playing a cue; nothing fires from "\n',
   '        if False:\n            return ("the show clock is playing a cue; nothing fires from "\n'),
 
- ('mid-show Hold: show control on refuses the timed purge',
+ ('timed purge: a show playing lets it through',
   'ltcplay/remote.py',
-  '            held = self._on_hold_for_tests()\n',
-  '            held = False\n'),
+  '                    "SHOW":\n                return ("A show is playing, and the show file owns the "\n                        "flame channels.")\n',
+  '                    "SHOW":\n                pass\n'),
+
+ ('timed purge: the show clock playing a cue lets it through',
+  'ltcplay/remote.py',
+  '            if clock == "playing":\n                return ("A show is playing (the show clock is playing a "\n',
+  '            if False:\n                return ("A show is playing (the show clock is playing a "\n'),
+
+ ('timed purge: a show file that follows timecode lets it through',
+  'ltcplay/remote.py',
+  '            if clock == "unknown":\n                return ("Show control is on with a show file that follows "\n',
+  '            if False:\n                return ("Show control is on with a show file that follows "\n'),
+
+ ('timed purge: a show file starting lets it through',
+  'ltcplay/remote.py',
+  '            if starting:\n                return "A show file is starting; wait for it."\n',
+  '            if False:\n                return "A show file is starting; wait for it."\n'),
+
+ ("timed purge: show control's state unreadable is read as not starting",
+  'ltcplay/remote.py',
+  '                return ("Show control\'s state could not be read, so the "\n                        "timed purge is refused.")\n',
+  '                starting = None\n'),
 
  ('mid-show Hold: show control on does not refuse while the show clock plays',
   'ltcplay/remote.py',
@@ -26941,11 +26986,6 @@ def build():
   'ltcplay/remote.py',
   '            if getattr(m, "state", None) not in ("HOLD", "PAUSED"):\n                return False\n',
   '            if False:\n                return False\n'),
-
- ('mid-show Hold: a show file starting lets the timed purge through',
-  'ltcplay/remote.py',
-  '            if cs.get("starting") or (cs.get("running") and not held):\n',
-  '            if cs.get("running") and not held:\n'),
 
  ('tests off: the show start step leaves the tests on',
   'ltcplay/schedule_service.py',
@@ -27036,6 +27076,11 @@ def build():
   'ltcplay/web.py',
   '                live_check=httpd.remote.morning_test_refusal,\n',
   '                live_check=httpd.remote.morning_live_refusal,\n'),
+
+ ("hazer presets: a preset the engine does not have sets the page's own numbers",
+  'ltcplay/remote.py',
+  '                if pre is None:\n                    return 400, {"error": "That is not a hazer preset "\n',
+  '                if False:\n                    return 400, {"error": "That is not a hazer preset "\n'),
 
  ('hazer test: a show starting leaves it on',
   'ltcplay/remote.py',
@@ -27263,11 +27308,6 @@ def build():
 
  # Cold review of #240 (Jeff, 2026-11-11): Stop leaves show control on, so
  # a refusal while it is on says turn it off, never press Stop.
- ('show control: the timed purge refusal says press Stop again',
-  'ltcplay/remote.py',
-  '                                    "running", False):\n                return ("Show control is on (a show file is running), so "\n                        "the show file owns the flame channels; turn show "\n                        "control off first (End rehearsal in a rehearsal).")\n            try:\n                cs = self.control.state() or {}',
-  '                                    "running", False):\n                return ("Run is pressed (a show file is running), so the "\n                        "show file owns the flame channels; press Stop first.")\n            try:\n                cs = self.control.state() or {}'),
-
  ('show control: a new show file refusal says press Stop again',
   'ltcplay/remote.py',
   '            return 409, ("A show file is running. Turn show control off "\n                         "first (End rehearsal in a rehearsal), then make "',
