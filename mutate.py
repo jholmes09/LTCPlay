@@ -21085,6 +21085,11 @@ def build():
   "        groups = set(groups) | extra\n",
   "        groups = set(groups)\n"),
 
+ ("tests off: a refused start forgets the cleaning's group (the next press starts)",
+  "ltcplay/remote.py",
+  "            extra = set(getattr(self, \"_start_wait_groups\", ()) or ())\n        groups = set(groups) | extra\n",
+  "            extra = set(getattr(self, \"_start_wait_groups\", ()) or ())\n            self._start_wait_groups = set()\n        groups = set(groups) | extra\n"),
+
  ("tests off: the Stream Deck's read alone passes the cleaning's group as off",
   "ltcplay/remote.py",
   "                if stale and not extra and \\\n",

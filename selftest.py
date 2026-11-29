@@ -114344,13 +114344,27 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
           "wave flamer" in why and "show stays held" in why,
           f"a start with the cleaning's group still armed is refused: "
           f"{why!r}")
-    check(w._start_wait_groups == set(),
-          "and the wait is not carried into a later start")
+    why2 = RM.Remote.purge_off_before_start(w, "Resume", "Andy", "Rack")
+    check(w._start_wait_groups == {"wave flamer"} and
+          "wave flamer cleaning was stopped" in why2,
+          f"and so is the next press, while it is still armed (the wait "
+          f"is kept until flamesafe reports it off): {why2!r}")
+    w._halt_seq = 1
+    why3 = RM.Remote.purge_off_before_start(w, "Resume", "Andy", "Rack",
+                                            seq0=0)
+    w._halt_seq = 0
+    check("Stop or Hold was pressed" in why3 and
+          w._start_wait_groups == {"wave flamer"},
+          f"a Stop or Hold during the wait refuses and keeps it: {why3!r}")
     grp_.update(armed="disarmed", wanted=False)
-    w._start_wait_groups = {"wave flamer"}
+    check(RM.Remote.purge_off_before_start(w, "Start now", "Andy",
+                                           "Rack") == "" and
+          w._start_wait_groups == set(),
+          "once flamesafe reports it off the start goes, and the wait is "
+          "over")
     check(RM.Remote.purge_off_before_start(w, "Start now", "Andy",
                                            "Rack") == "",
-          "once flamesafe reports it off the start goes")
+          "a later start waits for nothing")
     stale_ = NS(clock=lambda: t_[0], last_at=0.0,
                 view=lambda: {"stale": True, "groups": []})
     w.flame_status = stale_

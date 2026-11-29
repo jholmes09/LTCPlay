@@ -306,6 +306,7 @@ GROUP_DISARM_STEP_S = 0.02
 # purge_off_before_start; #266 with #269, 2026-11-14): longer than the
 # Stream Deck's PURGE_STALE_GRACE_S (1 s) plus a status and the settle.
 PURGE_START_CONFIRM_S = 1.5
+_START_WAIT_LOCK = threading.Lock()   # Remote._start_wait_groups
 PURGE_STILL_ARMED = ("A purge group is still armed: press Clear, then try "
                      "again.")
 SCREEN_HOLD_S = 1.0    # beat-evidenced hold before the deck may fire
@@ -8896,7 +8897,7 @@ class Remote:
                 pass
         return said
 
-    def purge_off_before_start(self, what, who="", screen="", seq0=None):
+    def purge_off_before_start(self, what, who="", screen="", seq0=None):  # noqa: C901
         """"" once every group the purge asked to arm (morning.Purge.
         purge_groups) is confirmed off, within PURGE_START_CONFIRM_S: by
         flamesafe (disarmed and not wanted, in a fresh status received
@@ -8931,12 +8932,15 @@ class Remote:
             groups = purge.purge_groups() if purge is not None else set()
         except Exception:                        # noqa: BLE001
             groups = set()
-        # The wave flamer cleaning a show start just ended
-        # (tests_off_for_show) armed its group by a hold, not through the
-        # purge: it is waited for the same way, by flamesafe only (the
-        # Stream Deck's read of a cleared purge says nothing about it).
-        extra = set(getattr(self, "_start_wait_groups", ()) or ())
-        self._start_wait_groups = set()
+        # The wave flamer cleaning a show start ended (tests_off_for_show)
+        # armed its group by a hold, not through the purge: it is waited
+        # for the same way, by flamesafe only (the Stream Deck's read of
+        # a cleared purge says nothing about it). Its name is kept until
+        # flamesafe reports it off, so a second press after a refusal
+        # waits again (second cold review of #328, P1), whichever press
+        # ended the cleaning.
+        with _START_WAIT_LOCK:
+            extra = set(getattr(self, "_start_wait_groups", ()) or ())
         groups = set(groups) | extra
         if not groups:
             return ""
@@ -8964,6 +8968,9 @@ class Remote:
                            for n in groups):
                         if purge is not None:
                             purge.purge_groups_forget(groups)
+                        with _START_WAIT_LOCK:
+                            self._start_wait_groups = set(getattr(
+                                self, "_start_wait_groups", ())) - extra
                         return ""
                 if stale and not extra and \
                         getattr(self, "_deck_reads", 0) - reads0 >= 2:
@@ -8992,10 +8999,11 @@ class Remote:
             return refuse(stopped)
         names = ", ".join(sorted(groups))
         if extra:
-            return refuse(f"The wave flamer cleaning was stopped for "
-                          f"{what}, but flamesafe has not reported {names} "
-                          f"off. Disarm the flame groups, then try again. "
-                          f"The show stays held.")
+            return refuse(f"The wave flamer cleaning was stopped, but "
+                          f"flamesafe has not reported {names} off. Disarm "
+                          f"the flame groups, then try again: the start "
+                          f"goes once flamesafe reports them off. The show "
+                          f"stays held.")
         if stale:
             return refuse(f"flamesafe is not answering and the Stream Deck "
                           f"is not reading this engine, so nothing can "
@@ -9069,8 +9077,9 @@ class Remote:
             try:
                 name = cl.end_for_show(why)
                 if name:
-                    self._start_wait_groups = \
-                        set(getattr(self, "_start_wait_groups", ())) | {name}
+                    with _START_WAIT_LOCK:
+                        self._start_wait_groups = set(getattr(
+                            self, "_start_wait_groups", ())) | {name}
                 ended.append("the wave flamer cleaning")
             except Exception:                    # noqa: BLE001
                 pass
