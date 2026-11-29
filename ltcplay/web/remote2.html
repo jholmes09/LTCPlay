@@ -305,10 +305,10 @@ main > #mini{padding:var(--gap) var(--pad) 0}
 .hzrow.inset .hzb2{display:grid;grid-template-columns:1fr 1fr;gap:var(--gap)}
 .hzrow.inset .hzb2 .b{height:var(--tile-btn);min-height:0}
 .hzl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
-.hzl .st{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.hzl .st b{min-width:4.5em}
-.hzl .st span{min-width:3.2em;text-align:center;font-weight:800}
-.hzl .st .b{min-width:56px;min-height:56px;padding:0 10px}
+.hzl .pre{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hzl .pre .b{min-width:84px;min-height:56px;padding:0 14px}
+.hzl .pre .b.on{border-color:var(--gold);background:#3a2c10}
+.hzl .pre .lvs{margin-left:auto;display:flex;gap:14px;font-weight:800;white-space:nowrap}
 .hzrow .b{min-height:56px;height:100%;padding:2px 6px;gap:0;justify-content:center;flex-direction:column;line-height:1.1}
 /* Each line box holds the fallback fonts' full height (Segoe UI on Windows
    is about 1.33 em), so neither the name's overflow:hidden nor the button
@@ -7400,7 +7400,7 @@ function openHazerSheet(){
     const b = e.target.closest("button");
     if(!b || b.disabled) return;
     if(b.dataset.hza !== undefined) hazerTap(Number(b.dataset.hza));
-    if(b.dataset.hzl !== undefined) hazerLevel(Number(b.dataset.hzl), b.dataset.role, Number(b.dataset.d));
+    if(b.dataset.hzl !== undefined) hazerLevel(Number(b.dataset.hzl), b.dataset.preset);
   });
   const same = [...$("sh-row").querySelectorAll("button")].find(b => /Same for all/.test(b.textContent));
   if(same) setText(same, "Same for all: " + (HZ_SAME ? "on" : "off"));
@@ -7414,11 +7414,15 @@ function renderHazerSheet(s){
   const st = stale() || !fl.connected || !!fl.stale;
   const mayArm = mayRow(s, "arm");
   const hs = v.hazers || [];
-  if(box.dataset.key !== hs.map(h => h.name).join("|")){
-    box.dataset.key = hs.map(h => h.name).join("|");
+  // The presets (ids, names, order) are the engine's, from the status.
+  const pre = (Array.isArray(v.presets) ? v.presets : []).filter(p => p && typeof p.id === "string" && typeof p.name === "string");
+  const key = hs.map(h => h.name).join("|") + "#" + pre.map(p => p.id + ":" + p.name).join("|");
+  if(box.dataset.key !== key){
+    box.dataset.key = key;
     box.innerHTML = hs.map((h, i) => `<div class="hzl" data-hzp="${i}"><div><b>${esc(h.name)}</b><div class="dim" data-hzline></div></div>` +
       `<button class="b" data-hza="${i}"></button>` +
-      ["haze", "fan"].map(r => `<div class="st"><b>${r === "haze" ? "Haze" : "Fan"}</b><button class="b" data-hzl="${i}" data-role="${r}" data-d="-5" aria-label="${esc(h.name)} ${r} down 5">-</button><span data-hzv="${r}"></span><button class="b" data-hzl="${i}" data-role="${r}" data-d="5" aria-label="${esc(h.name)} ${r} up 5">+</button></div>`).join("") +
+      `<div class="pre">` + pre.map(p => `<button class="b" data-hzl="${i}" data-preset="${esc(p.id)}" aria-pressed="false">${esc(p.name.charAt(0).toUpperCase() + p.name.slice(1).toLowerCase())}</button>`).join("") +
+      `<span class="lvs"><span data-hzv="haze"></span><span data-hzv="fan"></span></span></div>` +
       `</div>`).join("");
   }
   hs.forEach((h, i) => {
@@ -7430,16 +7434,20 @@ function renderHazerSheet(s){
     setText(a, look.state);
     a.disabled = !look.armed && !mayArm;
     setText(r.querySelector("[data-hzline]"), look.line);
-    setText(r.querySelector('[data-hzv="haze"]'), (h.haze_pct || 0) + "%");
-    setText(r.querySelector('[data-hzv="fan"]'), (h.fan_pct || 0) + "%");
-    r.querySelectorAll("[data-hzl]").forEach(b => { b.disabled = !mayArm; });
+    setText(r.querySelector('[data-hzv="haze"]'), "Haze " + (h.haze_pct || 0) + "%");
+    setText(r.querySelector('[data-hzv="fan"]'), "Fan " + (h.fan_pct || 0) + "%");
+    r.querySelectorAll("[data-hzl]").forEach(b => {
+      const on = h.preset === b.dataset.preset;
+      b.disabled = !mayArm;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
   });
 }
-async function hazerLevel(i, role, d){
+async function hazerLevel(i, preset){
   const h = ((ST && ST.hazers && ST.hazers.hazers) || [])[i];
-  if(!h) return;
-  const body = {hazer: HZ_SAME ? "all" : h.name};
-  body[role] = hazerStep(h[role + "_pct"], d);
+  if(!h || !preset) return;
+  const body = {hazer: HZ_SAME ? "all" : h.name, preset};
   try{ const j = await post("/api/remote/hazer-level", actor(body)); say(short8(j.text, "Set."), j.text, "ok"); }
   catch(e){ say(armShort(e.message), e.message, "bad"); }
 }

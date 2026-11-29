@@ -4709,11 +4709,6 @@ MUTATIONS = [
   "  if(armed && h.state === \"held\"){ out.state = \"ARMED, paused by Hold\";",
   "  if(false){ out.state = \"ARMED, paused by Hold\";"),
 
- ("ui: a level stepper goes past 100 percent",
-  "ltcplay/web/remote_rules.js",
-  "  return Math.max(0, Math.min(100, v));",
-  "  return Math.max(0, v);"),
-
  # passthrough (2026-10-29): the hazers
  ("flamesafe: passthrough: a Composer takes a hazer on a group slot",
   "flamesafe/composer.py",
@@ -27081,6 +27076,11 @@ def build():
   'ltcplay/web.py',
   '                live_check=httpd.remote.morning_test_refusal,\n',
   '                live_check=httpd.remote.morning_live_refusal,\n'),
+
+ ("hazer presets: a preset the engine does not have sets the page's own numbers",
+  'ltcplay/remote.py',
+  '                if pre is None:\n                    return 400, {"error": "That is not a hazer preset "\n',
+  '                if False:\n                    return 400, {"error": "That is not a hazer preset "\n'),
 
  ('hazer test: a show starting leaves it on',
   'ltcplay/remote.py',

@@ -1096,10 +1096,13 @@ channel, and is either ARMED or DISARMED.
   ANNOUNCE, and a hold (0.7 s, the ring fills) is the hazers. The
   announcements page's key 5 is always BACK.
 - **Levels.** Levels on the show screen (Hazers on the narrow tile): each
-  hazer's Haze and Fan, 0 to 100 percent, 5 a tap. **Same for all
-  hazers** sets every hazer at once. They take effect at once, during a
-  show too, and are kept on the show PC (ltcplay_hazers.json in the
-  settings folder) for the next night. They start at 0. The Stream Deck
+  hazer has **Low**, **Med** and **High**. One press sets that hazer's
+  Haze and Fan together, and the Haze and Fan percent it is on show beside
+  the buttons. **Same for all hazers** sets every hazer at once. The
+  numbers behind the three are `hazer_presets` in ltcplay_remote.json.
+  They take effect at once, during a show too, and are kept on the show
+  PC (ltcplay_hazers.json in the settings folder) for the next night. They
+  start at 0. The Stream Deck
   does not set levels.
 - **When they run.** An armed hazer runs at its levels for the whole time
   a show is playing, from its start to its end. Not during the rig check
