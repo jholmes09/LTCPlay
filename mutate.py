@@ -1179,18 +1179,20 @@ MUTATIONS = [
   "            return load_settings(self.folder)[\"screen_arming\"] is True",
   "            return True"),
 
- ("arm: a stale page can hold to arm", "ltcplay/remote.py",
-  "        if seen is None or \\\n"
-  "                abs(self.wall() - seen / 1000.0) > ARM_PAGE_FRESH_S:",
-  "        if seen is None:"),
+ ('arm: a stale page can hold to arm',
+  'ltcplay/remote.py',
+  '        if seen is None or \\\n                abs(self.wall() - seen / 1000.0) > ARM_PAGE_FRESH_S:\n            return refuse(409, f"The page\'s status is more than "',
+  '        if seen is None:\n            return refuse(409, f"The page\'s status is more than "'),
 
- ("arm: a stale flamesafe status can arm", "ltcplay/remote.py",
-  "        if not fl or fl[\"stale\"] or fl[\"age_ms\"] is None or \\\n"
-  "                fl[\"age_ms\"] > ARM_FRESH_S * 1000:",
-  "        if not fl:"),
+ ('arm: a stale flamesafe status can arm',
+  'ltcplay/remote.py',
+  '        if not fl or fl["stale"] or fl["age_ms"] is None or \\\n                fl["age_ms"] > ARM_FRESH_S * 1000:\n            return refuse(409, "flamesafe has not reported in the last "',
+  '        if not fl:\n            return refuse(409, "flamesafe has not reported in the last "'),
 
- ("arm: an armed group can be held again", "ltcplay/remote.py",
-  "        if g[\"armed\"] == \"armed\" or g[\"wanted\"]:", "        if False:"),
+ ('arm: an armed group can be held again',
+  'ltcplay/remote.py',
+  '        if g["armed"] == "armed" or g["wanted"]:\n            if body.get("hold_id") is not None:',
+  '        if False:\n            if body.get("hold_id") is not None:'),
 
  ("arm: a second browser can hold the same group", "ltcplay/remote.py",
   "            if self.hold_live(h, now) and \\\n"
