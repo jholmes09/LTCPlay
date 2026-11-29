@@ -83979,6 +83979,64 @@ def test_confirm_purge_tap_then_confirm():
                   f"{st} {stp} {outp} {st2} {out2}")
             check(confirm(tk)[2].get("error") == CP.NO_TICKET,
                   "and its ticket is spent")
+        # The same for the presses that are none of those in the engine:
+        # the show PC page's own Stop, an operator's Clear, and a group
+        # disarmed on the Stream Deck's own key, which the engine only
+        # sees as flamesafe reporting it no longer armed (third review).
+        loop_ = ("127.0.0.1", 5000)
+        for what, press in (
+                ("the show PC page's Stop", lambda: R.ask(
+                    "POST", "/api/stop", {}, client=loop_)),
+                ("an operator's Clear", lambda: R.ask(
+                    "POST", "/api/remote/purge-clear", {"seen": R.seen()},
+                    client=loop_)),
+                ("a disarm on the Stream Deck's own key",
+                 lambda: front(False))):
+            step(2.5)
+            if "Stream Deck" in what:
+                front(True)
+                step(0.2)
+            st, _h, out = tap()
+            tk = out.get("ticket")
+            step(0.6)
+            press()
+            step(0.3)
+            st2, _h, out2 = confirm(tk)
+            front(True)
+            run(20)
+            front(False)
+            check(st == 200 and st2 == 409 and out2["error"] == CP.CUT and
+                  R.m.purge.selected == [] and
+                  len(link.frames) == n_frames,
+                  f"a Confirm after {what} selects and fires nothing: "
+                  f"{st} {out} {st2} {out2}")
+        # A cut that lands inside the very pass that starts the purge
+        # (after its check, before the start): the purge is stopped at
+        # once.
+        step(2.5)
+        st, _h, out = tap()
+        step(0.6)
+        st, _h, out = confirm(out["ticket"])
+        ask0 = cp()._ask
+
+        def ask_cut(name_, body_, ctx_):
+            code_, out_ = ask0(name_, body_, ctx_)
+            if name_ == "purge-timed" and out_.get("started") is True:
+                R.remote.purge_cut_now()
+            return code_, out_
+        cp()._ask = ask_cut
+        try:
+            front(True)
+            run(14)
+        finally:
+            cp()._ask = ask0
+        front(False)
+        check(st == 200 and state() == "stopped" and
+              cp().view()["run"]["text"] == CP.CUT and
+              not R.m.purge.timed_running() and R.m.purge.selected == [],
+              f"a cut inside the pass that starts the purge stops it at "
+              f"once: {cp().view()['run']}")
+        n_frames = len(link.frames)
         # One group's Disarm while its purge waits to arm ends the run:
         # nothing fires when the group reports armed after it (P1-1).
         step(2.5)
@@ -84011,6 +84069,22 @@ def test_confirm_purge_tap_then_confirm():
               f"a ticket is taken once: {st} {st2} {out2}")
         R.ask("POST", "/api/remote/purge-stop", {"seen": R.seen()})
         run(2)
+        # A Purge tap inside the purge's own 2 s double tap window is
+        # refused at the tap, in its own words (second review, P2-2).
+        st, _h, out = tap()
+        check(st == 409 and "Wait a moment" in out["error"] and
+              "ticket" not in out,
+              f"a tap under 2 s after a purge ended: refused at the tap, "
+              f"saying to wait: {st} {out}")
+        _no_dashes(out["error"], "the wait sentence")
+        # The watcher's start hold is a window of its own: the page's own
+        # hold still works after a confirmed purge (P2-1).
+        check(cp().view()["run"] is not None and
+              CP.WINDOW == "confirm-purge" and
+              all(o[1] == CP.WINDOW or o[0] != phone
+                  for o in R.m.purge._timed_ended),
+              f"the engine's beats never count against the page's own "
+              f"hold: {list(R.m.purge._timed_ended)}")
         # A ticket is refused, before anything is selected, for a machine
         # purge-select would refuse.
         step(2.5)

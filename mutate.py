@@ -1179,18 +1179,20 @@ MUTATIONS = [
   "            return load_settings(self.folder)[\"screen_arming\"] is True",
   "            return True"),
 
- ("arm: a stale page can hold to arm", "ltcplay/remote.py",
-  "        if seen is None or \\\n"
-  "                abs(self.wall() - seen / 1000.0) > ARM_PAGE_FRESH_S:",
-  "        if seen is None:"),
+ ('arm: a stale page can hold to arm',
+  'ltcplay/remote.py',
+  '        if seen is None or \\\n                abs(self.wall() - seen / 1000.0) > ARM_PAGE_FRESH_S:\n            return refuse(409, f"The page\'s status is more than "',
+  '        if seen is None:\n            return refuse(409, f"The page\'s status is more than "'),
 
- ("arm: a stale flamesafe status can arm", "ltcplay/remote.py",
-  "        if not fl or fl[\"stale\"] or fl[\"age_ms\"] is None or \\\n"
-  "                fl[\"age_ms\"] > ARM_FRESH_S * 1000:",
-  "        if not fl:"),
+ ('arm: a stale flamesafe status can arm',
+  'ltcplay/remote.py',
+  '        if not fl or fl["stale"] or fl["age_ms"] is None or \\\n                fl["age_ms"] > ARM_FRESH_S * 1000:\n            return refuse(409, "flamesafe has not reported in the last "',
+  '        if not fl:\n            return refuse(409, "flamesafe has not reported in the last "'),
 
- ("arm: an armed group can be held again", "ltcplay/remote.py",
-  "        if g[\"armed\"] == \"armed\" or g[\"wanted\"]:", "        if False:"),
+ ('arm: an armed group can be held again',
+  'ltcplay/remote.py',
+  '        if g["armed"] == "armed" or g["wanted"]:\n            if body.get("hold_id") is not None:',
+  '        if False:\n            if body.get("hold_id") is not None:'),
 
  ("arm: a second browser can hold the same group", "ltcplay/remote.py",
   "            if self.hold_live(h, now) and \\\n"
@@ -12147,9 +12149,29 @@ def build():
   '        if False:\n            return refuse(CUT)'),
 
  ("confirm purge: one group's Disarm does not end a purge waiting to arm",
-  'ltcplay/confirmpurge.py',
-  '        if self._mark() != r["cut"]:',
-  '        if False:'),
+  "ltcplay/confirmpurge.py",
+  "        if self._mark() != r[\"cut\"]:\n            # A Stop, a Hold or a Disarm since the Purge tap, of any",
+  "        if False:\n            # A Stop, a Hold or a Disarm since the Purge tap, of any"),
+
+ ("confirm purge: a group disarmed on the Stream Deck's own key is not a cut",
+  "ltcplay/remote.py",
+  "                self.offs += sum(1 for i, w in enumerate(was)",
+  "                self.offs += 0 * sum(1 for i, w in enumerate(was)"),
+
+ ("confirm purge: the show PC page's Stop does not void a Purge tap",
+  "ltcplay/web.py",
+  "        for name, args in ((\"purge_cut_now\", ()),\n                           (\"timed_purge_cut\", (reason, who, screen))):",
+  "        for name, args in ((\"timed_purge_cut\", (reason, who, screen)),):"),
+
+ ("confirm purge: an operator's Clear does not void a Purge tap",
+  "ltcplay/remote.py",
+  "        if name == \"purge-clear\":\n            # An operator's Clear voids",
+  "        if False:\n            # An operator's Clear voids"),
+
+ ("confirm purge: a cut inside the pass that starts the purge lets it run",
+  "ltcplay/confirmpurge.py",
+  "            if self._mark() != r[\"cut\"]:\n                # A cut that landed inside this very pass",
+  "            if False:\n                # A cut that landed inside this very pass"),
 
  ('confirm purge: a ticket is taken twice',
   'ltcplay/confirmpurge.py',
