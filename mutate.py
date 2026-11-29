@@ -26927,16 +26927,6 @@ def build():
   '            held = self._on_hold_for_tests()\n',
   '            held = False\n'),
 
- ('mid-show Hold: show control on refuses the hazer test',
-  'ltcplay/remote.py',
-  '            if self._on_hold_for_tests():\n                # On Hold (Jeff, 2026-11-14): show control stays on in a\n',
-  '            if False:\n                # On Hold (Jeff, 2026-11-14): show control stays on in a\n'),
-
- ("mid-show Hold: the hazer test's per-frame gate shuts with show control on",
-  'ltcplay/remote.py',
-  '            if self._on_hold_for_tests():\n                return True\n',
-  ''),
-
  ('mid-show Hold: show control on does not refuse while the show clock plays',
   'ltcplay/remote.py',
   '            return not (clk is not None and getattr(clk, "playing", False))\n',
@@ -26951,17 +26941,6 @@ def build():
   'ltcplay/remote.py',
   '            if getattr(m, "state", None) not in ("HOLD", "PAUSED"):\n                return False\n',
   '            if False:\n                return False\n'),
-
- ("Hold: show control's state unreadable lets the hazer test through",
-  'ltcplay/remote.py',
-  '                    return ("show control\'s state could not be read, so "\n'
-  '                            "the test is refused")\n',
-  '                    starting = False\n'),
-
- ('Hold: a show file starting lets the hazer test through',
-  'ltcplay/remote.py',
-  '                if starting:\n                    return ("a show file is starting; wait for it, or turn "\n',
-  '                if False:\n                    return ("a show file is starting; wait for it, or turn "\n'),
 
  ('mid-show Hold: a show file starting lets the timed purge through',
   'ltcplay/remote.py',
@@ -27063,10 +27042,25 @@ def build():
   '            if st == "playing":\n                return "a show is playing, and the show drives the hazers"\n',
   '            if False:\n                return "a show is playing, and the show drives the hazers"\n'),
 
- ('hazer test: show control on leaves it on',
+ ('hazer test: the show clock playing a cue leaves it on',
   'ltcplay/remote.py',
-  '            if cs.get("starting") or cs.get("running") or \\\n                    self.show_control_on(cs):\n                return ("show control is on; turn show control off first "\n',
-  '            if False:\n                return ("show control is on; turn show control off first "\n'),
+  '            if clock == "playing":\n                return "a show is playing, and the show drives the hazers"\n',
+  '            if False:\n                return "a show is playing, and the show drives the hazers"\n'),
+
+ ('hazer test: a show file that follows timecode is read as not playing',
+  'ltcplay/remote.py',
+  '        if getattr(s, "running", False) and not self._on_hold_for_tests():\n            return "unknown"\n',
+  ''),
+
+ ('hazer test: a show file starting leaves it on',
+  'ltcplay/remote.py',
+  '            if starting:\n                return "a show file is starting; wait for it"\n',
+  '            if False:\n                return "a show file is starting; wait for it"\n'),
+
+ ("hazer test: show control's state unreadable is read as not starting",
+  'ltcplay/remote.py',
+  '                return ("show control\'s state could not be read, so the "\n                        "test is refused")\n',
+  '                starting = None\n'),
 
  ('hazer test: ON skips the checks arming a hazer has',
   'ltcplay/hazertest.py',
@@ -27198,9 +27192,9 @@ def build():
   '                    link.hazer_test_gate = self._gate\n',
   ''),
 
- ('hazer test: the per-frame gate ignores show control',
+ ('hazer test: the per-frame gate ignores the show clock playing a cue',
   'ltcplay/remote.py',
-  '            if getattr(getattr(self.control, "session", None), "running",\n                       False):\n                return False\n            return True\n',
+  '            if self._ht_clock() != "idle":\n                return False\n            return True\n',
   '            return True\n'),
 
  ('hazer test: the per-frame gate lets a held show through',
@@ -27283,11 +27277,6 @@ def build():
   'ltcplay/display.py',
   'f"and the switch. Turn show control off and on (on the Mac page: "\n                f"Stop, then Run) after it is back, or the socket "',
   'f"and the switch. Stop and Run after it is back, or the socket "'),
-
- ("hazer test: show control's state unreadable is read as off",
-  'ltcplay/remote.py',
-  '                return "show control\'s state could not be read"\n',
-  '                cs = {}\n'),
 
  ('hazer test: the link runs every hazer, not only the selected ones',
   'ltcplay/flamelink.py',
