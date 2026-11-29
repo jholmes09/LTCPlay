@@ -202,6 +202,7 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 #cfg{position:fixed;left:0;right:0;top:0;bottom:var(--sb,0px);z-index:20;background:rgba(7,6,5,.86);display:flex;align-items:flex-end;justify-content:center;
   padding:env(safe-area-inset-top,0px) var(--gr) 12px var(--gl)}
 #cfg[hidden]{display:none}
+#cfg.top{align-items:flex-start}
 #cfg .box{width:100%;max-width:480px;max-height:100%;overflow-y:auto;overflow-x:hidden;background:var(--panel);border:1px solid var(--gold);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:12px;touch-action:pan-y}
 #cfg .opt{display:flex;flex-direction:column;gap:8px}
 #cfg .opt .btn{display:flex;align-items:center;gap:12px;text-align:left;padding:0 14px}
@@ -303,7 +304,9 @@ const PEND = {};         // key -> {state:"sending"|"pending"|"noans", at}
 const WAITS = [];        // things waiting on a newer status
 const RETRY = {};        // key -> true while a safe press is being retried
 let HZ = {run:null, timer:null, until:0};
-let TAPN = 0;            // counts taps: a late reply is dropped if the operator has tapped since
+let TAPN = 0;            // counts touches outside the bar: a late reply is dropped if the operator has touched since
+let T_LAST = -1e9, T_PREV = -2e9;   // the last two touches anywhere: a Confirm counts only after 700 ms with no touch
+let AWAY = 0;            // counts times the page was hidden: a bounded retry (Stop, Hold) ends with it
 let BLK = 0;             // until when the box of a closed confirm bar stays up as an inert blocker
 const stampNow = () => ({tab:UI.tab, kind:UI.kind, n:TAPN});
 const stampOk = s => s.tab === UI.tab && s.kind === UI.kind && s.n === TAPN && !(BAR && BAR.kind === "confirm");
@@ -407,29 +410,43 @@ function expirePends(){
 async function sendSafe(key, route, bodyFn, onAnswer, opt){
   if(RETRY[key]) return;
   RETRY[key] = true; PEND[key] = {state:"sending", at:mono()};
-  const t0 = mono();
+  const t0 = mono(), w0 = wall(), away0 = AWAY;
+  // a bounded send (Stop, Hold) ends at its time on either clock (the monotonic one stops while a phone sleeps) and when the page is hidden
+  const over = () => !!(opt && opt.max) && (mono() - t0 > opt.max || wall() - w0 > opt.max || AWAY !== away0);
   let r;
   for(;;){
-    const el = mono() - t0;
+    const el = Math.max(mono() - t0, wall() - w0);
     r = await post(route, bodyFn(Math.round(el)), opt && opt.max ? Math.max(500, Math.min(3500, opt.max - el)) : 3500);
     if(!r.net) break;
-    if(opt && opt.max && mono() - t0 > opt.max) break;
+    if(over()) break;
     PEND[key] = {state:"sending", at:mono()}; render();
     await sleep(1000);
+    if(over()) break;
   }
   delete RETRY[key]; delete PEND[key];
-  if(r.net && opt && opt.max){ line(opt.fail, "bad"); return; }
+  // no answer: it may or may not have landed, so it is not called "not sent"; said on the button too
+  if(r.net && opt && opt.max){ PEND[key] = {state:"noans", at:mono()}; line(opt.fail, "bad"); return; }
   render();
   return onAnswer ? onAnswer(r) : r;
 }
 
 /* ---------- the bar ---------- */
 // An ok line (a green statement) lasts 4 s; the engine has not said it again.
-function line(text, tone, onTap){ BAR = {kind:"line", text:String(text || ""), tone:tone || "bad", onTap, at:mono(), exp:tone === "ok" ? mono() + 4000 : 0}; render(); return BAR; }
+// A line appearing voids every reply still out (TAPN), and a line that takes a Confirm's place cancels it.
+function line(text, tone, onTap){
+  TAPN++;
+  const f = BAR && BAR.kind === "confirm" && BAR.onCancel;
+  BAR = {kind:"line", text:String(text || ""), tone:tone || "bad", onTap, at:mono(), exp:tone === "ok" ? mono() + 4000 : 0};
+  if(f){ try{ f(); }catch(e){} }
+  render(); return BAR;
+}
 // Never replaces a live confirm bar (a late reply must not put a flame Confirm under the finger).
 function ask(what, tone, minMs, lifeMs, onConfirm, onCancel, key){
   if(BAR && BAR.kind === "confirm") return null;
   const now = mono();
+  // taking the place of a line the operator may be about to tap: not live for 1.5 s
+  if(BAR && BAR.kind === "line") minMs = Math.max(minMs, 1500);
+  minMs = Math.max(minMs, 700);          // never live before a separate tap could count (ACT.ok)
   BLK = 0;
   BAR = {kind:"confirm", what, tone, minAt:now + minMs, endAt:now + lifeMs, endW:wall() + lifeMs, life:lifeMs, onConfirm, onCancel, key};
   render();
@@ -507,7 +524,7 @@ const dn = (s) => `data-n="${esc(s)}"`;
 
 // One renderer failing (a field of the wrong type) must not freeze the others.
 function renderAll(){
-  const bad = {top:() => { setText($("t-word"), "PAGE ERROR"); },
+  const bad = {top:() => { setText($("t-word"), "PAGE ERROR"); setText($("t-clk"), "--:--"); setText($("t-arm"), "UNKNOWN"); setCls($("t-arm"), "pill warn"); },
     main:() => { const m = $("main"); m.__tab = null; setHTML(m, `<div class="none">PAGE ERROR</div>`); },
     tx:() => { setHTML($("tx"), `<span class="cap bad">PAGE ERROR</span><div class="transport">${B('data-act="go"', "btn green", "START NOW", true)}${B('data-act="hold"', "btn amber", "HOLD")}${B('data-act="stop"', "btn red", "STOP<small>TAP TWICE</small>")}</div>`); }};
   for(const [n, f] of [["top", renderTop], ["link", renderLink], ["tabs", renderTabs], ["main", renderMain], ["tx", renderTx], ["bar", renderBar], ["master", renderMaster], ["sheet", renderSheet], ["fit", fitSheet]]){
@@ -663,8 +680,8 @@ function vTx(){
   if(pl) go = B(`data-act="go"`, "btn green" + (pl === "NO ANSWER" ? " amber" : ""), pl, pl === "PENDING");
   else go = B(`data-act="go"`, "btn green", chkOn ? `<span style="font-size:.8125rem">CHECKING</span>` : goLabel, !goOk);
   const hpl = pendLabel("hold");
-  const holdOk = !ST || dead || (s.state === "SHOW" && !held);
-  const hold = hpl ? B(`data-act="hold"`, "btn amber", hpl, false) : B(`data-act="hold"`, "btn amber", "HOLD", !holdOk);
+  // Hold is never disabled: the engine takes it at any time, and the page may be behind
+  const hold = hpl ? B(`data-act="hold"`, "btn amber", hpl, false) : B(`data-act="hold"`, "btn amber", "HOLD", false);
   const spl = pendLabel("stop"), armed = mono() < UI.stopAt;
   const stop = spl ? B(`data-act="stop"`, "btn red", spl, false) : B(`data-act="stop"`, "btn red", armed ? "TAP AGAIN" : "STOP<small>TAP TWICE</small>", false);
   return `<div class="transport">${go}${hold}${stop}</div>`;
@@ -689,7 +706,7 @@ function vArm(){
 }
 function vFlame(){
   const gs = fgroups().map(gview);
-  if(!gs.length) return `<div class="none">NO GROUPS</div>`;
+  if(!gs.length) return `<div class="none">${flamesKnown() ? "NO GROUPS" : "UNKNOWN"}</div>`;
   const known = flamesKnown(), dead = lost();
   const canArm = may("arm") && !dead;
   // ALL
@@ -726,12 +743,12 @@ function vFlame(){
       body + (o && !one && ms ? `<div class="units">` + ms.map(m => {
         const lkd = lockedNames().has(m.name);
         return `<div class="unit ${lkd ? "lk" : ""}"><span class="un">${esc(m.name)}</span>` +
-          seg("sm", segBtn("lock-m", `data-id="${esc(m.id)}" ${dn(m.name)}`, "lock:m:" + m.id, lkd ? "LOCKED" : "LOCKOUT", lkd ? "locked" : "", dead || (lkd && !may("unlock")))) + `</div>`;
+          seg("sm", segBtn("lock-m", `data-id="${esc(m.id)}" ${dn(m.name)}`, "lock:m:" + m.id, dead ? "UNKNOWN" : lkd ? "LOCKED" : "LOCKOUT", dead ? "unk" : lkd ? "locked" : "", dead || (lkd && !may("unlock")))) + `</div>`;
       }).join("") + `</div>` : "") + `</section>`;
   });
   return h;
 }
-function lockTag(n, k){ return !lost() && k && k < n ? `<span class="pill warn">${+k || 0} LOCKED</span>` : ""; }
+function lockTag(n, k){ const on = !lost() && k && k < n; return `<span class="pill warn"${on ? "" : ' style="visibility:hidden"'}>${on ? +k || 0 : 0} LOCKED</span>`; }
 function lockBtn(act, data, key, n, k, dis){
   if(lost()) return segBtn(act, data, key, "UNKNOWN", "unk", true);
   const full = n > 0 && k >= n;
@@ -781,7 +798,8 @@ function vHazeArm(){
 function laserState(l){ if(lost() || laserBad()) return "unknown"; if(l.armed) return "armed"; if(l.locked) return "locked"; return "safe"; }
 function vLaserArm(){
   const ls = lasers();
-  if(laserBad() || (lost() && !ls)) return `<div class="none">UNKNOWN</div>`;
+  // the lasers cannot be read: their state is UNKNOWN, and ALL LASERS keeps a live DISARM
+  if(laserBad() || (lost() && !ls)) return allCard("laser", "ALL LASERS", ["unknown"]);
   if(!ls || !ls.length) return `<div class="none">NONE</div>`;
   const st = ls.map(laserState);
   let h = allCard("laser", "ALL LASERS", st);
@@ -895,7 +913,7 @@ function vPurge(){
   for(const k in PGK) delete PGK[k];
   // one STOP PURGE for a run started anywhere; its row is always there so nothing below it moves
   const left = Math.ceil(+((((ST || {}).morning || {}).timed || {}).left_s) || 0), r = purgeRun();
-  h += purgeLive() ? B(`data-act="pg-stop"`, "btn amber wide", RETRY["pg-stop"] ? "SENDING" : "STOP PURGE" + (r.state === "firing" && left > 0 ? `<small>${left} S</small>` : ""), false) : `<div class="ph"></div>`;
+  h += purgeLive() ? B(`data-act="pg-stop"`, "btn amber wide", RETRY["pg-stop"] ? "SENDING" : "STOP PURGE" + (!lost() && r.state === "firing" && left > 0 ? `<small>${left} S</small>` : ""), false) : `<div class="ph"></div>`;
   if(!MO) return h + `<div class="none">UNKNOWN</div>`;
   const ts = MO.timed_settings || {}, max = +ts.max_s || 30, cur = purgeSecs();
   const ps = (Array.isArray(ts.presets) ? ts.presets : [2, 5, 10, 20, 30]).map(num).filter(x => x !== null && x > 0 && x <= max);
@@ -1001,6 +1019,8 @@ function renderSheet(){
   const c = $("cfg");
   if(!SHEET){ c.hidden = true; c.__h = ""; c.innerHTML = ""; return; }     // nothing typed stays in the page
   c.hidden = false;
+  // the alerts list is laid from the top: acknowledging a row never slides another under the finger
+  if(c.className !== (SHEET === "alerts" ? "top" : "")) c.className = SHEET === "alerts" ? "top" : "";
   let h = "";
   if(SHEET === "cfg") h = cfgHTML();
   else if(SHEET === "alerts") h = alertsHTML();
@@ -1050,6 +1070,16 @@ function reportHTML(){
 }
 
 /* ---------- actions ---------- */
+// Every touch, wherever it lands (a disabled button, blank space, a scroll): the
+// late-reply guard counts it, and a Confirm is taken only when the touch before
+// it was 700 ms or more earlier, so a finger tapping one spot never confirms.
+function touched(e){
+  T_PREV = T_LAST; T_LAST = mono();
+  const t = e && e.target;
+  if(!(t && t.closest && t.closest("#sheet"))) TAPN++;
+}
+document.addEventListener(window.PointerEvent ? "pointerdown" : "touchstart", touched, true);
+$("main").addEventListener("scroll", () => { TAPN++; }, {passive:true});
 document.addEventListener("click", e => {
   const b = e.target.closest("button");
   if(e.target.id === "cfg"){ closeSheet(); return; }
@@ -1061,6 +1091,16 @@ document.addEventListener("click", e => {
   if(a !== "ok" && a !== "no" && BAR && BAR.kind === "confirm") barClose();
   try{ h(b.dataset, b); }catch(err){ line("Page error", "bad"); }
 });
+// The blocker under a closed Confirm swallows a tap meant for nothing; a disarm beneath it still goes.
+$("blk").addEventListener("click", e => {
+  const k = $("blk"); k.hidden = true;
+  const el = document.elementFromPoint(e.clientX, e.clientY), b = el && el.closest && el.closest("button");
+  k.hidden = !(BLK && mono() < BLK);
+  const a = b && !b.disabled && b.dataset.act;
+  if(a && a.indexOf("dis") === 0 && ACT[a]){ e.stopPropagation(); try{ ACT[a](b.dataset, b); }catch(err){} }
+});
+// Enter in the password field signs in.
+document.addEventListener("keydown", e => { if(e.key === "Enter" && e.target && e.target.id === "pw" && ACT.signin){ e.preventDefault(); ACT.signin({}, e.target); } });
 function closeSheet(){ SHEET = null; render(); }
 const ACT = {
   tab(d){ UI.tab = d.n; $("main").scrollTop = 0; maybeMorning(); render(); },
@@ -1069,12 +1109,13 @@ const ACT = {
   gear(){ UI.sign.msg = ""; SHEET = "cfg"; if(usersOut()) loadNames(); render(); },
   alerts(){ SHEET = "alerts"; render(); },
   close(){ closeSheet(); },
-  line(){ if(BAR && mono() - BAR.at < 250) return; const f = BAR && BAR.onTap; BAR = null; render(); if(f) f(); },
+  line(){ if(BAR && mono() - BAR.at < 1000) return; const f = BAR && BAR.onTap; BAR = null; render(); if(f) f(); },
   no(){ barClose(); },
   ok(){
     if(!BAR || BAR.kind !== "confirm") return;
     if(barGone(BAR)){ barClose(); return; }
     if(mono() < BAR.minAt || lost()) return;
+    if(T_LAST - T_PREV < 700) return;      // not a deliberate, separate tap
     const f = BAR.onConfirm; endBar(); render(); f();
   },
   async mm(d){
@@ -1121,7 +1162,8 @@ async function armRequest(name){
 }
 function runFor(name, id){
   const rs = (((ST || {}).arming || {}).confirm || {}).runs || [];
-  return rs.find(x => x.run === id) || rs.find(x => x.name === name && x.mine);
+  // by its own id when there is one: an ended run of the same group (kept 15 s) is never this press's
+  return id != null ? rs.find(x => x.run === id) : rs.find(x => x.name === name && x.mine);
 }
 // after Confirm: follow the engine's run, then the group's own armed value
 function followArm(name, runId){
@@ -1433,7 +1475,7 @@ function doHold(){
   sendSafe("hold", "hold", age => ({seen:seenNow(), age_ms:age}), r => {
     if(!r.ok || r.j.ok === false){ line(words(r), "bad"); return; }
     track("hold", st => { const s = st.schedule || {}; return s.state === "PAUSED" || s.state === "HOLD" || s.held === true; });
-  }, {max:10000, fail:"HOLD NOT SENT"});
+  }, {max:10000, fail:"HOLD NO ANSWER"});
 }
 function doStop(){
   const now = mono();
@@ -1443,7 +1485,7 @@ function doStop(){
     if(!r.ok && !(r.j && r.j.failed)){ line(words(r), "bad"); return; }
     if(r.j && r.j.error) line(words(r), "bad");
     track("stop", st => { const s = st.schedule || {}; return s.state === "HOLD" || s.stop_held === true || (s.state !== "SHOW" && s.state !== "PAUSED"); });
-  }, {max:10000, fail:"STOP NOT SENT"});
+  }, {max:10000, fail:"STOP NO ANSWER"});
 }
 function doCont(){
   const token = String(Date.now()) + "-" + String(Math.random()).slice(2, 10);
@@ -1482,7 +1524,9 @@ async function doMaster(){
   let r;
   // age_ms: a press that took long to land still disarms; the engine then leaves the show running.
   // With Stop among its steps the engine's answer waits for the Stop's fade: a longer wait, never a second request over the first.
-  for(;;){ r = await post("master-disarm", {seen:seenNow(), age_ms:Math.round(mono() - t0)}, mm.stop ? 12000 : 4500); if(!r.net) break; await sleep(1000); }
+  // With Stop among its steps the engine's answer waits for the Stop's fade, so that request is given longer; the flames do not wait on it: their own disarm goes at the tap, tried until answered.
+  if(mm.stop) sendSafe("mflame", "disarm-all", () => ({seen:seenNow()}));
+  for(;;){ r = await post("master-disarm", {seen:seenNow(), age_ms:Math.round(mono() - t0)}, mm.stop ? 12000 : 2500); if(!r.net) break; await sleep(1000); }
   delete RETRY[key];
   const m = r.j && r.j.mode;
   if(m && typeof m === "object") mm = {hazers:m.hazers !== false, lasers:m.lasers !== false, stop:m.stop === true};
@@ -1549,7 +1593,7 @@ setInterval(() => {
   renderAll();
 }, 250);
 // leaving the page, or coming back to it, ends any open confirm and any ARM ALL in progress
-function pageAway(){ if(BAR && BAR.kind === "confirm") barClose(); cancelSeq("PAGE HIDDEN"); }
+function pageAway(){ AWAY++; UI.stopAt = 0; if(BAR && BAR.kind === "confirm") barClose(); cancelSeq("PAGE HIDDEN"); }
 document.addEventListener("visibilitychange", () => {
   pageAway();
   if(document.visibilityState === "visible"){
@@ -1558,8 +1602,6 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("pagehide", pageAway);
 window.addEventListener("resize", () => { try{ fitSheet(); }catch(e){} });
-// no pull to refresh, no rubber band: only the panel and the sheets scroll
-document.addEventListener("touchmove", e => { if(!e.target.closest || !e.target.closest("#main, #cfg .box, #sheet .ln")) e.preventDefault(); }, {passive:false});
 let WL = null;
 async function wake(){ try{ if(navigator.wakeLock && document.visibilityState === "visible") WL = await navigator.wakeLock.request("screen"); }catch(e){} }
 wake();

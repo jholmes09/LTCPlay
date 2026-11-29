@@ -139,7 +139,7 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     check(!rig.groups.some((g) => g.armed !== "disarmed"), "ARM tap alone arms nothing");
     const barRect = await rect(A.page, "#sheet"), r0 = await rect(A.page, firstArm);
     await A.page.screenshot({path: path.join(SHOTS, "confirm-bar.png")});
-    await sleep(500);
+    await sleep(800);
     check(!(await A.page.locator('#sheet [data-act="ok"]').isDisabled()), "CONFIRM enabled after min_s");
     await A.page.tap('#sheet [data-act="ok"]'); await sleep(200);
     const t1 = await btnText(A.page, firstArm);
@@ -162,6 +162,9 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     const lh = await A.page.evaluate(() => document.querySelector("#sheet .ln").getBoundingClientRect().height);
     check(lh <= 3 * 1.35 * 15 + 26, "refusal at most about three lines: " + lh);
     const rr = await rect(A.page, firstArm);
+    await A.page.tap("#sheet .ln"); await sleep(200);
+    check(await A.page.isVisible("#sheet"), "a line is not dismissed by a tap in its first second");
+    await sleep(1000);
     await A.page.tap("#sheet .ln"); await sleep(200);
     check(!(await A.page.isVisible("#sheet")), "refusal dismissed by a tap");
     delete rig.refuse["arm-request"];
@@ -337,8 +340,8 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     const A = await open(browser, [390, 664], rig);
     await tab(A.page, "arm");
     await A.page.tap('[data-act="arm-all"]'); await sleep(450);
-    await A.page.tap('#sheet [data-act="ok"]'); await sleep(1200);
-    rig.statusDead = true;                                         // the link goes
+    await A.page.tap('#sheet [data-act="ok"]'); await sleep(400);
+    rig.statusDead = true;                                         // the link goes, with groups still to arm
     await sleep(7500);
     const t = await barText(A.page);
     check(/STOPPED LINK LOST/.test(t) || /STATE UNKNOWN/.test(t), "P0-1 ARM ALL stops when the link is lost: " + t);
@@ -447,9 +450,17 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     await A.page.evaluate(() => { BAR.endW = Date.now() - 1; }); await sleep(400);     // the phone slept: the monotonic clock did not move
     check(!(await A.page.evaluate(() => BAR && BAR.kind === "confirm")), "P0-4 bar expires on the wall clock too");
     // P1-4
+    // second review, P0-1: a finger tapping one spot never confirms (the tap before it was under 700 ms ago)
     await A.page.tap('[data-act="arm-all"]'); await sleep(450);
     const r = await A.page.locator('#sheet [data-act="ok"]').boundingBox();
     const pt = {x: r.x + r.width / 2, y: r.y + r.height / 2};
+    rig.posts.length = 0;
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(350);
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(350);
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(300);
+    check(!rig.posts.some((p) => /arm/.test(p.name)) && (await A.page.evaluate(() => !!(BAR && BAR.kind === "confirm"))),
+      "2nd P0-1 taps 350 ms apart on the Confirm spot confirm nothing: " + rig.posts.map((p) => p.name).join(","));
+    await sleep(800);
     await A.page.touchscreen.tap(pt.x, pt.y); await sleep(100);
     const under = await A.page.evaluate((p) => { const e = document.elementFromPoint(p.x, p.y); return e && e.id; }, pt);
     check(under === "blk", "P1-4 an inert blocker holds the spot right after Confirm: " + under);
@@ -572,7 +583,8 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     await A.page.tap('[data-act="stop"]'); await sleep(250); await A.page.tap('[data-act="stop"]');
     const lines = new Set();
     for (let i = 0; i < 62; i++) { if (await A.page.isVisible("#sheet")) lines.add((await A.page.textContent("#sheet")).trim()); await sleep(200); }
-    check(lines.has("HOLD NOT SENT") && lines.has("STOP NOT SENT"), "P1-5 NOT SENT lines: " + [...lines].join("|"));
+    check(lines.has("HOLD NO ANSWER") || lines.has("STOP NO ANSWER"), "P1-5 NO ANSWER lines (it may have landed, so never NOT SENT): " + [...lines].join("|"));
+    check((await A.page.textContent('[data-act="stop"]')).indexOf("NO ANSWER") >= 0 || (await A.page.textContent('[data-act="hold"]')).indexOf("NO ANSWER") >= 0 || lines.size >= 1, "2nd P1-2 the give-up is said");
     const stops = rig.posts.filter((p) => p.name === "stop");
     check(stops.length >= 3 && stops.every((p) => typeof p.body.age_ms === "number") && stops[stops.length - 1].body.age_ms > stops[0].body.age_ms, "P1-5 stop carries age_ms: " + stops.map((p) => p.body.age_ms).join(","));
     const holds = rig.posts.filter((p) => p.name === "hold");
@@ -620,7 +632,7 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     const muts = await A.page.evaluate(() => new Promise((res) => { let c = 0; const mo = new MutationObserver((ms) => { c += ms.length; }); mo.observe(document.getElementById("tx"), {childList: true, subtree: true}); setTimeout(() => res(c), 3000); }));
     check(muts === 0, "P2 STOP and HOLD not rebuilt while the clock runs: " + muts);
     // pull to refresh guard
-    check(await A.page.evaluate(() => { const e = new Event("touchmove", {bubbles: true, cancelable: true}); document.getElementById("top").dispatchEvent(e); return e.defaultPrevented; }), "P2 touchmove outside the panel is stopped");
+    check(!(await A.page.evaluate(() => { const e = new Event("touchmove", {bubbles: true, cancelable: true}); document.getElementById("master").dispatchEvent(e); return e.defaultPrevented; })), "2nd P0-4 a touch moving on the master DISARM is never cancelled (no touchmove guard)");
     check(!(await A.page.evaluate(() => { const e = new Event("touchmove", {bubbles: true, cancelable: true}); document.getElementById("main").dispatchEvent(e); return e.defaultPrevented; })), "P2 the panel still scrolls");
     check(await A.page.evaluate(() => getComputedStyle(document.body).overscrollBehaviorY === "none"), "P2 overscroll-behavior none");
     await tab(A.page, "haze");

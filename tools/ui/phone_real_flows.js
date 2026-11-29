@@ -81,8 +81,8 @@ async function step(env, name, fn, wait = 600) {
 }
 const tap = (env, sel) => () => env.page.locator(sel).first().tap({timeout: 3000});
 // Start now and Resume are tap, then confirm (the review of the page, P0-3).
-const tapGo = (env) => async () => { await env.page.locator('[data-act="go"]').first().tap({timeout: 3000}); await sleep(450); await env.page.locator('#sheet [data-act="ok"]').first().tap({timeout: 3000}); };
-const tapConfirm = (env) => async () => { await sleep(450); await env.page.locator('#sheet [data-act="ok"]').first().tap({timeout: 3000}); };
+const tapGo = (env) => async () => { await env.page.locator('[data-act="go"]').first().tap({timeout: 3000}); await sleep(800); await env.page.locator('#sheet [data-act="ok"]').first().tap({timeout: 3000}); };
+const tapConfirm = (env) => async () => { await sleep(800); await env.page.locator('#sheet [data-act="ok"]').first().tap({timeout: 3000}); };
 
 const FLOWS = {};
 
