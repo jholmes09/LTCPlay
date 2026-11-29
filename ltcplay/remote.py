@@ -2344,6 +2344,7 @@ class Remote:
         self._confirm_arm_lock = threading.Lock()
         self._master_mode = None     # (clock, mode): read once a second
         self._master_lock = threading.RLock()
+        self._master_last = None     # the last mode read, whatever its age
         # confirmpurge.ConfirmPurge, built on the first Purge tap.
         self.confirm_purge = None
         self.confirm_purge_threaded = True
@@ -6302,9 +6303,18 @@ class Remote:
     def master_mode(self):
         """What the master DISARM does besides the flames: the three
         switches, read at most once a second. Missing or unreadable: hazers
-        and lasers on, Stop off. Never raises."""
-        with self._master_lock:
-            now = self.clock()
+        and lasers on, Stop off. Never raises, and never waits on a save
+        or another read under way (a slow disk): then the last value
+        read, or hazers and lasers on (third review, B-P1-2)."""
+        c = self._master_mode
+        now = self.clock()
+        if c is not None and 0 <= now - c[0] < 1.0:
+            return dict(c[1])
+        if not self._master_lock.acquire(timeout=0.05):
+            c = self._master_mode or self._master_last
+            return dict(c[1]) if c is not None else \
+                dict(PHONE_MASTER_DEFAULT)
+        try:
             c = self._master_mode
             if c is not None and 0 <= now - c[0] < 1.0:
                 return dict(c[1])
@@ -6313,8 +6323,10 @@ class Remote:
                                     ["phone_master_disarm"])
             except Exception:                        # noqa: BLE001
                 v = dict(PHONE_MASTER_DEFAULT)
-            self._master_mode = (now, v)
+            self._master_mode = self._master_last = (now, v)
             return dict(v)
+        finally:
+            self._master_lock.release()
 
     def master_disarm(self, body, ctx):
         """Every step of the master DISARM, each through its own route
@@ -6355,11 +6367,11 @@ class Remote:
         if mode["lasers"]:
             step("laser-arm", {"all": True, "on": False}, "Lasers")
         if mode["stop"]:
-            age = body.get("age_ms")
-            if isinstance(age, (int, float)) and not isinstance(age, bool) \
-                    and age > MASTER_STOP_FRESH_S * 1000:
-                skipped.append(f"Stop: this press took {int(age // 1000)} "
-                               f"s to arrive, so the show was not stopped. "
+            age = self._press_age_s(body)
+            if age > MASTER_STOP_FRESH_S:
+                skipped.append(f"Stop: this press took "
+                               f"{'over 999' if age > 999 else int(age)} s "
+                               f"to arrive, so the show was not stopped. "
                                f"Press Stop.")
             else:
                 step("stop", {}, "Stop")
@@ -6389,6 +6401,27 @@ class Remote:
             pass
         return 200, {"ok": True, "mode": mode, "done": done,
                      "skipped": skipped, "text": text}
+
+    def _press_age_s(self, body):
+        """How old a press is when it arrives, in seconds: the larger of
+        what the page says (age_ms, counted from the tap; a phone asleep
+        stops counting) and how long ago the status it was pressed on was
+        served (seen, this engine's own clock, so time in flight counts
+        too). Anything that is not a plain number is 0: a press that
+        says nothing is fresh. Never raises."""
+        best = 0.0
+        try:
+            a = body.get("age_ms")
+            if isinstance(a, (int, float)) and not isinstance(a, bool) \
+                    and math.isfinite(a) and a > 0:
+                best = a / 1000.0
+            sn = body.get("seen")
+            if isinstance(sn, (int, float)) and not isinstance(sn, bool) \
+                    and math.isfinite(sn) and sn > 0:
+                best = max(best, self.wall() - sn / 1000.0)
+        except Exception:                            # noqa: BLE001
+            pass
+        return best
 
     def master_mode_locked(self):
         """Why the master DISARM's meaning may not be changed right now,
@@ -6442,21 +6475,54 @@ class Remote:
             self._master_mode = None
             old = self.master_mode()
             new = dict(old, **want)
+            def now_reads():
+                # What the file holds after a save that raised (it can
+                # raise after writing): read again, never assumed.
+                self._master_mode = None
+                try:
+                    return master_switches(load_settings(self.folder)
+                                           ["phone_master_disarm"])
+                except Exception:                    # noqa: BLE001
+                    return dict(PHONE_MASTER_DEFAULT)
+
+            def said(mode):
+                return ", ".join(["flames"] + [
+                    k for k in ("hazers", "lasers", "stop") if mode[k]])
             try:
                 save_settings(self.folder, phone_master_disarm=new)
             except (ValueError, OSError) as e:
-                self._master_mode = None
-                return 409, {"error": f"Not changed: {e}"}
-            self._master_mode = (self.clock(), dict(new))
+                got = now_reads()
+                if got == old:
+                    return 409, {"error": f"Not changed: {e}",
+                                 "mode": got}
+                why = (f"The master DISARM could not be saved cleanly "
+                       f"({e}). It now does: {said(got)}.")
+                self._journal(who, screen, "master disarm mode", "fault",
+                              why, fault=True)
+                return 500, {"ok": False, "error": why, "mode": got}
+            self._master_mode = self._master_last = (self.clock(),
+                                                     dict(new))
             # Something armed while it was being saved: put it back.
             why = self.master_mode_locked()
             if why:
                 try:
                     save_settings(self.folder, phone_master_disarm=old)
-                    self._master_mode = (self.clock(), dict(old))
+                    self._master_mode = self._master_last = (
+                        self.clock(), dict(old))
                     return 409, {"error": f"{why} {locked}"}
-                except (ValueError, OSError):
-                    self._master_mode = None
+                except (ValueError, OSError) as e:
+                    got = now_reads()
+                    if got == old:
+                        return 409, {"error": f"{why} {locked}"}
+                    # Not put back: said as the fault it is, never as a
+                    # plain change (third review, B-P1-1).
+                    bad = (f"{why} The master DISARM was changed while "
+                           f"that happened and could NOT be put back "
+                           f"({e}). It now does: {said(got)}. Check it "
+                           f"before relying on it.")
+                    self._journal(who, screen, "master disarm mode",
+                                  "fault", bad, fault=True)
+                    return 500, {"ok": False, "error": bad, "mode": got}
         on = ["flames"] + [k for k in ("hazers", "lasers", "stop") if new[k]]
         text = (f"{who} set the phone page's master DISARM on the {screen}: "
                 f"{', '.join(on)}.")

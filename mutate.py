@@ -12218,6 +12218,21 @@ def build():
   '            if m is not None and m.laser_arm.armed_ids():\n                return "A laser is armed."',
   '            if False:\n                return "A laser is armed."'),
 
+ ("master disarm: a change that could not be put back is said as done",
+  "ltcplay/remote.py",
+  "                    if got == old:\n                        return 409, {\"error\": f\"{why} {locked}\"}\n                    # Not put back",
+  "                    if True:\n                        return 409, {\"error\": f\"{why} {locked}\"}\n                    # Not put back"),
+
+ ("master disarm: a press that arrives late still stops the show",
+  "ltcplay/remote.py",
+  "            if age > MASTER_STOP_FRESH_S:",
+  "            if False:"),
+
+ ("master disarm: time in flight does not count toward a press's age",
+  "ltcplay/remote.py",
+  "                best = max(best, self.wall() - sn / 1000.0)",
+  "                pass"),
+
  ('master disarm: a failed step stops the steps after it',
   'ltcplay/remote.py',
   '        if mode["lasers"]:\n            step("laser-arm", {"all": True, "on": False}, "Lasers")',

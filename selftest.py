@@ -83902,7 +83902,68 @@ def test_phone_master_disarm():
         R.ask("POST", "/api/remote/master-disarm",
               {"seen": R.seen(), "age_ms": 3000})
         check("stop" in sent, f"a fresh press does Stop: {sent}")
+        # Time in flight counts too: the status it was pressed on was
+        # served a minute ago (the page's own count stops while a phone
+        # sleeps). And an age that is no number is a fresh press, never
+        # an error.
+        del sent[:]
+        st, _h, out = R.ask("POST", "/api/remote/master-disarm",
+                            {"seen": R.seen() - 60000, "age_ms": 0})
+        check(st == 200 and "stop" not in sent and out.get("skipped"),
+              f"pressed on a status a minute old: disarms, no Stop: {st} "
+              f"{sent} {out}")
+        for odd in (float("inf"), "soon", None, -5, True):
+            del sent[:]
+            st, _h, out = R.ask("POST", "/api/remote/master-disarm",
+                                {"seen": R.seen(), "age_ms": odd})
+            check(st in (200, 500) and "stop" in sent and
+                  not out.get("skipped"),
+                  f"an age of {odd!r} is a fresh press and no error: {st} "
+                  f"{sent} {out}")
         R.remote.post = post0
+        # A press and a status poll never wait on a save under way.
+        import threading as _th
+        got_, t0_ = [], time.monotonic()
+        with R.remote._master_lock:
+            R.remote._master_mode = None
+            th_ = _th.Thread(target=lambda: got_.append(
+                R.remote.master_mode()), daemon=True)
+            th_.start()
+            th_.join(2.0)
+        check(got_ and got_[0]["stop"] is True and
+              time.monotonic() - t0_ < 1.0,
+              f"with a save holding the lock the mode is answered at once "
+              f"from the last one read: {got_}")
+        # Something armed while the change was saved, and the put back
+        # fails: said as the fault it is, never as a plain change.
+        real_save, real_lock = RM.save_settings, R.remote.master_mode_locked
+        calls = []
+
+        def save(folder, **kw):
+            calls.append(kw)
+            if len(calls) == 2:
+                raise OSError("the file is in use")
+            return real_save(folder, **kw)
+
+        def locked_():
+            return "A laser is armed." if calls else ""
+        RM.save_settings, R.remote.master_mode_locked = save, locked_
+        try:
+            st, _h, out = switch(lasers=False)
+        finally:
+            RM.save_settings = real_save
+            R.remote.master_mode_locked = real_lock
+        check(st == 500 and out.get("ok") is False and
+              "could NOT be put back" in out["error"] and
+              out["mode"]["lasers"] is False and
+              R.remote.master_mode()["lasers"] is False and
+              any(r.get("action") == "master disarm mode" and
+                  "could NOT be put back" in str(r.get("text"))
+                  for r in R.svc.journal),
+              f"a change that could not be put back is a fault, with what "
+              f"the button now does: {st} {out}")
+        _no_dashes(out["error"], "the put back failure")
+        check(switch(lasers=True)[0] == 200, "(set right again)")
         # With no users set up the role matrix lets every press through:
         # only the show PC itself may change what the button does.
         st, _h, out = R.ask("POST", "/api/remote/master-disarm-mode",
