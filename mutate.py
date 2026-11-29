@@ -12304,15 +12304,25 @@ def build():
   "                best = max(best, self.wall() - sn / 1000.0)",
   "                pass"),
 
- ("arm after cut: a laser arm delayed in flight arms over a disarm",
+ ("arm after cut: an arm delayed in flight is never refused",
   "ltcplay/remote.py",
-  "                body.get(\"on\") is True and \\\n                self.risk_cut_since(\"lasers\", body.get(\"seen\")):",
-  "                body.get(\"on\") is True and \\\n                False:"),
+  "        return ARM_AFTER_CUT if self.risk_cut_since(kinds, seen) else \"\"",
+  "        return \"\""),
 
- ("arm after cut: a hazer arm delayed in flight arms over Hazers off",
+ ("arm after cut: only a disarm press counts, not what went off by itself",
   "ltcplay/remote.py",
-  "        elif name in (\"hazer\", \"hazers-arm-all\") and \\\n                self.risk_cut_since(\"hazers\", body.get(\"seen\")):",
-  "        elif False:"),
+  "                    if cur is None or (was is not None and was - cur):",
+  "                    if cur is None:"),
+
+ ("arm after cut: a Stop is no cut to an arm delayed in flight",
+  "ltcplay/remote.py",
+  "                if k != \"all\" and k not in kinds:",
+  "                if k not in kinds:"),
+
+ ("arm after cut: a hazer arm is not judged",
+  "ltcplay/remote.py",
+  "        if on and late():\n            return 409, {\"error\": ARM_AFTER_CUT}",
+  "        if False:\n            return 409, {\"error\": ARM_AFTER_CUT}"),
 
  ('master disarm: a failed step stops the steps after it',
   'ltcplay/remote.py',

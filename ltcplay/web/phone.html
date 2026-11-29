@@ -1490,7 +1490,7 @@ function lasTest(id){
   }
   ask("TEST " + (id === "*" ? "ALL LASERS" : set[0].name.toUpperCase()), "amber", 300, 8000, async () => {
     PEND[key] = {state:"pending", at:mono()}; render();
-    const r = await post("laser-test", body(true));
+    const r = await post("laser-test", Object.assign(body(true), {seen:seenNow()}));
     if(r.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
     if(!r.ok){ delete PEND[key]; line(words(r), "bad"); return; }
     track(key, st => set.some(l => (((st.morning || {}).laser_tests_on) || []).includes(l.id)));
