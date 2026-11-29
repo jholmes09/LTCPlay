@@ -4023,7 +4023,7 @@ function renderFuelUndo(){
 const EON_WORDS = {label:"End of night", sub:"tap twice", again:"Tap again", left:"to end the night", busy:"Ending",
   first:"Tap End of night again. Everyone is signed out.", missed:"End of night not sent: tap twice."};
 let EON_TAP = null, EON_TIMER = null, EON_TICK = null, EON_BUSY = false;
-function eonShown(st){ return !!(st && st.schedule && st.schedule.attached && st.schedule.end_of_night === true); }
+function eonShown(st){ return !!(st && st.schedule && st.schedule.end_of_night === true); }
 function drawEon(){
   const b = $("b-eon"); if(!b) return;
   const on = EON_BUSY || eonShown(ST);

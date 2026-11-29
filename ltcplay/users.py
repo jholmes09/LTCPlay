@@ -1437,8 +1437,15 @@ class Users:
             return
         if not at:
             return
+        # How long ago that 4 AM was, against how long ago each sign-in
+        # was on the clock that never steps (a PC clock set right after a
+        # sign-in must not let it escape; review of #316, P2-6).
+        ago = self._wall() - at
+        if ago < 0:
+            return
+        now = self._clock()
         gone = [(t, s) for t, s in self._sessions.items()
-                if s.get("wall_at", 0.0) < at]
+                if now - s.get("at", now) > ago]
         for t, s in gone:
             del self._sessions[t]
             self._note("sign-out", s["name"],
@@ -1457,12 +1464,15 @@ class Users:
     def end_all(self, reason="End of night"):
         """Everyone signed out, everywhere, Tailscale included (End of
         night, Jeff 2026-11-28). Signing out ends each person's timed
-        purge, hazer run, fireball run and arm hold. The names."""
+        purge, hazer run, fireball run and arm hold. Each one that
+        ended: {"name", "token", "source", "local"}."""
         out = []
         with self._lock:
             for t, s in list(self._sessions.items()):
                 del self._sessions[t]
-                out.append(s["name"])
+                out.append({"name": s["name"], "token": t,
+                            "source": s["source"],
+                            "local": bool(s.get("local"))})
                 self._note("sign-out", s["name"], reason=str(reason),
                            source=s["source"])
         return out

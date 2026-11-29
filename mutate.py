@@ -841,16 +841,6 @@ MUTATIONS = [
   "                    self._tailscale_session_check(ctx, users)\n"
   "                    users.touch(tok)\n"),
 
- ("sign out: a dark day's 4 AM signs everyone out",
-  "ltcplay/remote.py",
-  "            if sch._night_span(rule, night)[0] is None:\n                return None",
-  "            if False:\n                return None"),
-
- ("sign out: the 4 AM backstop never signs anyone out",
-  "ltcplay/users.py",
-  "                if s.get(\"wall_at\", 0.0) < at]",
-  "                if False]"),
-
  ("sign out: the 4 AM backstop runs while a show is on Hold",
   "ltcplay/remote.py",
   "                    getattr(m, \"state\", None) in (\"SHOW\", \"PAUSED\",\n                                                  \"HOLD\") or \\",
@@ -866,20 +856,60 @@ MUTATIONS = [
   "        if body.get(\"confirmed\") is not True:\n            return refuse(400, END_OF_NIGHT_CONFIRM)",
   "        if False:\n            return refuse(400, END_OF_NIGHT_CONFIRM)"),
 
+ ("sign out: a dark day's 4 AM signs everyone out",
+  "ltcplay/remote.py",
+  "                if sch._night_span(rule, day - _dt.timedelta(days=1))[0] \\\n                        is not None:\n                    return at.timestamp()",
+  "                if True:\n                    return at.timestamp()"),
+
+ ("sign out: a 4 AM still to come signs everyone out",
+  "ltcplay/remote.py",
+  "                if at > now:\n                    continue",
+  "                if False:\n                    continue"),
+
+ ("sign out: the 4 AM backstop runs with a show still to come tonight",
+  "ltcplay/remote.py",
+  "            if m is not None and m.waiting():\n                return None\n            if self.rig_busy(armed=True):",
+  "            if False:\n                return None\n            if self.rig_busy(armed=True):"),
+
+ ("sign out: the 4 AM backstop runs while the show clock plays",
+  "ltcplay/remote.py",
+  "            if self.show_live_refusal() or \\\n                    getattr(m, \"state\", None) in (\"SHOW\", \"PAUSED\",",
+  "            if False or \\\n                    getattr(m, \"state\", None) in (\"SHOW\", \"PAUSED\","),
+
+ ("sign out: the 4 AM backstop never signs anyone out",
+  "ltcplay/users.py",
+  "                if now - s.get(\"at\", now) > ago]",
+  "                if False]"),
+
+ ("sign out: a PC clock set back lets a sign-in escape the 4 AM backstop",
+  "ltcplay/users.py",
+  "                if now - s.get(\"at\", now) > ago]",
+  "                if s.get(\"wall_at\", 0.0) < at]"),
+
  ("end of night: taken from a screen with nobody signed in",
   "ltcplay/remote.py",
-  "        if self.users_active() and not getattr(ctx, \"session\", None):\n            return refuse(403, END_OF_NIGHT_SIGN_IN)",
+  "        if users_on and not getattr(ctx, \"session\", None):\n            return refuse(403, END_OF_NIGHT_SIGN_IN)",
   "        if False:\n            return refuse(403, END_OF_NIGHT_SIGN_IN)"),
 
  ("end of night: taken while a show is live",
   "ltcplay/remote.py",
-  "        if live:\n            return refuse(409, END_OF_NIGHT_LIVE)",
-  "        if False:\n            return refuse(409, END_OF_NIGHT_LIVE)"),
+  "            if self.show_live_refusal():\n                return END_OF_NIGHT_LIVE",
+  "            if False:\n                return END_OF_NIGHT_LIVE"),
+
+ ("end of night: taken with a show still to come tonight",
+  "ltcplay/remote.py",
+  "            if m is not None and m.waiting():\n                return END_OF_NIGHT_TO_COME",
+  "            if False:\n                return END_OF_NIGHT_TO_COME"),
 
  ("end of night: it signs nobody out",
   "ltcplay/remote.py",
-  "                f\"{screen}\") if self.users_active() else []",
-  "                f\"{screen}\") if False else []"),
+  "            gone = self.users.end_all(why)",
+  "            gone = []"),
+
+ ("end of night: a hold to arm outlives it",
+  "ltcplay/remote.py",
+  "        for cut in ([lambda: self.cancel_holds(why)] + [",
+  "        for cut in ([lambda: None] + ["),
 
  ("tailscale: access taken away ends no Tailscale sign-in",
   "ltcplay/users.py",

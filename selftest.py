@@ -50401,6 +50401,9 @@ def test_end_of_night_route_anyone_two_steps():
           "signed out and every role may")
     R = _RemoteRig(S)
     udir = tempfile.mkdtemp()
+    Mach = type(R.svc.machine)
+    wait_real = Mach.waiting
+    Mach.waiting = lambda self: False     # the night's last show is over
     try:
         st, _h, out = R.ask("POST", "/api/remote/end-of-night",
                             {"confirmed": True})
@@ -50454,13 +50457,33 @@ def test_end_of_night_route_anyone_two_steps():
               sv["schedule"]["end_of_night"] is False,
               f"a show live: refused, nobody signed out, not offered: "
               f"{st} {out}")
+        # A show still to come tonight: not yet, and not offered (review
+        # of #316, P1-1: a tap twice before a show must not sign the
+        # operator out).
+        wait0 = Mach.waiting
+        Mach.waiting = lambda self: True
+        try:
+            st, _h, out = R.ask("POST", "/api/remote/end-of-night",
+                                {"confirmed": True}, headers=vck)
+            st2, _h, sv = R.ask("GET", "/api/remote/status", headers=vck)
+        finally:
+            Mach.waiting = wait0
+        check(st == 409 and out.get("error") == RM.END_OF_NIGHT_TO_COME
+              and us.session(vtok) is not None and
+              sv["schedule"]["end_of_night"] is False,
+              f"a show still to come: refused, nobody signed out, not "
+              f"offered: {st} {out}")
+        # A hold to arm under way is let go by it, as by a sign out.
+        with R.remote._arm_lock:
+            R.remote._holds[0] = {"device": "iPad at 10.20.0.44"}
         st, _h, out = R.ask("POST", "/api/remote/end-of-night",
                             {"confirmed": True}, headers=vck)
         R.settle()
         m = R.svc.machine
         check(st == 200 and out.get("ok") and not m.held_look and
               m.closed_by_operator and out.get("signed_out") == 3 and
-              us.session(vtok) is None and us.session(jtok) is None,
+              us.session(vtok) is None and us.session(jtok) is None and
+              not R.remote._holds,
               f"a signed-in viewer, confirmed: the held look ends and "
               f"everyone is signed out, the rack too: {st} {out} "
               f"{m.state}")
@@ -50468,6 +50491,7 @@ def test_end_of_night_route_anyone_two_steps():
         check(rows and rows[-1].get("who") == "Vic",
               f"journaled with who: {rows[-1:]}")
         _no_dashes(RM.END_OF_NIGHT_SIGN_IN + RM.END_OF_NIGHT_LIVE +
+                   RM.END_OF_NIGHT_TO_COME +
                    RM.END_OF_NIGHT_CONFIRM + str(out.get("text")),
                    "End of night's sentences")
         # No idle look held (a night that went dark): still there for a
@@ -50497,6 +50521,7 @@ def test_end_of_night_route_anyone_two_steps():
               f"over Tailscale, signed out: journaled as signed out, with "
               f"the device: {rows[-1:]}")
     finally:
+        Mach.waiting = wait_real
         R.remote.users = None
         R.close()
         shutil.rmtree(udir, ignore_errors=True)
@@ -86513,7 +86538,11 @@ def test_users_signed_out_by_end_of_night_and_the_4am_backstop():
               "nobody is signed out, days later")
         at[0] = w[0] + 60
         w[0] += 120
+        t[0] += 120
         c = sin("Andy", "right-pw-2", False, "iPad 2")   # after that 4 AM
+        check(us.machine_user() is None,
+              "the Stream Deck's own read finds it first: the deck acts "
+              "as nobody")
         check(us.session(a) is None and us.session(b) is None and
               us.machine_user() is None,
               "the 4 AM the engine names: everyone signed in before it is "
@@ -86526,6 +86555,19 @@ def test_users_signed_out_by_end_of_night_and_the_4am_backstop():
               {"Jeff", "Andy"},
               f"each one audited as signed out at 4 AM: {outs}")
         _no_dashes(" ".join(n["reason"] for n in outs), "the audit reason")
+        # The PC's clock set back after a sign-in never lets it escape:
+        # the sign-in's age is counted on the clock that never steps.
+        k = sin("Jeff", "right-pw-1")
+        w[0] -= 3 * 3600             # the clock was three hours fast
+        t[0] += 600
+        w[0] += 600                  # ten minutes after that sign-in
+        at[0] = w[0] - 300           # a 4 AM five minutes ago
+        check(us.session(k) is None and us.session(c) is None,
+              "a sign-in made while the PC's clock was fast is still "
+              "signed out at 4 AM")
+        c = sin("Andy", "right-pw-2", False, "iPad 2")
+        at[0] = w[0] + 3600
+        check(us.session(c) is not None, "a 4 AM still to come: nobody")
         # A broken answer from the engine never signs anyone out.
         us.backstop = lambda: 1 / 0
         check(us.session(c) is not None, "an engine error: nothing")
@@ -86538,7 +86580,8 @@ def test_users_signed_out_by_end_of_night_and_the_4am_backstop():
         us.bind_tailscale(c, "andy@example.com", "100.88.1.2")
         n0 = len(notes)
         gone = us.end_all("End of night, pressed by Jeff on the Rack")
-        check(sorted(gone) == ["Andy", "Jeff"] and not us._sessions and
+        check(sorted(g["name"] for g in gone) == ["Andy", "Jeff"] and
+              {g["token"] for g in gone} == {c, e} and not us._sessions and
               us.session(c) is None and us.session(e) is None and
               all("End of night" in n["reason"] for n in notes[n0:]) and
               len(notes) - n0 == 2,
@@ -86554,8 +86597,9 @@ def test_users_signed_out_by_end_of_night_and_the_4am_backstop():
     four = datetime(2026, 11, 15, 4, 0, tzinfo=tz)
 
     def rig(now, state="IDLE", running=0, look=None, playing=False,
-            the_rule=rule):
-        m = types.SimpleNamespace(state=state, running=running)
+            the_rule=rule, pending=False):
+        m = types.SimpleNamespace(state=state, running=running,
+                                  waiting=lambda: pending)
         svc = types.SimpleNamespace(
             machine=m, rule=the_rule,
             conductor=types.SimpleNamespace(_look=look))
@@ -86573,7 +86617,8 @@ def test_users_signed_out_by_end_of_night_and_the_4am_backstop():
     def engine(now, **kw):
         return rig(now, **kw).ask()
     got = four.timestamp()
-    check(RM.SIGNOUT_BACKSTOP_HOUR == 4, "the backstop is 4 AM")
+    check(RM.SIGNOUT_BACKSTOP_HOUR == 4 and RM.SIGNOUT_BACKSTOP_DAYS == 8,
+          "the backstop is 4 AM, looked for over the last 8 days")
     for why, now, want in (
             ("3:59 after the show night: the 4 AM before it ended Friday, "
              "a dark night", four - timedelta(minutes=1), None),
@@ -86581,14 +86626,29 @@ def test_users_signed_out_by_end_of_night_and_the_4am_backstop():
             ("that afternoon", four + timedelta(hours=11), got),
             ("3:59 the next morning: still that 4 AM",
              four + timedelta(hours=23, minutes=59), got),
-            ("4:00 Monday, after dark Sunday: nobody",
-             four + timedelta(days=1), None),
+            ("4:00 Monday, after dark Sunday: no new one, still Sunday's "
+             "(so nobody who signed in since is signed out)",
+             four + timedelta(days=1), got),
             ("a dark day's afternoon", four + timedelta(days=1, hours=9),
-             None),
+             got),
+            ("five dark days on (held back that long, it is not "
+             "forgotten)", four + timedelta(days=5, hours=1), got),
             ("4:00 on the show day itself (Friday was dark)",
              four - timedelta(days=1), None)):
         check(engine(now) == want, f"{why}: {engine(now)} not {want}")
     late = four + timedelta(minutes=5)
+    # A night written after midnight on its own date (00:30 to 01:20):
+    # that morning's 4 AM is its backstop, not the next day's.
+    own = S.parse_rule(_sched_doc(
+        weekly={"sat": {"first_start": "00:30", "interval_min": 20,
+                        "last_end": "01:20"}},
+        exceptions={}, late_grace_s=0, show_len_s=440, guard_s=120))
+    sat4 = datetime(2026, 11, 14, 4, 0, tzinfo=tz)
+    check(engine(sat4 + timedelta(minutes=1), the_rule=own) ==
+          sat4.timestamp() and
+          engine(sat4 - timedelta(minutes=1), the_rule=own) is None,
+          f"shows after midnight on their own date: that morning's 4 AM: "
+          f"{engine(sat4 + timedelta(minutes=1), the_rule=own)}")
     for why, eng in (
             ("no schedule", lambda: RM.Remote.signout_backstop(
                 types.SimpleNamespace(schedule=None))),
@@ -86596,6 +86656,8 @@ def test_users_signed_out_by_end_of_night_and_the_4am_backstop():
             ("a show live", lambda: engine(late, state="SHOW", running=3)),
             ("paused", lambda: engine(late, state="PAUSED", running=3)),
             ("on Hold", lambda: engine(late, state="HOLD")),
+            ("a show still to come tonight (a night that runs past 4 AM)",
+             lambda: engine(late, pending=True)),
             ("the conductor holding", lambda: engine(late, look="HELD")),
             ("the show clock playing", lambda: engine(late, playing=True))):
         check(eng() is None, f"{why}: no backstop, nobody is signed out")
@@ -86660,12 +86722,15 @@ def test_users_signed_out_by_end_of_night_and_the_4am_backstop():
     d2 = tempfile.mkdtemp()
     try:
         w2 = [1_800_000_000.0]
-        u2 = U.Users(d2, wall=lambda: w2[0], hash_params=_U_FAST)
+        c2 = [50.0]
+        u2 = U.Users(d2, clock=lambda: c2[0], wall=lambda: w2[0],
+                     hash_params=_U_FAST)
         u2.add("Jeff", "admin", "jeff-temp-1")
         u2.sign_in("Jeff", "jeff-temp-1", True, "Rack",
                    new_password="right-pw-1")
         at2 = w2[0] + 1
         w2[0] += 3600
+        c2[0] += 3600
         u2.backstop = lambda: at2
         u2.start(every_s=0.02)
         deadline = time.monotonic() + 5

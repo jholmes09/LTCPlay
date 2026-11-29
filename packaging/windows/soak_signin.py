@@ -136,7 +136,7 @@ class SignedIn:
         st, doc, _ = self._send(method, path, body, self.token, timeout)
         if st == 403 and isinstance(doc, dict) and doc.get("role_refused"):
             # The session is gone (an engine restart, an idle sign-out,
-            # the sign-out after the last show): sign in again, once, and
+            # End of night, the 4 AM sign-out): sign in again, once, and
             # press again. The refused press changed nothing.
             self.refusals += 1
             self.note(f"{path} refused as signed out ({doc.get('error')}); "

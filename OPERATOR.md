@@ -2206,8 +2206,9 @@ the Schedule tab's editor (the schedule file's `after_last_show`):
   everyone out on every screen; the journal and the audit log say who.
 
 End of night is there for a signed-in person on every night, whether or
-not the idle look is kept (never while a show is playing): on a night
-that went dark it only signs everyone out.
+not the idle look is kept, once the night's last show is over (never
+while a show is playing or still to come): on a night that went dark it
+only signs everyone out.
 
 | While the idle look is held | What happens |
 | --- | --- |
@@ -2219,7 +2220,6 @@ that went dark it only signs everyone out.
 | Start now | an extra show starts; when it ends by itself the idle look is held again, with End of night |
 | The hand over to the next night (2 AM, or earlier for an early next night) | the held look ends, the pixels go black, the journal says so, and the next night starts as it always does |
 | ltcplay restarts | the look is held again (and End of night shows) only if it was held before the restart; a night that was black stays black |
-| Everyone is signed out at 4 AM | the look stays until the hand over; sign in to press End of night |
 | The schedule is saved with "Go dark" | the held look ends: the pixels go black |
 
 The setting only changes what the pixels do. Nothing is armed or lit

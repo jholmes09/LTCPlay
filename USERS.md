@@ -81,13 +81,17 @@ and Users.
     ends the idle look if one is held, and signs everyone out on every
     screen, Tailscale included, the person who pressed it too. Signing
     out ends each person's timed purge, hazer run, fireball run and hold
-    to arm. It is refused while a show is playing.
+    to arm. It is refused while a show is playing or still to come
+    that night.
   - **4 AM, the backstop.** At 4 AM in the show's time zone, after a
     night that had shows on the schedule, everyone signed in before
-    4 AM is signed out. It waits while a show is live or on Hold, and
-    while anything is armed or going on at the rig (a hold to arm, a
-    purge, a laser test, an armed laser or flame group), then goes as
-    soon as that is clear. A dark day's 4 AM signs nobody out, so
+    4 AM is signed out. It waits while a show is live, on Hold or
+    still to come that night, and while a hold to arm, a purge, a laser
+    test, an armed laser or an armed flame group is on, then goes as
+    soon as that is clear (so a laser left armed keeps people signed
+    in until it is disarmed). A fuel pump run or a hazer test does not
+    hold it back: it ends with the sign out. If the schedule file
+    cannot be read there is no 4 AM sign out until it can. A dark day's 4 AM signs nobody out, so
     someone working on a dark day stays signed in. The audit log says
     "4 AM after a night with shows" for each one.
 - The Stream Deck has no sign-in of its own. It acts as whoever is signed

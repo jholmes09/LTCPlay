@@ -151,9 +151,10 @@ CONTROL_ROUTES = ("start-now", "hold", "resume",
 # End of night (Jeff, 2026-11-14 and 2026-11-28): the idle look the
 # schedule holds after the last show (after_last_show "idle") ends, to
 # black, when one is held, and EVERYONE is signed out, everywhere,
-# Tailscale included. Always there for a signed-in person, any role; with
-# users set up, never for nobody (2026-11-28, reversing 2026-11-14's
-# "anyone"). Never while a show is live. The page sends it only after a
+# Tailscale included. There for a signed-in person, any role, once the
+# night's last show is over, idle look held or not; with users set up,
+# never for nobody (2026-11-28, reversing 2026-11-14's "anyone"). Never
+# while a show is live or still to come tonight. The page sends it only after a
 # deliberate second tap, and the engine takes it only with
 # {"confirmed": true}.
 END_OF_NIGHT_ROUTES = ("end-of-night",)
@@ -162,9 +163,12 @@ END_OF_NIGHT_SIGN_IN = ("Sign in to press End of night. Nothing was "
                         "changed.")
 END_OF_NIGHT_LIVE = ("A show is playing. End of night is for after the "
                      "last show. Nothing was changed.")
+END_OF_NIGHT_TO_COME = ("A show is still to come tonight. End of night is "
+                        "for after the last show. Nothing was changed.")
 # The backstop: this hour, in the show's time zone, after a night that had
 # shows on the schedule, everyone signed in before it is signed out.
 SIGNOUT_BACKSTOP_HOUR = 4
+SIGNOUT_BACKSTOP_DAYS = 8
 # Stop from a screen (Jeff, 2026-10-28; review of #144, F7): the Stream
 # Deck's complete halt (Remote.halt). Since 2026-10-30 Stop leaves Run on
 # and holds the schedule instead; "run-off" is the halt with no Hold and
@@ -2242,9 +2246,6 @@ class Remote:
         # the reason it is not checked (web._attach_mm_output).
         self.mm_output = None
         self.mm_output_why = ""
-        # The last show seen ended ({"night", "ended"}), kept so a night
-        # that closes at its 02:00 reset before the sign-out is due still
-        # gets it (review of PR #125, P2-8).
         # madmapperwatch.MadMapperWatch, set by web.serve with MadMapper
         # configured, and its heartbeat Watchdog and HeartbeatConfig: the
         # Video lamp says whether MadMapper is running before a show plays.
@@ -5382,12 +5383,26 @@ class Remote:
                      text=f"{tests_said} {r.get('text') or ''}".strip())
         return (200 if r.get("ok") else 409), r
 
+    def _night_still_on(self):
+        """Why End of night is not for now, or "": a show live, or one
+        still to come tonight. Anything not known counts as live."""
+        try:
+            if self.show_live_refusal():
+                return END_OF_NIGHT_LIVE
+            m = getattr(self.schedule, "machine", None)
+            if m is not None and m.waiting():
+                return END_OF_NIGHT_TO_COME
+        except Exception:                        # noqa: BLE001
+            return END_OF_NIGHT_LIVE
+        return ""
+
     def end_of_night_offered(self, ctx, held):
         """True while End of night would do something from this screen:
         with users set up, someone signed in on it; with none, only an
-        idle look to end; never while a show is live. Never raises."""
+        idle look to end; never while a show is live or still to come
+        tonight. Never raises."""
         try:
-            if self.show_live_refusal():
+            if self._night_still_on():
                 return False
             if self.users_active():
                 return bool(getattr(ctx, "session", None))
@@ -5399,8 +5414,9 @@ class Remote:
         """POST end-of-night {"confirmed": true}: the schedule's held idle
         look ends, when one is held (schedule_service.Service.
         end_of_night), and everyone is signed out everywhere
-        (users.Users.end_all), the person who pressed it too. Journaled
-        with who. (code, body)."""
+        (users.Users.end_all), the person who pressed it too; each
+        one's timed purge, pump, hazer test and hold to arm is cut here,
+        as a sign out cuts it. Journaled with who. (code, body)."""
         def refuse(code, why):
             self._journal(who, screen, "end of night", "refused",
                           f"{who or 'Someone'}'s End of night on the "
@@ -5408,28 +5424,26 @@ class Remote:
             return code, {"ok": False, "error": why, "text": why}
         if body.get("confirmed") is not True:
             return refuse(400, END_OF_NIGHT_CONFIRM)
-        if self.users_active() and not getattr(ctx, "session", None):
+        users_on = self.users_active()       # asked once
+        if users_on and not getattr(ctx, "session", None):
             return refuse(403, END_OF_NIGHT_SIGN_IN)
-        try:
-            live = self.show_live_refusal()
-        except Exception:                        # noqa: BLE001
-            live = "not known"
+        live = self._night_still_on()
         if live:
-            return refuse(409, END_OF_NIGHT_LIVE)
+            return refuse(409, live)
         svc = self.schedule
         text = ""
         state = getattr(getattr(svc, "machine", None), "state", None)
+        fn = getattr(svc, "end_of_night", None)
         held = getattr(getattr(svc, "machine", None), "held_look", False)
-        if not held and not self.users_active():
-            # Nothing to end and nobody to sign out: said, as before.
-            fn = getattr(svc, "end_of_night", None)
-            why = (fn(who, screen).get("text") if fn is not None else
-                   "There is no scheduler running in this engine, so "
-                   "there is no idle look to end. Nothing was changed.")
-            return 409, {"ok": False, "error": why, "text": why}
-        if held:
+        if held or not users_on:
+            # With no users there is nobody to sign out: only the look,
+            # and its own refusal when none is held, as before.
+            if fn is None:
+                why = ("There is no scheduler running in this engine, so "
+                       "there is no idle look to end. Nothing was changed.")
+                return 409, {"ok": False, "error": why, "text": why}
             try:
-                r = svc.end_of_night(who, screen)
+                r = fn(who, screen)
             except Exception as e:               # noqa: BLE001
                 why = (f"End of night did NOT go ({type(e).__name__}: {e}). "
                        f"Press Stop to take the pixels dark. Nobody was "
@@ -5437,27 +5451,48 @@ class Remote:
                 self._journal(who, screen, "end of night", "fault", why,
                               fault=True)
                 return 500, {"ok": False, "error": why, "text": why}
-            if not r.get("ok"):
+            if r.get("ok"):
+                text, state = str(r.get("text") or ""), r.get("state")
+            elif not users_on:
                 return 409, {"ok": False, "error": r.get("text"),
                              "text": r.get("text")}
-            text, state = str(r.get("text") or ""), r.get("state")
+            # Users on, and the look turned out not to be held after all:
+            # everyone is still signed out below.
+        if not users_on:
+            return 200, {"ok": True, "state": state, "signed_out": 0,
+                         "text": text or "End of night."}
+        why = (f"End of night, pressed by {who or 'someone'} on the "
+               f"{screen}")
         try:
-            gone = self.users.end_all(
-                f"End of night, pressed by {who or 'someone'} on the "
-                f"{screen}") if self.users_active() else []
+            gone = self.users.end_all(why)
         except Exception as e:                   # noqa: BLE001
-            why = (f"{text} Signing everyone out did NOT go "
-                   f"({type(e).__name__}).").strip()
-            self._journal(who, screen, "end of night", "fault", why,
+            said = (f"{text} Signing everyone out did NOT go "
+                    f"({type(e).__name__}).").strip()
+            self._journal(who, screen, "end of night", "fault", said,
                           fault=True)
-            return 500, {"ok": False, "error": why, "text": why}
-        said = ("Everyone is signed out." if gone or self.users_active()
-                else "")
+            return 500, {"ok": False, "error": said, "text": said}
+        # What a sign out cuts, cut now for everyone (each has its own
+        # check on every send as the belt): no hold to arm, timed purge,
+        # pump run or hazer test outlives the sign-in that started it.
+        for cut in ([lambda: self.cancel_holds(why)] + [
+                f for g in gone for f in (
+                    lambda g=g: self.timed_purge_cut(
+                        why, g["name"], g["source"], token=g["token"]),
+                    lambda g=g: self.pump_after_signout(
+                        why, g["name"], g["source"], g["token"]),
+                    lambda g=g: self.hazer_test.end_for_token(
+                        g["token"], why, g["name"], g["source"])
+                    if self.hazer_test is not None else None)]):
+            try:
+                cut()
+            except Exception:                    # noqa: BLE001
+                pass
+        said = "Everyone is signed out."
         self._journal(who, screen, "end of night", "done",
                       f"{who or 'Someone'} pressed End of night on the "
-                      f"{screen}. {said}".strip())
+                      f"{screen}. {said}")
         return 200, {"ok": True, "state": state, "signed_out": len(gone),
-                     "text": f"{text} {said}".strip() or "End of night."}
+                     "text": f"{text} {said}".strip()}
 
     # -- Start at a cue (play_from.py part 2) -----------------------------
     def start_at_cue(self, body):
@@ -8689,16 +8724,20 @@ class Remote:
     def signout_backstop(self):
         """For users.Users.backstop (Jeff, 2026-11-28): the wall clock
         seconds of the latest SIGNOUT_BACKSTOP_HOUR (4 AM) in the show's
-        time zone, when the night that ended at it had shows on the
-        schedule (the night of the date before); else None. A dark day's
-        4 AM is None: nobody is signed out by it.
+        time zone that ended a night with shows on the schedule: the
+        night of the date before, or shows of its own date that were
+        over by then (a night written after midnight). Looked for over
+        the last SIGNOUT_BACKSTOP_DAYS, so one held back past a dark
+        day's 4 AM is not forgotten. A dark day's 4 AM is never it:
+        nobody is signed out by one. None when there is none.
 
-        None too with no schedule, while a show is live, paused or on
-        Hold, while the show clock plays, and while anything is going on
-        at the rig (rig_busy with armed: a hold to arm, a purge, a laser
-        test, an armed laser or flame group): it waits until that is
-        clear, and then still signs out everyone from before that 4 AM.
-        Plain reads, never a lock."""
+        None too with no schedule or one that cannot be read, while a
+        show is live, paused, on Hold or still to come tonight, while the
+        show clock plays, and while anything is going on at the rig
+        (rig_busy with armed: a hold to arm, a purge, a laser test, an
+        armed laser or flame group): it waits until that is clear, and
+        then still signs out everyone from before that 4 AM. Plain reads,
+        never a lock."""
         svc = self.schedule
         rule = getattr(svc, "rule", None)
         if rule is None:
@@ -8708,15 +8747,6 @@ class Remote:
             from . import schedule as sch
             tz = getattr(rule, "tz", None) or sch.zone(rule.timezone)
             now = _dt.datetime.fromtimestamp(self.wall(), tz)
-            at = now.replace(hour=SIGNOUT_BACKSTOP_HOUR, minute=0,
-                             second=0, microsecond=0)
-            if now < at:
-                at = (at - _dt.timedelta(days=1))
-                at = _dt.datetime.combine(
-                    at.date(), _dt.time(SIGNOUT_BACKSTOP_HOUR), tzinfo=tz)
-            night = at.date() - _dt.timedelta(days=1)
-            if sch._night_span(rule, night)[0] is None:
-                return None
             m = getattr(svc, "machine", None)
             cond = getattr(svc, "conductor", None)
             if self.show_live_refusal() or \
@@ -8725,9 +8755,23 @@ class Remote:
                     getattr(cond, "_look", None) == "HELD" or \
                     getattr(m, "running", 0):
                 return None
+            if m is not None and m.waiting():
+                return None
             if self.rig_busy(armed=True):
                 return None
-            return at.timestamp()
+            for back in range(SIGNOUT_BACKSTOP_DAYS):
+                day = now.date() - _dt.timedelta(days=back)
+                at = _dt.datetime.combine(
+                    day, _dt.time(SIGNOUT_BACKSTOP_HOUR), tzinfo=tz)
+                if at > now:
+                    continue
+                if sch._night_span(rule, day - _dt.timedelta(days=1))[0] \
+                        is not None:
+                    return at.timestamp()
+                own_end = sch._night_span(rule, day)[1]
+                if own_end is not None and own_end <= at:
+                    return at.timestamp()
+            return None
         except Exception:                        # noqa: BLE001
             return None
 
@@ -11498,7 +11542,9 @@ class Remote:
                "me": self.whoami(ctx), "version": self.version_line()}
         svc = self.schedule
         if svc is None:
-            out["schedule"] = {"attached": False}
+            out["schedule"] = {
+                "attached": False,
+                "end_of_night": self.end_of_night_offered(ctx, False)}
         else:
             try:
                 st = svc.state_view(journal=8)
