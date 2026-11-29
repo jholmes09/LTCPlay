@@ -6,6 +6,8 @@ const fs = require("fs");
 const path = require("path");
 const REPO = process.env.LTC_REPO || path.join(__dirname, "..", "..");
 
+const PRESETS = [{id: "low", name: "LOW", haze: 25, fan: 50}, {id: "med", name: "MED", haze: 50, fan: 75}, {id: "high", name: "HIGH", haze: 100, fan: 100}];
+function presetOf(rig, h) { if (rig.noPresets) return undefined; const p = PRESETS.find((x) => x.haze === h.haze && x.fan === h.fan); return p ? p.id : null; }
 function makeRig(o) {
   o = Object.assign({groups: 4, machines: 3, hazers: 2, lasers: 3, long: false, users: false}, o || {});
   const pad = (s) => (o.long ? s + " the very long name of forty chars".slice(0, 40 - s.length - 1) : s);
@@ -68,7 +70,7 @@ function statusOf(rig) {
     alerts: rig.alerts, alert_hold: {held: false}, preroll: Object.assign({}, rig.preroll, {age_s: rig.prerollAt ? (now - rig.prerollAt) / 1000 : null}),
   };
   if (rig.hazers.length) {
-    st.hazers = {available: true, down: rig.hazersDown, hazers: rig.hazers.map((h) => ({name: h.name, armed: h.armed, state: h.armed ? "standby" : "disarmed", haze_pct: h.haze, fan_pct: h.fan}))};
+    st.hazers = {available: true, down: rig.hazersDown, hazers: rig.hazers.map((h) => ({name: h.name, armed: h.armed, state: h.armed ? "standby" : "disarmed", haze_pct: h.haze, fan_pct: h.fan, preset: presetOf(rig, h)})), presets: rig.noPresets ? [] : PRESETS.map((x) => ({id: x.id, name: x.name, haze: x.haze, fan: x.fan}))};
     const on = Object.keys(rig.hzTest);
     st.hazer_test = {available: true, hazers: rig.hazers.map((h) => ({name: h.name, on: !!rig.hzTest[h.name], state: rig.hzTest[h.name] ? "on" : "off", left_s: rig.hzTest[h.name] ? Math.max(0, Math.round((rig.hzTest[h.name] - now) / 1000)) : 0})), on: on.length > 0, beat_s: 2, max_s: 60};
   }
@@ -145,7 +147,7 @@ function start(rig, port) {
           if (b.on) rig.locked.add(b.id); else { if (b.confirmed !== true) return send(409, {error: "Unlocking needs a confirm."}); rig.locked.delete(b.id); } return ok(); }
         case "hazer": { const h = rig.hazers.find((x) => x.name === b.hazer); h.armed = b.on === true; return ok(); }
         case "hazers-arm-all": rig.hazers.forEach((h) => (h.armed = true)); return ok({armed: rig.hazers.map((h) => h.name), not_armed: []});
-        case "hazer-level": rig.hazers.forEach((h) => { if (b.hazer === "all" || b.hazer === h.name) { if (b.haze != null) h.haze = b.haze; if (b.fan != null) h.fan = b.fan; } }); return ok();
+        case "hazer-level": rig.hazers.forEach((h) => { if (b.hazer === "all" || b.hazer === h.name) { const pr = b.preset != null ? PRESETS.find((x) => x.id === b.preset) : null; if (pr) { h.haze = pr.haze; h.fan = pr.fan; } if (b.haze != null) h.haze = b.haze; if (b.fan != null) h.fan = b.fan; } }); return ok();
         case "hazer-test": if (b.on === true) { (b.hazers === "all" ? rig.hazers.map((h) => h.name) : b.hazers).forEach((n) => (rig.hzTest[n] = Date.now() + 60000)); return ok(); }
           if (b.beat) return ok(); if (b.hazers) b.hazers.forEach((n) => delete rig.hzTest[n]); else rig.hzTest = {}; return ok();
         case "laser-test": { const set = b.all ? rig.lasers : rig.lasers.filter((l) => l.id === b.laser);

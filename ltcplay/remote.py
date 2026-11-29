@@ -306,6 +306,7 @@ GROUP_DISARM_STEP_S = 0.02
 # purge_off_before_start; #266 with #269, 2026-11-14): longer than the
 # Stream Deck's PURGE_STALE_GRACE_S (1 s) plus a status and the settle.
 PURGE_START_CONFIRM_S = 1.5
+_START_WAIT_LOCK = threading.Lock()   # Remote._start_wait_groups
 PURGE_STILL_ARMED = ("A purge group is still armed: press Clear, then try "
                      "again.")
 SCREEN_HOLD_S = 1.0    # beat-evidenced hold before the deck may fire
@@ -892,6 +893,42 @@ def check_show_address(text):
     return str(ip)
 
 
+# Hazer presets (Jeff, 2026-11-29: "High/Med/Low presets so it jumps to
+# pre-determined settings rather than being a specific number that we
+# click up and down", on the phone and the rack screen). One press sets a
+# hazer's Haze and Fan together. The numbers are this file's
+# "hazer_presets" (percent), these when it says nothing.
+HAZER_PRESET_IDS = ("low", "med", "high")
+HAZER_PRESET_NAMES = {"low": "LOW", "med": "MED", "high": "HIGH"}
+# Haze 30, 65 and 100 are Jeff's (2026-11-29); the Fan numbers are
+# placeholders until he gives his.
+HAZER_PRESETS_DEFAULT = {"low": {"haze": 30, "fan": 50},
+                         "med": {"haze": 65, "fan": 75},
+                         "high": {"haze": 100, "fan": 100}}
+
+
+def check_hazer_presets(v, path):
+    """ "hazer_presets" as it must be: low, med and high, each a Haze from
+    1 to 100 and a Fan from 0 to 100, whole percent. Else ValueError."""
+    if not isinstance(v, dict) or sorted(v) != sorted(HAZER_PRESET_IDS):
+        raise ValueError(f"{path}: hazer_presets must have exactly low, "
+                         f"med and high.")
+    out = {}
+    for k in HAZER_PRESET_IDS:
+        d = v[k]
+        if not isinstance(d, dict) or sorted(d) != ["fan", "haze"]:
+            raise ValueError(f"{path}: hazer_presets {k} must have a haze "
+                             f"and a fan.")
+        for f, lo in (("haze", 1), ("fan", 0)):
+            n = d[f]
+            if isinstance(n, bool) or not isinstance(n, int) or \
+                    not lo <= n <= 100:
+                raise ValueError(f"{path}: hazer_presets {k} {f} must be a "
+                                 f"whole number from {lo} to 100.")
+        out[k] = {"haze": d["haze"], "fan": d["fan"]}
+    return out
+
+
 def load_settings(folder=None):
     """{"show_network_address": str or None, "flamesafe_config": str or
     None}. A missing file is all None; a broken one raises ValueError."""
@@ -921,6 +958,8 @@ def load_settings(folder=None):
            "purge_timed_max_s": TIMED_MAX_DEFAULT_S,
            "purge_timed_s": TIMED_DEFAULT_S,
            "pump_max_s": PUMP_MAX_DEFAULT_S,
+           "hazer_presets": {k: dict(d) for k, d in
+                             HAZER_PRESETS_DEFAULT.items()},
            "path": path}
     if not os.path.exists(path):
         return out
@@ -946,6 +985,11 @@ def settings_from_doc(doc, path, out=None):
                "purge_timed_s": TIMED_DEFAULT_S,
                "pump_max_s": PUMP_MAX_DEFAULT_S,
                "path": path}
+    out.setdefault("hazer_presets",
+                   {k: dict(d) for k, d in HAZER_PRESETS_DEFAULT.items()})
+    if isinstance(doc, dict) and "hazer_presets" in doc:
+        out["hazer_presets"] = check_hazer_presets(doc["hazer_presets"],
+                                                   path)
     if not isinstance(doc, dict):
         raise ValueError(f"{path} is not a settings object.")
     if doc.get("show_network_address"):
@@ -7742,8 +7786,19 @@ class Remote:
                           f"{device} was refused. {why}")
             return 403, {"error": why}
         if name == "hazer-level":
-            ok, text = hz.set_levels(hname, body.get("haze"),
-                                     body.get("fan"), who=who, screen=device)
+            haze, fan = body.get("haze"), body.get("fan")
+            if "preset" in body:
+                # A preset is the engine's own pair of numbers, never the
+                # page's: Haze and Fan together.
+                pre = self.hazer_presets().get(body.get("preset")) \
+                    if isinstance(body.get("preset"), str) else None
+                if pre is None:
+                    return 400, {"error": "That is not a hazer preset "
+                                          "(low, med or high). Nothing "
+                                          "was changed."}
+                haze, fan = pre["haze"], pre["fan"]
+            ok, text = hz.set_levels(hname, haze, fan, who=who,
+                                     screen=device)
             if not ok:
                 return 400, {"error": text}
             return 200, {"ok": True, "text": text}
@@ -8702,6 +8757,15 @@ class Remote:
         return 200, {"ok": True, "text": text, "entry": entry,
                      "warning": warn}
 
+    def hazer_presets(self):
+        """The hazer presets, {"low" | "med" | "high": {"haze", "fan"}} in
+        percent: the settings file's, or the defaults when it cannot be
+        read. Never raises."""
+        try:
+            return dict(load_settings(self.folder)["hazer_presets"])
+        except Exception:                        # noqa: BLE001
+            return {k: dict(d) for k, d in HAZER_PRESETS_DEFAULT.items()}
+
     def hazers_view(self, fl):
         """The status's "hazers": hazers.Hazers.view, and the display only
         "hazers" alert while flamesafe's list and this engine's differ.
@@ -8714,6 +8778,20 @@ class Remote:
         except Exception as e:                   # noqa: BLE001
             return {"available": False, "hazers": [],
                     "down": f"{type(e).__name__}: {e}"}
+        try:
+            # The presets and which one each hazer is on now (its Haze and
+            # Fan both equal to a preset's), for the pages' three buttons.
+            pre = self.hazer_presets()
+            v["presets"] = [{"id": k, "name": HAZER_PRESET_NAMES[k],
+                             "haze": pre[k]["haze"], "fan": pre[k]["fan"]}
+                            for k in HAZER_PRESET_IDS]
+            for h in v.get("hazers") or []:
+                h["preset"] = next(
+                    (k for k in HAZER_PRESET_IDS
+                     if h.get("haze_pct") == pre[k]["haze"] and
+                     h.get("fan_pct") == pre[k]["fan"]), None)
+        except Exception:                        # noqa: BLE001
+            v["presets"] = []
         try:
             mine = sorted((n, list(sl)) for n, sl in hz.slots().items())
             theirs = hz.flamesafe_list(fl)
@@ -8920,19 +8998,23 @@ class Remote:
             names = sorted(m.purge.purge_groups()) if m is not None else []
         except Exception:                        # noqa: BLE001
             names = []
+        cleaned = sorted(getattr(self, "_start_wait_groups", ()) or ())
+        whose = "purge's groups" if names or not cleaned else \
+            "wave flamer cleaning's group"
+        names = sorted(set(names) | set(cleaned))
         why = self.purge_off_before_start(label, "", "engine")
         if why:
             try:
                 self.alerts.raise_(
                     "flames", f"{label}: flamesafe did not confirm the "
-                              f"purge's groups ({', '.join(names)}) off "
+                              f"{whose} ({', '.join(names)}) off "
                               f"before the show started; it started "
                               f"anyway. Check those flame groups now.")
             except Exception:                    # noqa: BLE001
                 pass
         return said
 
-    def purge_off_before_start(self, what, who="", screen="", seq0=None):
+    def purge_off_before_start(self, what, who="", screen="", seq0=None):  # noqa: C901
         """"" once every group the purge asked to arm (morning.Purge.
         purge_groups) is confirmed off, within PURGE_START_CONFIRM_S: by
         flamesafe (disarmed and not wanted, in a fresh status received
@@ -8967,6 +9049,16 @@ class Remote:
             groups = purge.purge_groups() if purge is not None else set()
         except Exception:                        # noqa: BLE001
             groups = set()
+        # The wave flamer cleaning a show start ended (tests_off_for_show)
+        # armed its group by a hold, not through the purge: it is waited
+        # for the same way, by flamesafe only (the Stream Deck's read of
+        # a cleared purge says nothing about it). Its name is kept until
+        # flamesafe reports it off, so a second press after a refusal
+        # waits again (second cold review of #328, P1), whichever press
+        # ended the cleaning.
+        with _START_WAIT_LOCK:
+            extra = set(getattr(self, "_start_wait_groups", ()) or ())
+        groups = set(groups) | extra
         if not groups:
             return ""
         fs = self.flame_status
@@ -8991,9 +9083,14 @@ class Remote:
                     if all((by.get(n) or {}).get("armed") == "disarmed" and
                            not (by.get(n) or {}).get("wanted")
                            for n in groups):
-                        purge.purge_groups_forget(groups)
+                        if purge is not None:
+                            purge.purge_groups_forget(groups)
+                        with _START_WAIT_LOCK:
+                            self._start_wait_groups = set(getattr(
+                                self, "_start_wait_groups", ())) - extra
                         return ""
-                if stale and getattr(self, "_deck_reads", 0) - reads0 >= 2:
+                if stale and not extra and \
+                        getattr(self, "_deck_reads", 0) - reads0 >= 2:
                     purge.purge_groups_forget(groups)
                     try:
                         self._journal(
@@ -9018,6 +9115,12 @@ class Remote:
         if halted():
             return refuse(stopped)
         names = ", ".join(sorted(groups))
+        if extra:
+            return refuse(f"The wave flamer cleaning was stopped, but "
+                          f"flamesafe has not reported {names} off. Disarm "
+                          f"the flame groups, then try again: the start "
+                          f"goes once flamesafe reports them off. The show "
+                          f"stays held.")
         if stale:
             return refuse(f"flamesafe is not answering and the Stream Deck "
                           f"is not reading this engine, so nothing can "
@@ -9076,6 +9179,27 @@ class Remote:
                 ended.append("the laser tests")
         except Exception:                        # noqa: BLE001
             pass
+        # The wave flamer cleaning (Jeff, 2026-11-29: it may run with show
+        # control on, so a show start ends it here): its Abort path, which
+        # never waits (the frame dropped at once, the stop and its disarm
+        # on a thread of their own).
+        cl = getattr(self, "cleaning", None)
+        try:
+            cl_on = cl is not None and bool(cl.active())
+        except Exception:                        # noqa: BLE001
+            cl_on = True
+        if cl_on:
+            # Its group is waited for like the purge's before the show
+            # goes (purge_off_before_start; cold review of #328, P1-1).
+            try:
+                name = cl.end_for_show(why)
+                if name:
+                    with _START_WAIT_LOCK:
+                        self._start_wait_groups = set(getattr(
+                            self, "_start_wait_groups", ())) | {name}
+                ended.append("the wave flamer cleaning")
+            except Exception:                    # noqa: BLE001
+                pass
         if not ended:
             return ""
         text = (f"Tests turned off for {what}: "
@@ -9432,8 +9556,9 @@ class Remote:
 
     def timed_purge_blockers(self, t):
         """morning.Purge's engine checks for a timed purge, at its start
-        (`t` None) and on every send while it runs: Stop under way, Run
-        pressed or starting, the flame link not sending or alarmed, and
+        (`t` None) and on every send while it runs: Stop under way, a
+        show playing or starting (never show control merely being on),
+        the flame link not sending or alarmed, and
         (running) the starter's sign-in gone. "" or why. A show live is
         the Morning page's own check (show_live_refusal). Plain reads;
         fails closed."""
@@ -9446,22 +9571,32 @@ class Remote:
                 return "Stop is under way."
             if self.start_underway():
                 return "a show is starting (Resume or Start now is under way)."
-            # On Hold show control stays on in a real night; it does not
-            # refuse the timed purge then (Jeff, 2026-11-14).
-            held = self._on_hold_for_tests()
-            if not held and getattr(getattr(self.control, "session", None),
-                                    "running", False):
-                return ("Show control is on (a show file is running), so "
-                        "the show file owns the flame channels; turn show "
-                        "control off first (End rehearsal in a rehearsal).")
+            # Show control being on refuses nothing (Jeff, 2026-11-29:
+            # "Everything that can be tested or purged needs to work when
+            # show control is on. The only refusal is if a show is
+            # actually running"): only a show playing does. That is the
+            # scheduled show (SHOW), the show clock playing a cue, a show
+            # file starting, and a running show file that cannot say
+            # whether it plays (it follows incoming timecode: _ht_clock).
+            if getattr(getattr(svc, "machine", None), "state", None) == \
+                    "SHOW":
+                return ("A show is playing, and the show file owns the "
+                        "flame channels.")
+            clock = self._ht_clock()
+            if clock == "playing":
+                return ("A show is playing (the show clock is playing a "
+                        "cue), and the show file owns the flame channels.")
+            if clock == "unknown":
+                return ("Show control is on with a show file that follows "
+                        "incoming timecode, so a show can play at any "
+                        "moment; turn show control off first.")
             try:
-                cs = self.control.state() or {}
+                starting = (self.control.state() or {}).get("starting")
             except Exception:                    # noqa: BLE001
-                cs = {}
-            if cs.get("starting") or (cs.get("running") and not held):
-                return ("Show control is on (a show file is running), so "
-                        "the show file owns the flame channels; turn show "
-                        "control off first (End rehearsal in a rehearsal).")
+                return ("Show control's state could not be read, so the "
+                        "timed purge is refused.")
+            if starting:
+                return "A show file is starting; wait for it."
             m = self.morning
             link = m._link_get() if m is not None else None
             if link is not None:
