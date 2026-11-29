@@ -12149,9 +12149,29 @@ def build():
   '        if False:\n            return refuse(CUT)'),
 
  ("confirm purge: one group's Disarm does not end a purge waiting to arm",
-  'ltcplay/confirmpurge.py',
-  '        if self._mark() != r["cut"]:',
-  '        if False:'),
+  "ltcplay/confirmpurge.py",
+  "        if self._mark() != r[\"cut\"]:\n            # A Stop, a Hold or a Disarm since the Purge tap, of any",
+  "        if False:\n            # A Stop, a Hold or a Disarm since the Purge tap, of any"),
+
+ ("confirm purge: a group disarmed on the Stream Deck's own key is not a cut",
+  "ltcplay/remote.py",
+  "                self.offs += sum(1 for i, w in enumerate(was)",
+  "                self.offs += 0 * sum(1 for i, w in enumerate(was)"),
+
+ ("confirm purge: the show PC page's Stop does not void a Purge tap",
+  "ltcplay/web.py",
+  "        for name, args in ((\"purge_cut_now\", ()),\n                           (\"timed_purge_cut\", (reason, who, screen))):",
+  "        for name, args in ((\"timed_purge_cut\", (reason, who, screen)),):"),
+
+ ("confirm purge: an operator's Clear does not void a Purge tap",
+  "ltcplay/remote.py",
+  "        if name == \"purge-clear\":\n            # An operator's Clear voids",
+  "        if False:\n            # An operator's Clear voids"),
+
+ ("confirm purge: a cut inside the pass that starts the purge lets it run",
+  "ltcplay/confirmpurge.py",
+  "            if self._mark() != r[\"cut\"]:\n                # A cut that landed inside this very pass",
+  "            if False:\n                # A cut that landed inside this very pass"),
 
  ('confirm purge: a ticket is taken twice',
   'ltcplay/confirmpurge.py',

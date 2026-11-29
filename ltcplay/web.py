@@ -1152,6 +1152,24 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:                        # noqa: BLE001
             who, screen = "", "Rack screen"
         reason = f"{who or 'Someone'} pressed Stop on the {screen}"
+        # This Stop too voids a Purge tap waiting for its Confirm, ends a
+        # confirmed purge that has not fired, and cuts a timed purge that
+        # is firing, its selection with it (third review of #310, A-P0-1:
+        # it did none of them).
+        for name, args in (("purge_cut_now", ()),
+                           ("timed_purge_cut", (reason, who, screen))):
+            fn = getattr(rm, name, None)
+            if fn is not None:
+                try:
+                    fn(*args)
+                except Exception:                # noqa: BLE001
+                    pass
+        try:
+            purge = getattr(getattr(rm, "morning", None), "purge", None)
+            if purge is not None:
+                purge.clear(reason)
+        except Exception:                        # noqa: BLE001
+            pass
         for name in ("live_flame_cut",):
             fn = getattr(rm, name, None)
             if fn is not None:

@@ -283,6 +283,13 @@ class ConfirmPurge:
                 self._end(run, "refused", why, now, clear=True)
                 self._publish()
                 return 409, {"error": why}
+            if self._mark() != run["cut"]:
+                # A Stop, a Hold or a Disarm landed while this Confirm
+                # was being checked: ended here, before the Stream Deck
+                # has a beat to act on the selection (third review, A-P2-2).
+                self._end(run, "stopped", CUT, now, clear=True)
+                self._publish()
+                return 409, {"error": CUT}
             self._publish()
         self._note(who, screen, "confirmed",
                    f"{who} confirmed a timed purge on the {screen}: "
@@ -390,6 +397,11 @@ class ConfirmPurge:
             r["state"] = "firing"
             r["end_by"] = now + r["seconds"] + END_SLACK_S
             r["text"] = str(out.get("text") or "")
+            if self._mark() != r["cut"]:
+                # A cut that landed inside this very pass, after its check
+                # and before the start: the purge is stopped at once
+                # (third review, A-P2-1).
+                self._end(r, "stopped", CUT, now, clear=True, stop=True)
 
     def _firing(self, r, now):
         if self._running():

@@ -1768,6 +1768,7 @@ class FlameStatus:
 
     def __init__(self, ip, port, key, names=(), clock=time.monotonic):
         self.ip, self.port, self.key = ip, port, key
+        self.offs = 0     # groups seen going from armed to not
         self.names = list(names)
         self.clock = clock
         self.last = None
@@ -1807,6 +1808,19 @@ class FlameStatus:
     def note(self, data):
         obj = decode_status(data, self.key)
         if obj is not None:
+            # A group flamesafe reported armed and now does not: counted
+            # (never sent anywhere), so a disarm on the Stream Deck's own
+            # key, which this engine is not told of, is still a cut to
+            # the confirmed purge (Remote.purge_cut_mark).
+            try:
+                was = [str(g.get("armed", "")) == "armed"
+                       for g in (self.last or {}).get("groups") or []]
+                now = [str(g.get("armed", "")) == "armed"
+                       for g in obj.get("groups") or []]
+                self.offs += sum(1 for i, w in enumerate(was)
+                                 if w and not (i < len(now) and now[i]))
+            except Exception:                    # noqa: BLE001
+                self.offs += 1
             self.last, self.last_at = obj, self.clock()
 
     def stop(self):
@@ -4439,6 +4453,7 @@ class Remote:
                     held = True
                     why = (f"{who or 'someone'} held the schedule for an "
                            f"announcement on the {screen}")
+                    self.purge_cut_now()
                     self.timed_purge_cut(why, who, screen)
                     self.live_flame_cut(why, who, screen)
                     self._lasers_disarm_now(who, screen, "announcement")
@@ -6422,7 +6437,22 @@ class Remote:
         with self._arm_lock:
             cuts = tuple(sorted((str(k), v[0])
                                 for k, v in self._arm_cut.items()))
-        return (getattr(self, "_halt_seq", 0), cuts)
+        # And the presses that are none of those here: the show PC page's
+        # own Stop, an announcement's Hold, an operator's Clear
+        # (purge_cut_now), and a group that went from armed to not at
+        # flamesafe (a disarm on the Stream Deck's own key).
+        return (getattr(self, "_halt_seq", 0), cuts,
+                getattr(self, "_purge_cuts", 0),
+                getattr(self.flame_status, "offs", 0))
+
+    def purge_cut_now(self):
+        """A press that must void a pending Purge tap and end a confirmed
+        purge that has not fired, and is not a Stop, Hold or Disarm of
+        this module's own. Never raises."""
+        try:
+            self._purge_cuts = getattr(self, "_purge_cuts", 0) + 1
+        except Exception:                        # noqa: BLE001
+            pass
 
     def _confirm_purge_actor(self, body, ctx):
         who, device = ctx.device, ctx.screen
@@ -8624,6 +8654,10 @@ class Remote:
                                   "set up in this engine."}
         who, screen, _surface = self._actor(ctx, body)
         device = ctx.device
+        if name == "purge-clear":
+            # An operator's Clear voids a Purge tap still waiting for its
+            # Confirm (third review, A-P1-2).
+            self.purge_cut_now()
         if name == "purge-stop":
             # A tap-and-confirm purge (confirmpurge.py) has no finger to
             # lift: Stop purge, from any screen, ends it at any step,
@@ -8643,7 +8677,7 @@ class Remote:
                            + (": the purge is still running" if _on else "")
                            + (f": still selected: {', '.join(_left)}"
                               if _left else "")
-                           + ". Press Disarm all flame groups.")
+                           + ". Press Stop.")
                     return 500, {"ok": False, "error": why, "text": why}
                 return 200, {"ok": True, "text": "Purge stopped. Nothing "
                                                  "more is fired, and the "
