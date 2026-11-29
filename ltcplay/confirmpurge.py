@@ -49,6 +49,7 @@ finger to lift (the cold review of #310, P0).
 
 Pure logic with injected handlers and clocks.
 """
+import copy
 import hmac
 import secrets
 import threading
@@ -90,6 +91,7 @@ NOT_SELECTED = ("Not every machine could be selected for the purge, so "
 STATES = ("arming", "holding", "firing", "done", "refused", "timeout",
           "stopped")
 LIVE = ("arming", "holding", "firing")
+WINDOW = "confirm-purge"
 
 
 class ConfirmPurge:
@@ -250,7 +252,15 @@ class ConfirmPurge:
             if self._run is not None and self._run["state"] in LIVE:
                 return refuse(BUSY)
             self._ids += 1
-            run = {"id": self._ids, "cut": t["cut"], "ctx": ctx, "token": token, "who": who,
+            # The watcher's steps go in the phone's name but as a window
+            # of their own: its start hold's beats never count against
+            # the page's own hold (morning.Purge._timed_dead), which
+            # would refuse every later hold from that page until a
+            # reload (second review of #310, P2-1).
+            ctx = copy.copy(ctx)
+            ctx.window = WINDOW
+            run = {"id": self._ids, "cut": t["cut"], "ctx": ctx,
+                   "token": token, "who": who,
                    "screen": screen, "ids": list(t["ids"]),
                    "label": t["label"], "seconds": secs, "state": "arming",
                    "text": "", "start": now, "ended": None,
@@ -273,6 +283,13 @@ class ConfirmPurge:
                 self._end(run, "refused", why, now, clear=True)
                 self._publish()
                 return 409, {"error": why}
+            if self._mark() != run["cut"]:
+                # A Stop, a Hold or a Disarm landed while this Confirm
+                # was being checked: ended here, before the Stream Deck
+                # has a beat to act on the selection (third review, A-P2-2).
+                self._end(run, "stopped", CUT, now, clear=True)
+                self._publish()
+                return 409, {"error": CUT}
             self._publish()
         self._note(who, screen, "confirmed",
                    f"{who} confirmed a timed purge on the {screen}: "
@@ -380,6 +397,11 @@ class ConfirmPurge:
             r["state"] = "firing"
             r["end_by"] = now + r["seconds"] + END_SLACK_S
             r["text"] = str(out.get("text") or "")
+            if self._mark() != r["cut"]:
+                # A cut that landed inside this very pass, after its check
+                # and before the start: the purge is stopped at once
+                # (third review, A-P2-1).
+                self._end(r, "stopped", CUT, now, clear=True, stop=True)
 
     def _firing(self, r, now):
         if self._running():

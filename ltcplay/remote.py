@@ -1812,6 +1812,7 @@ class FlameStatus:
 
     def __init__(self, ip, port, key, names=(), clock=time.monotonic):
         self.ip, self.port, self.key = ip, port, key
+        self.offs = 0     # groups seen going from armed to not
         self.names = list(names)
         self.clock = clock
         self.last = None
@@ -1851,6 +1852,19 @@ class FlameStatus:
     def note(self, data):
         obj = decode_status(data, self.key)
         if obj is not None:
+            # A group flamesafe reported armed and now does not: counted
+            # (never sent anywhere), so a disarm on the Stream Deck's own
+            # key, which this engine is not told of, is still a cut to
+            # the confirmed purge (Remote.purge_cut_mark).
+            try:
+                was = [str(g.get("armed", "")) == "armed"
+                       for g in (self.last or {}).get("groups") or []]
+                now = [str(g.get("armed", "")) == "armed"
+                       for g in obj.get("groups") or []]
+                self.offs += sum(1 for i, w in enumerate(was)
+                                 if w and not (i < len(now) and now[i]))
+            except Exception:                    # noqa: BLE001
+                self.offs += 1
             self.last, self.last_at = obj, self.clock()
 
     def stop(self):
@@ -2330,6 +2344,7 @@ class Remote:
         self._confirm_arm_lock = threading.Lock()
         self._master_mode = None     # (clock, mode): read once a second
         self._master_lock = threading.RLock()
+        self._master_last = None     # the last mode read, whatever its age
         # confirmpurge.ConfirmPurge, built on the first Purge tap.
         self.confirm_purge = None
         self.confirm_purge_threaded = True
@@ -4489,6 +4504,7 @@ class Remote:
                     held = True
                     why = (f"{who or 'someone'} held the schedule for an "
                            f"announcement on the {screen}")
+                    self.purge_cut_now()
                     self.timed_purge_cut(why, who, screen)
                     self.live_flame_cut(why, who, screen)
                     self._lasers_disarm_now(who, screen, "announcement")
@@ -6287,9 +6303,18 @@ class Remote:
     def master_mode(self):
         """What the master DISARM does besides the flames: the three
         switches, read at most once a second. Missing or unreadable: hazers
-        and lasers on, Stop off. Never raises."""
-        with self._master_lock:
-            now = self.clock()
+        and lasers on, Stop off. Never raises, and never waits on a save
+        or another read under way (a slow disk): then the last value
+        read, or hazers and lasers on (third review, B-P1-2)."""
+        c = self._master_mode
+        now = self.clock()
+        if c is not None and 0 <= now - c[0] < 1.0:
+            return dict(c[1])
+        if not self._master_lock.acquire(timeout=0.05):
+            c = self._master_mode or self._master_last
+            return dict(c[1]) if c is not None else \
+                dict(PHONE_MASTER_DEFAULT)
+        try:
             c = self._master_mode
             if c is not None and 0 <= now - c[0] < 1.0:
                 return dict(c[1])
@@ -6298,8 +6323,10 @@ class Remote:
                                     ["phone_master_disarm"])
             except Exception:                        # noqa: BLE001
                 v = dict(PHONE_MASTER_DEFAULT)
-            self._master_mode = (now, v)
+            self._master_mode = self._master_last = (now, v)
             return dict(v)
+        finally:
+            self._master_lock.release()
 
     def master_disarm(self, body, ctx):
         """Every step of the master DISARM, each through its own route
@@ -6340,11 +6367,11 @@ class Remote:
         if mode["lasers"]:
             step("laser-arm", {"all": True, "on": False}, "Lasers")
         if mode["stop"]:
-            age = body.get("age_ms")
-            if isinstance(age, (int, float)) and not isinstance(age, bool) \
-                    and age > MASTER_STOP_FRESH_S * 1000:
-                skipped.append(f"Stop: this press took {int(age // 1000)} "
-                               f"s to arrive, so the show was not stopped. "
+            age = self._press_age_s(body)
+            if age > MASTER_STOP_FRESH_S:
+                skipped.append(f"Stop: this press took "
+                               f"{'over 999' if age > 999 else int(age)} s "
+                               f"to arrive, so the show was not stopped. "
                                f"Press Stop.")
             else:
                 step("stop", {}, "Stop")
@@ -6374,6 +6401,27 @@ class Remote:
             pass
         return 200, {"ok": True, "mode": mode, "done": done,
                      "skipped": skipped, "text": text}
+
+    def _press_age_s(self, body):
+        """How old a press is when it arrives, in seconds: the larger of
+        what the page says (age_ms, counted from the tap; a phone asleep
+        stops counting) and how long ago the status it was pressed on was
+        served (seen, this engine's own clock, so time in flight counts
+        too). Anything that is not a plain number is 0: a press that
+        says nothing is fresh. Never raises."""
+        best = 0.0
+        try:
+            a = body.get("age_ms")
+            if isinstance(a, (int, float)) and not isinstance(a, bool) \
+                    and math.isfinite(a) and a > 0:
+                best = a / 1000.0
+            sn = body.get("seen")
+            if isinstance(sn, (int, float)) and not isinstance(sn, bool) \
+                    and math.isfinite(sn) and sn > 0:
+                best = max(best, self.wall() - sn / 1000.0)
+        except Exception:                            # noqa: BLE001
+            pass
+        return best
 
     def master_mode_locked(self):
         """Why the master DISARM's meaning may not be changed right now,
@@ -6427,21 +6475,54 @@ class Remote:
             self._master_mode = None
             old = self.master_mode()
             new = dict(old, **want)
+            def now_reads():
+                # What the file holds after a save that raised (it can
+                # raise after writing): read again, never assumed.
+                self._master_mode = None
+                try:
+                    return master_switches(load_settings(self.folder)
+                                           ["phone_master_disarm"])
+                except Exception:                    # noqa: BLE001
+                    return dict(PHONE_MASTER_DEFAULT)
+
+            def said(mode):
+                return ", ".join(["flames"] + [
+                    k for k in ("hazers", "lasers", "stop") if mode[k]])
             try:
                 save_settings(self.folder, phone_master_disarm=new)
             except (ValueError, OSError) as e:
-                self._master_mode = None
-                return 409, {"error": f"Not changed: {e}"}
-            self._master_mode = (self.clock(), dict(new))
+                got = now_reads()
+                if got == old:
+                    return 409, {"error": f"Not changed: {e}",
+                                 "mode": got}
+                why = (f"The master DISARM could not be saved cleanly "
+                       f"({e}). It now does: {said(got)}.")
+                self._journal(who, screen, "master disarm mode", "fault",
+                              why, fault=True)
+                return 500, {"ok": False, "error": why, "mode": got}
+            self._master_mode = self._master_last = (self.clock(),
+                                                     dict(new))
             # Something armed while it was being saved: put it back.
             why = self.master_mode_locked()
             if why:
                 try:
                     save_settings(self.folder, phone_master_disarm=old)
-                    self._master_mode = (self.clock(), dict(old))
+                    self._master_mode = self._master_last = (
+                        self.clock(), dict(old))
                     return 409, {"error": f"{why} {locked}"}
-                except (ValueError, OSError):
-                    self._master_mode = None
+                except (ValueError, OSError) as e:
+                    got = now_reads()
+                    if got == old:
+                        return 409, {"error": f"{why} {locked}"}
+                    # Not put back: said as the fault it is, never as a
+                    # plain change (third review, B-P1-1).
+                    bad = (f"{why} The master DISARM was changed while "
+                           f"that happened and could NOT be put back "
+                           f"({e}). It now does: {said(got)}. Check it "
+                           f"before relying on it.")
+                    self._journal(who, screen, "master disarm mode",
+                                  "fault", bad, fault=True)
+                    return 500, {"ok": False, "error": bad, "mode": got}
         on = ["flames"] + [k for k in ("hazers", "lasers", "stop") if new[k]]
         text = (f"{who} set the phone page's master DISARM on the {screen}: "
                 f"{', '.join(on)}.")
@@ -6490,6 +6571,24 @@ class Remote:
             if m.lockout.is_locked("machine", x):
                 return (f"{mach.name} is locked out. Unlock it, or leave "
                         f"it out. Nothing was changed."), None
+        # This screen's last tap on a machine (a purge just ended or
+        # stopped counts) starts the purge's own 2 s double tap window:
+        # said here, in its own words, before a ticket is given (second
+        # review of #310, P2-2).
+        try:
+            now = m.purge._clock()
+            wait = max((morning_mod.TAP_IGNORE_S - (now - t)
+                        for x in ids
+                        for t in [m.purge._taps.get((ctx.device, x))]
+                        if t is not None and
+                        0 <= now - t < morning_mod.TAP_IGNORE_S),
+                       default=0.0)
+        except Exception:                            # noqa: BLE001
+            wait = 0.0
+        if wait > 0:
+            return (f"A purge on this screen ended under "
+                    f"{morning_mod.TAP_IGNORE_S:g} s ago. Wait a moment, "
+                    f"then tap Purge again. Nothing was changed."), None
             never = m.cfg.purge_refusal(mach)
             if never:
                 return f"{mach.name}: {never}", None
@@ -6587,8 +6686,15 @@ class Remote:
                 # check, so it is asked here on every pass.
                 if not self.users_active():
                     return True
+                # session_check never waits on the users' lock (a
+                # password hash runs under it): Stop purge waits on this
+                # watcher's lock, so the watcher waits on nothing. Busy:
+                # asked again on the next pass, 0.1 s on.
                 token = getattr(ctx, "token", "")
-                s = self.users.session(token) if token else None
+                how, s = self.users.session_check(token) if token \
+                    else ("gone", None)
+                if how in ("busy", "off"):
+                    return True
                 return s is not None and \
                     self.users.may(s.get("role"), "arm") is True
             with self._confirm_arm_lock:
@@ -6612,7 +6718,22 @@ class Remote:
         with self._arm_lock:
             cuts = tuple(sorted((str(k), v[0])
                                 for k, v in self._arm_cut.items()))
-        return (getattr(self, "_halt_seq", 0), cuts)
+        # And the presses that are none of those here: the show PC page's
+        # own Stop, an announcement's Hold, an operator's Clear
+        # (purge_cut_now), and a group that went from armed to not at
+        # flamesafe (a disarm on the Stream Deck's own key).
+        return (getattr(self, "_halt_seq", 0), cuts,
+                getattr(self, "_purge_cuts", 0),
+                getattr(self.flame_status, "offs", 0))
+
+    def purge_cut_now(self):
+        """A press that must void a pending Purge tap and end a confirmed
+        purge that has not fired, and is not a Stop, Hold or Disarm of
+        this module's own. Never raises."""
+        try:
+            self._purge_cuts = getattr(self, "_purge_cuts", 0) + 1
+        except Exception:                        # noqa: BLE001
+            pass
 
     def _confirm_purge_actor(self, body, ctx):
         who, device = ctx.device, ctx.screen
@@ -8814,6 +8935,10 @@ class Remote:
                                   "set up in this engine."}
         who, screen, _surface = self._actor(ctx, body)
         device = ctx.device
+        if name == "purge-clear":
+            # An operator's Clear voids a Purge tap still waiting for its
+            # Confirm (third review, A-P1-2).
+            self.purge_cut_now()
         if name == "purge-stop":
             # A tap-and-confirm purge (confirmpurge.py) has no finger to
             # lift: Stop purge, from any screen, ends it at any step,
@@ -8833,7 +8958,7 @@ class Remote:
                            + (": the purge is still running" if _on else "")
                            + (f": still selected: {', '.join(_left)}"
                               if _left else "")
-                           + ". Press Disarm all flame groups.")
+                           + ". Press Stop.")
                     return 500, {"ok": False, "error": why, "text": why}
                 return 200, {"ok": True, "text": "Purge stopped. Nothing "
                                                  "more is fired, and the "

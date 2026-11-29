@@ -83902,7 +83902,68 @@ def test_phone_master_disarm():
         R.ask("POST", "/api/remote/master-disarm",
               {"seen": R.seen(), "age_ms": 3000})
         check("stop" in sent, f"a fresh press does Stop: {sent}")
+        # Time in flight counts too: the status it was pressed on was
+        # served a minute ago (the page's own count stops while a phone
+        # sleeps). And an age that is no number is a fresh press, never
+        # an error.
+        del sent[:]
+        st, _h, out = R.ask("POST", "/api/remote/master-disarm",
+                            {"seen": R.seen() - 60000, "age_ms": 0})
+        check(st == 200 and "stop" not in sent and out.get("skipped"),
+              f"pressed on a status a minute old: disarms, no Stop: {st} "
+              f"{sent} {out}")
+        for odd in (float("inf"), "soon", None, -5, True):
+            del sent[:]
+            st, _h, out = R.ask("POST", "/api/remote/master-disarm",
+                                {"seen": R.seen(), "age_ms": odd})
+            check(st in (200, 500) and "stop" in sent and
+                  not out.get("skipped"),
+                  f"an age of {odd!r} is a fresh press and no error: {st} "
+                  f"{sent} {out}")
         R.remote.post = post0
+        # A press and a status poll never wait on a save under way.
+        import threading as _th
+        got_, t0_ = [], time.monotonic()
+        with R.remote._master_lock:
+            R.remote._master_mode = None
+            th_ = _th.Thread(target=lambda: got_.append(
+                R.remote.master_mode()), daemon=True)
+            th_.start()
+            th_.join(2.0)
+        check(got_ and got_[0]["stop"] is True and
+              time.monotonic() - t0_ < 1.0,
+              f"with a save holding the lock the mode is answered at once "
+              f"from the last one read: {got_}")
+        # Something armed while the change was saved, and the put back
+        # fails: said as the fault it is, never as a plain change.
+        real_save, real_lock = RM.save_settings, R.remote.master_mode_locked
+        calls = []
+
+        def save(folder, **kw):
+            calls.append(kw)
+            if len(calls) == 2:
+                raise OSError("the file is in use")
+            return real_save(folder, **kw)
+
+        def locked_():
+            return "A laser is armed." if calls else ""
+        RM.save_settings, R.remote.master_mode_locked = save, locked_
+        try:
+            st, _h, out = switch(lasers=False)
+        finally:
+            RM.save_settings = real_save
+            R.remote.master_mode_locked = real_lock
+        check(st == 500 and out.get("ok") is False and
+              "could NOT be put back" in out["error"] and
+              out["mode"]["lasers"] is False and
+              R.remote.master_mode()["lasers"] is False and
+              any(r.get("action") == "master disarm mode" and
+                  "could NOT be put back" in str(r.get("text"))
+                  for r in R.svc.journal),
+              f"a change that could not be put back is a fault, with what "
+              f"the button now does: {st} {out}")
+        _no_dashes(out["error"], "the put back failure")
+        check(switch(lasers=True)[0] == 200, "(set right again)")
         # With no users set up the role matrix lets every press through:
         # only the show PC itself may change what the button does.
         st, _h, out = R.ask("POST", "/api/remote/master-disarm-mode",
@@ -84159,6 +84220,64 @@ def test_confirm_purge_tap_then_confirm():
                   f"{st} {stp} {outp} {st2} {out2}")
             check(confirm(tk)[2].get("error") == CP.NO_TICKET,
                   "and its ticket is spent")
+        # The same for the presses that are none of those in the engine:
+        # the show PC page's own Stop, an operator's Clear, and a group
+        # disarmed on the Stream Deck's own key, which the engine only
+        # sees as flamesafe reporting it no longer armed (third review).
+        loop_ = ("127.0.0.1", 5000)
+        for what, press in (
+                ("the show PC page's Stop", lambda: R.ask(
+                    "POST", "/api/stop", {}, client=loop_)),
+                ("an operator's Clear", lambda: R.ask(
+                    "POST", "/api/remote/purge-clear", {"seen": R.seen()},
+                    client=loop_)),
+                ("a disarm on the Stream Deck's own key",
+                 lambda: front(False))):
+            step(2.5)
+            if "Stream Deck" in what:
+                front(True)
+                step(0.2)
+            st, _h, out = tap()
+            tk = out.get("ticket")
+            step(0.6)
+            press()
+            step(0.3)
+            st2, _h, out2 = confirm(tk)
+            front(True)
+            run(20)
+            front(False)
+            check(st == 200 and st2 == 409 and out2["error"] == CP.CUT and
+                  R.m.purge.selected == [] and
+                  len(link.frames) == n_frames,
+                  f"a Confirm after {what} selects and fires nothing: "
+                  f"{st} {out} {st2} {out2}")
+        # A cut that lands inside the very pass that starts the purge
+        # (after its check, before the start): the purge is stopped at
+        # once.
+        step(2.5)
+        st, _h, out = tap()
+        step(0.6)
+        st, _h, out = confirm(out["ticket"])
+        ask0 = cp()._ask
+
+        def ask_cut(name_, body_, ctx_):
+            code_, out_ = ask0(name_, body_, ctx_)
+            if name_ == "purge-timed" and out_.get("started") is True:
+                R.remote.purge_cut_now()
+            return code_, out_
+        cp()._ask = ask_cut
+        try:
+            front(True)
+            run(14)
+        finally:
+            cp()._ask = ask0
+        front(False)
+        check(st == 200 and state() == "stopped" and
+              cp().view()["run"]["text"] == CP.CUT and
+              not R.m.purge.timed_running() and R.m.purge.selected == [],
+              f"a cut inside the pass that starts the purge stops it at "
+              f"once: {cp().view()['run']}")
+        n_frames = len(link.frames)
         # One group's Disarm while its purge waits to arm ends the run:
         # nothing fires when the group reports armed after it (P1-1).
         step(2.5)
@@ -84191,6 +84310,22 @@ def test_confirm_purge_tap_then_confirm():
               f"a ticket is taken once: {st} {st2} {out2}")
         R.ask("POST", "/api/remote/purge-stop", {"seen": R.seen()})
         run(2)
+        # A Purge tap inside the purge's own 2 s double tap window is
+        # refused at the tap, in its own words (second review, P2-2).
+        st, _h, out = tap()
+        check(st == 409 and "Wait a moment" in out["error"] and
+              "ticket" not in out,
+              f"a tap under 2 s after a purge ended: refused at the tap, "
+              f"saying to wait: {st} {out}")
+        _no_dashes(out["error"], "the wait sentence")
+        # The watcher's start hold is a window of its own: the page's own
+        # hold still works after a confirmed purge (P2-1).
+        check(cp().view()["run"] is not None and
+              CP.WINDOW == "confirm-purge" and
+              all(o[1] == CP.WINDOW or o[0] != phone
+                  for o in R.m.purge._timed_ended),
+              f"the engine's beats never count against the page's own "
+              f"hold: {list(R.m.purge._timed_ended)}")
         # A ticket is refused, before anything is selected, for a machine
         # purge-select would refuse.
         step(2.5)
