@@ -140240,6 +140240,160 @@ def test_operator_notes():
     print("  ok")
 
 
+_UI2_NOTES_JS = r"""
+<script>
+(function(){
+const posts = [];
+const realFetch = window.fetch;
+window.fetch = function(u, o){
+  if(o && o.method === "POST") posts.push({u:String(u), b:String(o.body || "")});
+  return realFetch.apply(this, arguments);
+};
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const q = id => document.getElementById(id);
+async function go(){
+  for(let i = 0; i < 80 && !(typeof ST !== "undefined" && ST); i++) await wait(100);
+  await wait(400);
+  const out = {btn: !!q("notes-open")};
+  q("notes-open").click(); await wait(600);
+  out.open = !q("sheet").hidden && !!q("nt-text") && !!q("nt-save");
+  out.empty_dis = q("nt-save").disabled;
+  out.first = q("nt-list").innerText;
+  const t = q("nt-text");
+  t.value = "Pump two sticks <b>x</b>"; t.dispatchEvent(new Event("input"));
+  out.typed_dis = q("nt-save").disabled;
+  q("nt-save").click(); await wait(900);
+  out.posts = posts.filter(p => /note-add/.test(p.u)).map(p => { const b = JSON.parse(p.b); delete b.seen; return b; });
+  out.cleared = q("nt-text").value === "";
+  out.after_dis = q("nt-save").disabled;
+  out.list = q("nt-list").innerText;
+  out.bold = q("nt-list").querySelectorAll("b").length;
+  out.maxlen = q("nt-text").maxLength;
+  return out;
+}
+setTimeout(() => go().then(o => o, e => ({error: String(e && e.stack || e)})).then(o => {
+  const pre = document.createElement("pre"); pre.id = "rack-measure";
+  pre.textContent = JSON.stringify(o); document.body.appendChild(pre);
+}), 50);
+})();
+</script>
+"""
+
+
+def test_operator_notes_pages():
+    section("operator notes on the two web pages (Jeff, 2026-11-29): a "
+            "NOTES section on the phone's SERVICE tab only and a Notes "
+            "button and sheet on the rack screen; both read "
+            "/api/remote/notes and write /api/remote/note-add; no delete "
+            "or edit route; the note's text goes in as text, never as "
+            "markup; no dashes; the rack screen's sheet drawn, typed in "
+            "and saved in a browser")
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "ltcplay", "web", "phone.html"),
+              encoding="utf-8") as fh:
+        ph = fh.read()
+    with open(os.path.join(here, "ltcplay", "web", "remote2.html"),
+              encoding="utf-8") as fh:
+        rk = fh.read()
+    for name, src in (("the phone page", ph), ("the rack screen", rk)):
+        check("/api/remote/notes" in src and
+              "note-add" in src,
+              f"{name} reads the notes and posts a note")
+        check(not re.search(r"note-(delete|remove|edit|update|clear)|"
+                            r"notes-(delete|remove|edit|clear)", src),
+              f"{name} has no route to edit or remove a note")
+        check("—" not in src and "–" not in src,
+              f"no em or en dash in {name}")
+    # The phone: the section is built in the SERVICE tab's builder only.
+    v = ph.find("function vService(){")
+    vend = ph.find("\n}\n", v)
+    check(v > 0 and "vNotes()" in ph[v:vend],
+          "the phone's SERVICE builder adds the NOTES section")
+    for other in ("vShow", "vArm", "vHaze"):
+        o = ph.find("function " + other + "(){")
+        oend = ph.find("\n}\n", o)
+        check(o > 0 and "vNotes" not in ph[o:oend],
+              f"the phone's {other} does not build NOTES")
+    check(ph.count("vNotes()") == 2,
+          "vNotes is called once, from vService")
+    check("<h2>NOTES</h2>" in ph and 'id="nf"' in ph and
+          'class="field" id="nf"' in ph,
+          "the phone's field is the page's own .field (16px or more)")
+    check("overflow-wrap:anywhere" in ph[ph.find(".note .nx"):
+                                         ph.find(".note .nx") + 200],
+          "a long note wraps on the phone")
+    # The rack screen: the button and the sheet.
+    check('id="notes-open"' in rk and ">Notes<" in rk and
+          'sheet("Notes"' in rk and 'id="nt-text"' in rk and
+          "Save note" in rk,
+          "the rack screen has the Notes button, sheet, field and Save note")
+    check("mayRow(ST, \"checklist\")" in rk[rk.find("function ntBtn"):
+                                            rk.find("function ntDraw")],
+          "Save note is gated on the checklist row")
+    # Text goes in as text: never joined into markup.
+    nt = rk[rk.find("function ntTime"):rk.find("$(\"notes-open\")")]
+    check("textContent" in nt and "innerHTML" not in
+          nt.replace('box.textContent = ""', ""),
+          "the rack screen draws a note with textContent only")
+    nl = ph[ph.find("function notesListHTML"):ph.find("const noteOff")]
+    check("${esc(x.text)}" in nl and "${x.text}" not in nl and
+          "${x.who}" not in nl and "${esc(x.who || \"\")}" in nl and
+          "${esc(noteTime(x.at))}" in nl,
+          "the phone puts a note's text, name and time in through esc()")
+    check("note.text" not in ph and "r.j.note.text" not in ph,
+          "the phone never reads a note's text straight into markup")
+    chrome = _find_chromium()
+    if not chrome:
+        check(not (IN_CI and sys.platform.startswith("linux")),
+              "no Chromium or Chrome on this CI runner: the Notes sheet "
+              "could not be drawn")
+        print("  note: no Chromium here, so the Notes sheet was not drawn")
+        print("  ok")
+        return
+    one, two = _ui2_pages()
+    lo = one[one.find('<script id="remote-logic">') +
+             len('<script id="remote-logic">'):]
+    lo = lo[:lo.find("</script>")]
+    page = two.replace('<script src="/remote-logic.js"></script>',
+                       "<script>" + lo + "</script>", 1)
+    at = 1764452520000
+    routes = {"/api/brand": {"show": "Fire and Ice"},
+              "/api/remote/notes": {
+                  "notes": [{"at": at, "who": "Dallen", "screen": "Rack screen",
+                             "text": "Second flame bar slow to arm"}],
+                  "unreadable": 0, "error": "", "max_chars": 500,
+                  "served_at": at}}
+    got = _rack_screen_in_chromium(
+        chrome, page, _ui2_status_hazer_test("off"), ((1600, 1000),),
+        measure_js=_UI2_NOTES_JS, frag="?tour=0", routes=routes,
+        posts={"/api/remote/note-add": {
+            "ok": True, "text": "Note saved.",
+            "note": {"at": at, "who": "Dallen", "screen": "Rack screen",
+                     "text": "x"}}},
+        budget_ms=14000)
+    for (w, h), r in got.items():
+        where = f"rack screen Notes sheet, {w}x{h}"
+        if not check(isinstance(r, dict) and "open" in r,
+                     f"{where}: drawn and driven: {r!r}"[:900]):
+            continue
+        check(r["btn"] and r["open"], f"{where}: the button opens the sheet")
+        check(r["empty_dis"] is True and r["typed_dis"] is False,
+              f"{where}: Save note is off while empty and on with text")
+        check(re.search(r"Nov \d{1,2} \d{1,2}:\d\d (AM|PM), Dallen, "
+                        r"Rack screen", r["first"]) and
+              "Second flame bar slow to arm" in r["first"],
+              f"{where}: a listed note reads time, name, screen, then its "
+              f"text: {r['first']!r}")
+        check(r["posts"] == [{"text": "Pump two sticks <b>x</b>"}] and
+              r["cleared"] is True and r["after_dis"] is True,
+              f"{where}: Save note posts the typed text once and clears the "
+              f"field: {r['posts']!r}")
+        check(r["bold"] == 0 and r["maxlen"] == 500,
+              f"{where}: no markup from a note, and the engine's length "
+              "limit is the field's")
+    print("  ok")
+
+
 def test_phone_page_and_phones_sent_to_it():
     section("the phone page (/phone): served to the network signed out; a "
             "phone asking for the station page (/, /remote, /remote2) is "
@@ -141829,6 +141983,7 @@ if __name__ == "__main__":
         test_phone_page_and_phones_sent_to_it,
         test_arm_after_a_disarm_is_refused,
         test_operator_notes,
+        test_operator_notes_pages,
     ]
     _stopped = _run_tests(TESTS)
     for arg in (sys.argv[1:] if _stopped is None else []):

@@ -268,6 +268,11 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 .who span{min-width:0;overflow-wrap:anywhere}
 .names{display:flex;flex-direction:column;gap:8px}
 .names .btn.sel{border-color:var(--gold);background:linear-gradient(#F0CF7A,#C9953A);color:var(--bg)}
+.nbox{display:flex;flex-direction:column;gap:10px;padding:12px}
+.note{border-top:1px solid var(--line);padding:8px 12px;min-width:0}
+.note .nh{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:.8125rem;color:var(--muted)}
+.note .nh b{color:var(--champagne)}
+.note .nx{margin-top:2px;font-size:1rem;overflow-wrap:anywhere;word-break:break-word;white-space:pre-wrap;user-select:text;-webkit-user-select:text}
 .field{width:100%;min-height:3.5rem;border-radius:var(--r);border:1px solid var(--line);background:var(--bg);color:var(--cream);padding:0 14px;font-size:1.125rem;user-select:text;-webkit-user-select:text}
 .alrow{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);min-width:0}
 .alrow:first-of-type{border-top:0}
@@ -352,7 +357,7 @@ const words = r => String((r && r.j && (r.j.error || r.j.text)) || "Refused. Not
 /* ---------- state ---------- */
 let ST = null, LAST_OK = null, LOST_SINCE = mono(), SEQ = 0, EPOCH = 0, CD = null, PR_AT = null;
 let MO = null, MO_AT = 0, MO_BUSY = false;
-const UI = {tab:"show", open:{}, stopAt:0, flash:0, alSeen:[], sign:{names:null, name:"", msg:"", need:false}};
+const UI = {tab:"show", open:{}, stopAt:0, flash:0, alSeen:[], sign:{names:null, name:"", msg:"", need:false}, notes:{draft:"", list:null, max:500, err:false, busy:false, loading:false}};
 let BAR = null;          // the Confirm or a line, drawn in the strip above the panel
 let SHEET = null;        // "cfg" | "alerts" | "report"
 let REPORT = null;
@@ -941,8 +946,62 @@ function vService(){
     h += `<section class="card all"><div class="row"><span class="nm">ALL LASERS</span>${ltRow("*")}</div></section><h2>LASERS</h2>`;
     h += ls.map(l => `<section class="card"><div class="row"><span class="nm">${esc(l.name)}</span>${ltRow(l.id)}</div></section>`).join("");
   }
-  return h + vPurge();
+  return h + vPurge() + vNotes();
 }
+
+/* ---------- operator notes (SERVICE): the engine stamps and keeps them; only ever added ---------- */
+const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+function noteTime(at){
+  const d = new Date(+at); if(!isFinite(d.getTime())) return "";
+  const h = d.getHours(), m = d.getMinutes();
+  return MON[d.getMonth()] + " " + d.getDate() + " " + (h % 12 || 12) + ":" + (m < 10 ? "0" : "") + m + " " + (h < 12 ? "AM" : "PM");
+}
+function notesListHTML(){
+  const n = UI.notes;
+  if(!n.list) return n.err ? `<div class="none">UNKNOWN</div>` : "";
+  if(!n.list.length) return `<div class="none">NONE</div>`;
+  return n.list.map(x => `<div class="note"><div class="nh"><span>${esc(noteTime(x.at))}</span><b>${esc(x.who || "")}</b></div><div class="nx">${esc(x.text)}</div></div>`).join("");
+}
+const noteOff = () => !UI.notes.draft.trim() || lost() || !may("checklist") || pendLabel("note") === "PENDING";
+function vNotes(){
+  const n = UI.notes, pl = pendLabel("note");
+  // the draft is not in the markup: renderMain puts it back, so typing never changes the markup (except ADD going on or off)
+  return `<h2>NOTES</h2><section class="card notes"><div class="nbox"><input class="field" id="nf" type="text" maxlength="${+n.max || 500}" placeholder="Note" aria-label="Note" autocapitalize="sentences" autocomplete="off" enterkeyhint="done"${may("checklist") ? "" : " disabled"}>` +
+    B(`data-act="noteadd"`, "btn gold" + (pl === "NO ANSWER" ? " amber" : ""), pl || "ADD", noteOff()) + `</div><div id="nl">${notesListHTML()}</div></section>`;
+}
+// the list and the button are written in place: the field is never replaced while the operator types
+function notesPaint(){
+  if(UI.tab !== "service" || !ST) return;
+  const el = $("nl"); if(!el) return;
+  const h = notesListHTML();
+  if(el.__h !== h){ el.__h = h; el.innerHTML = h; }
+  const nf = $("nf"); if(nf && nf.maxLength !== (+UI.notes.max || 500)) nf.maxLength = +UI.notes.max || 500;
+  const b = document.querySelector('#main [data-act="noteadd"]'); if(b) b.disabled = noteOff();
+  $("main").__h = vService();
+}
+async function loadNotes(){
+  const n = UI.notes; if(n.loading) return;
+  n.loading = true;
+  try{
+    const j = await getJSON("/api/remote/notes", 3000);
+    n.list = Array.isArray(j.notes) ? j.notes : []; n.max = +j.max_chars || n.max; n.err = false;
+  }catch(e){ n.err = true; }
+  n.loading = false; notesPaint();
+}
+async function noteAdd(){
+  const n = UI.notes, text = n.draft.trim();
+  if(!text || (PEND.note && PEND.note.state !== "noans") || lost() || !may("checklist")) return;
+  PEND.note = {state:"pending", at:mono()}; render();
+  const r = await post("note-add", {text});
+  delete PEND.note;
+  if(r.net){ PEND.note = {state:"noans", at:mono()}; line("NO ANSWER", "bad"); return; }
+  if(!r.ok){ line(words(r), "bad"); render(); return; }
+  if(n.draft.trim() === text){ n.draft = ""; const nf = $("nf"); if(nf) nf.value = ""; }
+  if(r.j.note && n.list) n.list = [r.j.note].concat(n.list).slice(0, 100);
+  render(); loadNotes();
+}
+document.addEventListener("input", e => { if(e.target && e.target.id === "nf"){ UI.notes.draft = e.target.value; notesPaint(); } });
+setInterval(() => { if(UI.tab === "service" && document.visibilityState === "visible") loadNotes(); }, 10000);
 
 /* ---------- flame purge: tap, then confirm (confirmpurge.py) ---------- */
 const PGK = {};          // button key -> {ids, label}, rebuilt on each draw
@@ -1033,7 +1092,13 @@ function renderMain(){
   const stale = lost();
   const tabChanged = m.__tab !== key;
   if(tabChanged){ m.__tab = key; m.__h = null; }
+  const pf = $("nf"), pfoc = !!pf && document.activeElement === pf, ps = pf ? pf.selectionStart : 0, pe = pf ? pf.selectionEnd : 0;
   setHTML(m, h);
+  const nf = $("nf");
+  if(nf && nf !== pf){      // a fresh field: the draft goes back in, with focus and caret if it had them
+    nf.value = UI.notes.draft;
+    if(pfoc){ nf.focus(); try{ nf.setSelectionRange(ps, pe); }catch(e){} }
+  }
   if(tabChanged) m.scrollTop = 0; else if(m.scrollTop !== sc) m.scrollTop = sc;
   m.classList.toggle("stale", stale);
   m.classList.toggle("arm", UI.tab === "arm");
@@ -1234,10 +1299,14 @@ document.addEventListener("click", e => {
   try{ h(b.dataset, b); }catch(err){ line("Page error", "bad"); }
 });
 // Enter in the password field signs in.
-document.addEventListener("keydown", e => { if(e.key === "Enter" && e.target && e.target.id === "pw" && ACT.signin){ e.preventDefault(); ACT.signin({}, e.target); } });
+document.addEventListener("keydown", e => {
+  if(e.key === "Enter" && e.target && e.target.id === "pw" && ACT.signin){ e.preventDefault(); ACT.signin({}, e.target); }
+  else if(e.key === "Enter" && e.target && e.target.id === "nf"){ e.preventDefault(); if(!noteOff()) ACT.noteadd(); }
+});
 function closeSheet(){ SHEET = null; render(); }
 const ACT = {
-  tab(d){ UI.tab = d.n; $("main").scrollTop = 0; maybeMorning(); render(); },
+  tab(d){ UI.tab = d.n; $("main").scrollTop = 0; maybeMorning(); if(d.n === "service") loadNotes(); render(); },
+  noteadd(){ noteAdd(); },
   open(d){ UI.open[d.n] = !UI.open[d.n]; render(); },
   gear(){ UI.sign.msg = ""; SHEET = "cfg"; if(usersOut()) loadNames(); render(); },
   alerts(){ UI.alSeen = []; SHEET = "alerts"; render(); },

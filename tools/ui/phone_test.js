@@ -1189,6 +1189,66 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
       await A.close();
     }
   }
+  // ---- operator notes (SERVICE tab only)
+  {
+    const rig = realRig();
+    const T0 = Date.now();
+    rig.notes.push({at: T0 - 7200000, who: "Dallen", screen: "iPad", text: "Second flame bar is slow to arm"}, {at: T0 - 86400000, who: "Sam", screen: "Rack screen", text: "Hazer fluid low"});
+    const A = await open(browser, [390, 664], rig);
+    const has = () => A.page.evaluate(() => !!document.getElementById("nf") && /NOTES/.test(document.getElementById("main").textContent));
+    for (const t of ["show", "arm", "haze"]) { await tab(A.page, t); check(!(await has()), "NOTES is not on " + t); }
+    await tab(A.page, "service"); await sleep(600);
+    check(await has(), "NOTES is on SERVICE");
+    const add = '#main [data-act="noteadd"]';
+    check(await A.page.locator(add).isDisabled(), "ADD is disabled with an empty field");
+    const fs0 = await A.page.evaluate(() => parseFloat(getComputedStyle(document.getElementById("nf")).fontSize));
+    check(fs0 >= 16, "the field's font is 16px or more: " + fs0);
+    const lst = await A.page.evaluate(() => [...document.querySelectorAll("#nl .note")].map((e) => e.textContent));
+    check(lst.length === 2 && /^[A-Z][a-z]{2} \d{1,2} \d{1,2}:\d\d (AM|PM)Dallen/.test(lst[0]) && /Second flame bar/.test(lst[0]), "notes are listed newest first with time and name: " + JSON.stringify(lst));
+    await A.page.locator("#nf").tap(); await A.page.keyboard.type("Fog machine tripped twice"); await sleep(100);
+    check(await A.page.locator(add).isEnabled(), "ADD is enabled once there is text");
+    // a draft survives status ticks, the 10 second reload, a tab switch and back; focus survives a tick
+    await sleep(3000);
+    check(await A.page.evaluate(() => document.activeElement && document.activeElement.id === "nf" && document.getElementById("nf").value === "Fog machine tripped twice"), "the draft and its focus survive several status ticks");
+    rig.alerts.push({id: 9, kind: "x", text: "A new warning", severity: "warning", ver: 1}); await sleep(1500);
+    check(await A.page.evaluate(() => document.activeElement.id === "nf" && document.getElementById("nf").value === "Fog machine tripped twice"), "and a change that redraws the panel");
+    await sleep(8000);
+    check(await A.page.evaluate(() => document.getElementById("nf").value === "Fog machine tripped twice" && document.activeElement.id === "nf"), "and the 10 second reload");
+    await tab(A.page, "show"); await sleep(500); await tab(A.page, "service"); await sleep(400);
+    check(await A.page.evaluate(() => document.getElementById("nf").value) === "Fog machine tripped twice", "and a tab switch and back");
+    // refusal keeps the text
+    rig.refuse["note-add"] = "Writing a note needs the checklist permission."; rig.posts.length = 0;
+    await A.page.locator(add).tap(); await sleep(600);
+    const ref = await A.page.evaluate(() => ({v: document.getElementById("nf").value, bar: document.getElementById("sheet").textContent}));
+    check(ref.v === "Fog machine tripped twice" && /checklist permission/.test(ref.bar), "a refusal keeps the text and shows the engine's words: " + JSON.stringify(ref));
+    delete rig.refuse["note-add"];
+    rig.ignore.add("note-add"); await A.page.locator(add).tap(); await sleep(5200);
+    check(await A.page.evaluate(() => document.getElementById("nf").value) === "Fog machine tripped twice", "no answer keeps the text");
+    rig.ignore.delete("note-add"); await sleep(1200);
+    rig.posts.length = 0;
+    await A.page.locator(add).tap(); await sleep(1000);
+    const posts = rig.posts.filter((p) => p.name === "note-add");
+    check(posts.length === 1 && posts[0].body.text === "Fog machine tripped twice", "one tap posts note-add once with the typed text: " + JSON.stringify(posts.map((p) => p.body)));
+    const after = await A.page.evaluate(() => ({v: document.getElementById("nf").value, first: document.querySelector("#nl .note").textContent, dis: document.querySelector('[data-act="noteadd"]').disabled}));
+    check(after.v === "" && after.dis && /^[A-Z][a-z]{2} \d{1,2} \d{1,2}:\d\d (AM|PM)Jeff/.test(after.first) && /Fog machine/.test(after.first), "saved: the field is cleared and the new note is on top: " + JSON.stringify(after));
+    // markup is text; a 500 character note wraps at 320
+    await A.page.locator("#nf").tap(); await A.page.keyboard.type("<b>x</b>"); await A.page.locator(add).tap(); await sleep(800);
+    check(await A.page.evaluate(() => document.querySelectorAll("#nl .nx b").length === 0 && document.querySelector("#nl .nx").textContent === "<b>x</b>"), "a note holding <b>x</b> is shown as text");
+    await A.close();
+    const B2 = await open(browser, [320, 568], rig);
+    rig.notes.unshift({at: Date.now(), who: "Dallen", screen: "iPad", text: "W".repeat(500)});
+    await tab(B2.page, "service"); await sleep(900);
+    const g = await B2.page.evaluate(() => { const m = document.getElementById("main"); const n = document.querySelector("#nl .nx"); const r = n.getBoundingClientRect(); return {sw: m.scrollWidth, cw: m.clientWidth, right: r.right, vw: window.innerWidth}; });
+    check(g.sw <= g.cw && g.right <= g.vw, "a 500 character note wraps with no sideways scroll at 320: " + JSON.stringify(g));
+    await B2.close();
+    // no checklist permission: field and ADD off, notes still listed
+    rig.may = {checklist: false};
+    const C = await open(browser, [390, 664], rig);
+    await tab(C.page, "service"); await sleep(700);
+    const c = await C.page.evaluate(() => ({f: document.getElementById("nf").disabled, b: document.querySelector('[data-act="noteadd"]').disabled, n: document.querySelectorAll("#nl .note").length}));
+    check(c.f && c.b && c.n >= 3, "without the checklist permission the field and ADD are off but notes are listed: " + JSON.stringify(c));
+    await C.close();
+  }
   await browser.close();
   console.log(`phone_test: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
