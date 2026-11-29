@@ -136,7 +136,7 @@ function start(rig, port) {
           }, rig.armDelay);
           return ok({run: run.run, state: "holding", group: b.group}); }
         case "group-disarm": grp(b.group).armed = "disarmed"; return ok({confirmed: true});
-        case "disarm-all": rig.groups.forEach((g) => (g.armed = "disarmed")); return ok({plain: true});
+        case "disarm-all": if (!rig.stuck) rig.groups.forEach((g) => (g.armed = "disarmed")); return ok({plain: true});
         case "hazers-off": rig.hazers.forEach((h) => (h.armed = false)); rig.hzTest = {}; return ok();
         case "laser-arm": if (b.on === true) { b.lasers.forEach((id) => (rig.lasers.find((l) => l.id === id).armed = true)); } else { rig.lasers.forEach((l) => { if (b.all || (b.lasers || []).includes(l.id)) { l.armed = false; rig.laserTests.delete(l.id); } }); } return ok();
         case "lock": { const m = rig.machines.find((x) => x.id === b.id); if (!m) return send(409, {error: "There is no machine called " + b.id});
