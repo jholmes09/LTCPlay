@@ -300,7 +300,8 @@ DEFAULT_OPERATORS = ("Andy", "Jeff")
 AFTER_CLOSE, AFTER_IDLE = "close", "idle"
 AFTER_LAST_SHOW = (AFTER_CLOSE, AFTER_IDLE)
 # Close for the night's detail when it is the End of night button (an
-# operator's press while the idle look is held): no sign in, no role.
+# operator's press while the idle look is held): any role (the engine's
+# route asks for a sign-in, remote.Remote.end_of_night_press).
 END_OF_NIGHT_DETAIL = "End of night"
 # Who End of night names when nobody was signed in (users.UNSIGNED).
 SIGNED_OUT_WHO = ("", "unsigned", "signed out")
@@ -2455,8 +2456,9 @@ def _end_held_look(m, ev, now):
     tx = _Tx(m, ev, now)
     tx.m = replace(tx.m, closed_by_operator=True, held_from="")
     _enter(tx, CLOSING, held=False)
-    # Anyone may press it (Jeff, 2026-11-14), signed in or not: the
-    # journal names who, or says nobody was signed in. A Stop that ends
+    # The route asks for a sign-in when users are set up (Jeff,
+    # 2026-11-28); with none, anyone may press it: the journal names who,
+    # or says nobody was signed in. A Stop that ends
     # the look is journaled as the Stop it was.
     what = ("Stop" if ev.detail == HELD_LOOK_STOP_DETAIL else
             END_OF_NIGHT_DETAIL)
@@ -2477,8 +2479,8 @@ HELD_CLOSING_WORDS = ("Closing with the idle look held (after_last_show is "
                       "off, MadMapper faded and stopped; the pixels stay on "
                       "the idle look.")
 HELD_LOOK_WORDS = ("The pixels stay on the idle look until someone presses "
-                   "End of night on the SHOW tab (anyone, no sign in, tap "
-                   "twice), or a Stop, or the night hands over to the next "
+                   "End of night (a signed-in person, tap twice; it signs "
+                   "everyone out), or a Stop, or the night hands over to the next "
                    "one. Flame cues, lasers, hazers and MadMapper were "
                    "switched off at the closing; nothing here turns them "
                    "on again.")

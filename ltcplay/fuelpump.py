@@ -57,8 +57,8 @@ The rules
     never more than MAX_LIMIT_S (10 minutes): a longer run time is refused
     in a sentence, never cut down silently. There is no unlimited.
   - Signing out stops it (Jeff, 2026-10-30): the sign-in that started a
-    run ending (Sign out, idle sign out, sign out after the last show, the
-    user removed) turns it off, as it ends a timed purge.
+    run ending (Sign out, idle sign out, End of night, the 4 AM sign
+    out, the user removed) turns it off, as it ends a timed purge.
   - It may run during a show (Jeff, 2026-10-30), between shows, in
     Programming: there is no show gate.
   - ON needs: the role matrix's arm row (users.classify), from the show

@@ -157,14 +157,27 @@ FLAME_STALE_S = 1.0
 # The routes this module answers, and nothing else. No "arm" among them.
 CONTROL_ROUTES = ("start-now", "hold", "resume",
                   "disarm-all", "stop", "run-off", "start-at-cue")
-# End of night (Jeff, 2026-11-14): the idle look the schedule holds after
-# the last show (after_last_show "idle") ends, to black. Anyone may press
-# it, signed in or not, like Stop (users.REMOTE_ROUTES: "safety"); the
-# page sends it only after a deliberate second tap, and the engine takes
-# it only with {"confirmed": true}.
+# End of night (Jeff, 2026-11-14 and 2026-11-28): the idle look the
+# schedule holds after the last show (after_last_show "idle") ends, to
+# black, when one is held, and EVERYONE is signed out, everywhere,
+# Tailscale included. There for a signed-in person, any role, once the
+# night's last show is over, idle look held or not; with users set up,
+# never for nobody (2026-11-28, reversing 2026-11-14's "anyone"). Never
+# while a show is live or still to come tonight. The page sends it only after a
+# deliberate second tap, and the engine takes it only with
+# {"confirmed": true}.
 END_OF_NIGHT_ROUTES = ("end-of-night",)
-END_OF_NIGHT_CONFIRM = ("Tap End of night twice to end the idle look. "
-                        "Nothing was changed.")
+END_OF_NIGHT_CONFIRM = ("Tap End of night twice. Nothing was changed.")
+END_OF_NIGHT_SIGN_IN = ("Sign in to press End of night. Nothing was "
+                        "changed.")
+END_OF_NIGHT_LIVE = ("A show is playing. End of night is for after the "
+                     "last show. Nothing was changed.")
+END_OF_NIGHT_TO_COME = ("A show is still to come tonight. End of night is "
+                        "for after the last show. Nothing was changed.")
+# The backstop: this hour, in the show's time zone, after a night that had
+# shows on the schedule, everyone signed in before it is signed out.
+SIGNOUT_BACKSTOP_HOUR = 4
+SIGNOUT_BACKSTOP_DAYS = 8
 # Stop from a screen (Jeff, 2026-10-28; review of #144, F7): the Stream
 # Deck's complete halt (Remote.halt). Since 2026-10-30 Stop leaves Run on
 # and holds the schedule instead; "run-off" is the halt with no Hold and
@@ -574,7 +587,6 @@ UPLOAD_CARD_JS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 UPLOAD_PASSWORD = "Type your password to save. Nothing was changed."
 USER_POST_ROUTES = ("signin", "signout", "my-password", "users",
                     "role-matrix", "clear-lockouts", "idle-signout",
-                    "last-show-signout",
                     "audit-settings", "audit-upload-now", "audit-verify")
 
 # Any of these on a request means something forwarded it. A browser on the
@@ -2311,10 +2323,6 @@ class Remote:
         # the reason it is not checked (web._attach_mm_output).
         self.mm_output = None
         self.mm_output_why = ""
-        # The last show seen ended ({"night", "ended"}), kept so a night
-        # that closes at its 02:00 reset before the sign-out is due still
-        # gets it (review of PR #125, P2-8).
-        self._last_show_seen = None
         # madmapperwatch.MadMapperWatch, set by web.serve with MadMapper
         # configured, and its heartbeat Watchdog and HeartbeatConfig: the
         # Video lamp says whether MadMapper is running before a show plays.
@@ -2900,14 +2908,14 @@ class Remote:
         if name in FIREBALL_PRACTICE_POST_ROUTES:
             return (*self.fireball_practice_post(body, ctx),) + ({},)
         if name in END_OF_NIGHT_ROUTES:
-            # Only takes something away (the held idle look, to black):
-            # never refused for a stale page or a sign in, from any
-            # surface; only the deliberate second tap is asked for.
+            # Never refused for a stale page; with users set up, for
+            # nobody signed in (end_of_night_press).
             stamp = getattr(self.schedule, "stamp_press", None)
             if stamp is not None:
                 stamp()
             who, screen, _surface = self._actor(ctx, body)
-            return (*self.end_of_night_press(who, screen, body),) + ({},)
+            return (*self.end_of_night_press(who, screen, body, ctx),) + (
+                {},)
         if name in CONTROL_ROUTES or name in TRANSPORT_ROUTES:
             out = self.press(name, body, ctx)
             if name in PRACTICE_ENDS_ROUTES:
@@ -3600,8 +3608,6 @@ class Remote:
                 text = u.clear_lockouts()
             elif name == "idle-signout":
                 text = u.set_idle(body.get("minutes"))
-            elif name == "last-show-signout":
-                text = u.set_last_show(body.get("minutes"))
             elif name == "audit-settings":
                 from . import auditsend
                 # Every upload change asks for the SuperUser's password
@@ -4030,6 +4036,8 @@ class Remote:
                     close()
                 except Exception:                # noqa: BLE001
                     pass
+            # And every Tailscale sign-in ends with it, saved or not.
+            self._end_tailscale_sessions(None)
         try:
             save_settings(self.folder, tailscale_remote=on)
         except (ValueError, OSError) as e:
@@ -4050,6 +4058,15 @@ class Remote:
         return 200, dict(view, ok=True,
                          note="Saved. Restart the engine to apply." if on
                          else "Off. Tailscale is closed now.")
+
+    def _end_tailscale_sessions(self, keep_logins):
+        """users.Users.end_tailscale, never raising: taking access away
+        is never held up by it."""
+        try:
+            fn = getattr(self.users, "end_tailscale", None)
+            return fn(keep_logins) if fn is not None else []
+        except Exception:                        # noqa: BLE001
+            return []
 
     def set_tailscale_logins(self, body, ctx):
         """POST tailscale {"logins": [...]}: the allow list of Tailscale
@@ -4076,6 +4093,9 @@ class Remote:
                                   f"written ({e}). Nothing was changed."}
         self._ts_logins_cache = None
         self._ts_whois_cache = {}
+        # A login taken off the list is signed out now, not only refused
+        # at the door.
+        self._end_tailscale_sessions(logins)
         who = ctx.user or "unsigned"
         self._journal(who, ctx.screen, "tailscale logins", "saved",
                       f"{who} set the Tailscale logins allowed in: "
@@ -5468,34 +5488,116 @@ class Remote:
                      text=f"{tests_said} {r.get('text') or ''}".strip())
         return (200 if r.get("ok") else 409), r
 
-    def end_of_night_press(self, who, screen, body):
+    def _night_still_on(self):
+        """Why End of night is not for now, or "": a show live, or one
+        still to come tonight. Anything not known counts as live."""
+        try:
+            if self.show_live_refusal():
+                return END_OF_NIGHT_LIVE
+            m = getattr(self.schedule, "machine", None)
+            if m is not None and m.waiting():
+                return END_OF_NIGHT_TO_COME
+        except Exception:                        # noqa: BLE001
+            return END_OF_NIGHT_LIVE
+        return ""
+
+    def end_of_night_offered(self, ctx, held):
+        """True while End of night would do something from this screen:
+        with users set up, someone signed in on it; with none, only an
+        idle look to end; never while a show is live or still to come
+        tonight. Never raises."""
+        try:
+            if self._night_still_on():
+                return False
+            if self.users_active():
+                return bool(getattr(ctx, "session", None))
+            return bool(held)
+        except Exception:                        # noqa: BLE001
+            return False
+
+    def end_of_night_press(self, who, screen, body, ctx=None):
         """POST end-of-night {"confirmed": true}: the schedule's held idle
-        look ends (schedule_service.Service.end_of_night), journaled by
-        the engine with who pressed it, or "signed out". (code, body)."""
-        if body.get("confirmed") is not True:
+        look ends, when one is held (schedule_service.Service.
+        end_of_night), and everyone is signed out everywhere
+        (users.Users.end_all), the person who pressed it too; each
+        one's timed purge, pump, hazer test and hold to arm is cut here,
+        as a sign out cuts it. Journaled with who. (code, body)."""
+        def refuse(code, why):
             self._journal(who, screen, "end of night", "refused",
                           f"{who or 'Someone'}'s End of night on the "
-                          f"{screen} was refused. {END_OF_NIGHT_CONFIRM}")
-            return 400, {"ok": False, "error": END_OF_NIGHT_CONFIRM,
-                         "text": END_OF_NIGHT_CONFIRM}
+                          f"{screen} was refused. {why}")
+            return code, {"ok": False, "error": why, "text": why}
+        if body.get("confirmed") is not True:
+            return refuse(400, END_OF_NIGHT_CONFIRM)
+        users_on = self.users_active()       # asked once
+        if users_on and not getattr(ctx, "session", None):
+            return refuse(403, END_OF_NIGHT_SIGN_IN)
+        live = self._night_still_on()
+        if live:
+            return refuse(409, live)
         svc = self.schedule
+        text = ""
+        state = getattr(getattr(svc, "machine", None), "state", None)
         fn = getattr(svc, "end_of_night", None)
-        if fn is None:
-            why = ("There is no scheduler running in this engine, so there "
-                   "is no idle look to end. Nothing was changed.")
-            return 409, {"ok": False, "error": why, "text": why}
+        held = getattr(getattr(svc, "machine", None), "held_look", False)
+        if held or not users_on:
+            # With no users there is nobody to sign out: only the look,
+            # and its own refusal when none is held, as before.
+            if fn is None:
+                why = ("There is no scheduler running in this engine, so "
+                       "there is no idle look to end. Nothing was changed.")
+                return 409, {"ok": False, "error": why, "text": why}
+            try:
+                r = fn(who, screen)
+            except Exception as e:               # noqa: BLE001
+                why = (f"End of night did NOT go ({type(e).__name__}: {e}). "
+                       f"Press Stop to take the pixels dark. Nobody was "
+                       f"signed out.")
+                self._journal(who, screen, "end of night", "fault", why,
+                              fault=True)
+                return 500, {"ok": False, "error": why, "text": why}
+            if r.get("ok"):
+                text, state = str(r.get("text") or ""), r.get("state")
+            elif not users_on:
+                return 409, {"ok": False, "error": r.get("text"),
+                             "text": r.get("text")}
+            # Users on, and the look turned out not to be held after all:
+            # everyone is still signed out below.
+        if not users_on:
+            return 200, {"ok": True, "state": state, "signed_out": 0,
+                         "text": text or "End of night."}
+        why = (f"End of night, pressed by {who or 'someone'} on the "
+               f"{screen}")
         try:
-            r = fn(who, screen)
+            gone = self.users.end_all(why)
         except Exception as e:                   # noqa: BLE001
-            why = (f"End of night did NOT go ({type(e).__name__}: {e}). "
-                   f"Press Stop to take the pixels dark.")
-            self._journal(who, screen, "end of night", "fault", why,
+            said = (f"{text} Signing everyone out did NOT go "
+                    f"({type(e).__name__}).").strip()
+            self._journal(who, screen, "end of night", "fault", said,
                           fault=True)
-            return 500, {"ok": False, "error": why, "text": why}
-        if not r.get("ok"):
-            return 409, {"ok": False, "error": r.get("text"),
-                         "text": r.get("text")}
-        return 200, r
+            return 500, {"ok": False, "error": said, "text": said}
+        # What a sign out cuts, cut now for everyone (each has its own
+        # check on every send as the belt): no hold to arm, timed purge,
+        # pump run or hazer test outlives the sign-in that started it.
+        for cut in ([lambda: self.cancel_holds(why)] + [
+                f for g in gone for f in (
+                    lambda g=g: self.timed_purge_cut(
+                        why, g["name"], g["source"], token=g["token"]),
+                    lambda g=g: self.pump_after_signout(
+                        why, g["name"], g["source"], g["token"]),
+                    lambda g=g: self.hazer_test.end_for_token(
+                        g["token"], why, g["name"], g["source"])
+                    if self.hazer_test is not None else None)]):
+            try:
+                cut()
+            except Exception:                    # noqa: BLE001
+                pass
+        said = "Everyone is signed out."
+        self._journal(who, screen, "end of night", "done",
+                      f"{who or 'Someone'} pressed End of night on the "
+                      f"{screen}. {said}")
+        return 200, {"ok": True, "state": state, "signed_out": len(gone),
+                     "text": f"{text} {said}".strip()}
 
     # -- Start at a cue (play_from.py part 2) -----------------------------
     def start_at_cue(self, body):
@@ -9329,55 +9431,56 @@ class Remote:
         except Exception:                        # noqa: BLE001
             pass
 
-    def last_show_over(self):
-        """For users.Users.last_show (sign everyone out after the last
-        show, Jeff, 2026-10-26): {"night", "ended"} once the night's last
-        show has ended, else None.
+    def signout_backstop(self):
+        """For users.Users.backstop (Jeff, 2026-11-28): the wall clock
+        seconds of the latest SIGNOUT_BACKSTOP_HOUR (4 AM) in the show's
+        time zone that ended a night with shows on the schedule: the
+        night of the date before, or shows of its own date that were
+        over by then (a night written after midnight). Looked for over
+        the last SIGNOUT_BACKSTOP_DAYS, so one held back past a dark
+        day's 4 AM is not forgotten. A dark day's 4 AM is never it:
+        nobody is signed out by one. None when there is none.
 
-        The night is the schedule's own (schedule.night_of: until it hands
-        over to the next, 2 AM or later while a show of it still runs),
-        and "ended" is when the last show of it that really ran ended (a
-        slot's ended_at; a restart's assumed end does not count). A show
-        started by hand (Start now) counts, but only on a night that had a
-        show on the schedule: without one, never (review of PR #125, P2-8).
-        A night whose last show ended shortly before the 02:00 reset still
-        gets its sign-out after the reset (remembered here).
-
-        None with no schedule, while a show is live, paused or on Hold,
-        while a show is still to come or waiting after a Hold, while the
-        show clock plays, and while anything is
-        going on at the rig (rig_busy with armed: a hold to arm, a purge,
-        a laser test, an armed laser or flame group): it waits until that
-        is clear (P2-5). Plain reads, never a lock."""
+        None too with no schedule or one that cannot be read, while a
+        show is live, paused, on Hold or still to come tonight, while the
+        show clock plays, and while anything is going on at the rig
+        (rig_busy with armed: a hold to arm, a purge, a laser test, an
+        armed laser or flame group): it waits until that is clear, and
+        then still signs out everyone from before that 4 AM. Plain reads,
+        never a lock."""
         svc = self.schedule
-        m = getattr(svc, "machine", None)
-        if m is None:
+        rule = getattr(svc, "rule", None)
+        if rule is None:
             return None
         try:
-            if self.show_live_refusal():
-                return None
+            import datetime as _dt
+            from . import schedule as sch
+            tz = getattr(rule, "tz", None) or sch.zone(rule.timezone)
+            now = _dt.datetime.fromtimestamp(self.wall(), tz)
+            m = getattr(svc, "machine", None)
             cond = getattr(svc, "conductor", None)
-            if getattr(m, "state", None) in ("SHOW", "PAUSED", "HOLD") or \
+            if self.show_live_refusal() or \
+                    getattr(m, "state", None) in ("SHOW", "PAUSED",
+                                                  "HOLD") or \
                     getattr(cond, "_look", None) == "HELD" or \
                     getattr(m, "running", 0):
                 return None
+            if m is not None and m.waiting():
+                return None
             if self.rig_busy(armed=True):
                 return None
-            slots = list(getattr(m, "slots", ()) or ())
-            ends = [s.ended_at for s in slots
-                    if getattr(s, "ended_at", None) is not None]
-            scheduled = any(getattr(s, "origin", "rule") != "operator"
-                            for s in slots)
-            if ends and scheduled:
-                self._last_show_seen = {"night": str(m.date),
-                                        "ended": max(ends).timestamp()}
-                if not m.waiting():
-                    return dict(self._last_show_seen)
-            seen = self._last_show_seen
-            if seen is not None and seen["night"] != str(m.date):
-                # That night closed at its reset (nothing of it can still
-                # run), so its last show is over whatever tonight holds.
-                return dict(seen)
+            for back in range(SIGNOUT_BACKSTOP_DAYS):
+                day = now.date() - _dt.timedelta(days=back)
+                at = _dt.datetime.combine(
+                    day, _dt.time(SIGNOUT_BACKSTOP_HOUR), tzinfo=tz)
+                if at > now:
+                    continue
+                if sch._night_span(rule, day - _dt.timedelta(days=1))[0] \
+                        is not None:
+                    return at.timestamp()
+                own_end = sch._night_span(rule, day)[1]
+                if own_end is not None and own_end <= at:
+                    return at.timestamp()
             return None
         except Exception:                        # noqa: BLE001
             return None
@@ -12149,7 +12252,9 @@ class Remote:
                "me": self.whoami(ctx), "version": self.version_line()}
         svc = self.schedule
         if svc is None:
-            out["schedule"] = {"attached": False}
+            out["schedule"] = {
+                "attached": False,
+                "end_of_night": self.end_of_night_offered(ctx, False)}
         else:
             try:
                 st = svc.state_view(journal=8)
@@ -12164,9 +12269,13 @@ class Remote:
                     "conductor": cv.get("attached", False),
                     "lit": cv.get("lit") is True,
                     "stop_held": cv.get("stop_held") is True,
-                    # The idle look held after the last show: the SHOW
-                    # tab's End of night is there only while this is true.
+                    # The idle look held after the last show.
                     "held_look": st.get("held_look") is True,
+                    # End of night would be taken from this screen now
+                    # (end_of_night_press): the button is there only
+                    # while this is true.
+                    "end_of_night": self.end_of_night_offered(
+                        ctx, st.get("held_look") is True),
                     "trouble": cv.get("trouble"),
                     "next": st.get("next"), "delayed": st.get("delayed"),
                     "dry_run": st.get("dry_run"),
