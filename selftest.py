@@ -114573,7 +114573,7 @@ _UI2_ROUTES = {
     "/api/remote/cleaning-stop": "safety",
     "/api/remote/continue": "show",
     "/api/remote/disarm-all": "safety",
-    # End of night (Jeff, 2026-11-14): anyone, like Stop.
+    # End of night: never refused by a role; the engine asks for a sign-in.
     "/api/remote/end-of-night": "safety",
     "/api/remote/fireball": None,
     "/api/remote/fireball-beat": "arm",
@@ -126167,7 +126167,7 @@ def test_fireball_timeline_routes():
           "admin only by default, and the row says so")
     here = os.path.dirname(os.path.abspath(__file__))
     users_md = open(os.path.join(here, "USERS.md"), encoding="utf-8").read()
-    check("sign out after the last show, the play-from cues, the fireball "
+    check("idle sign out, the play-from cues, the fireball "
           "timeline, the haze fluid settings) | always | yes | no | no | "
           "never |" in users_md,
           "USERS.md's matrix row")
@@ -133929,7 +133929,7 @@ def test_play_from_cue_routes():
           "admin only by default, and the row says so")
     here = os.path.dirname(os.path.abspath(__file__))
     users_md = open(os.path.join(here, "USERS.md"), encoding="utf-8").read()
-    check("sign out after the last show, the play-from cues" in users_md
+    check("idle sign out, the play-from cues" in users_md
           and "| yes | no | no | never |" in users_md,
           "USERS.md's matrix row")
     # Sends nothing: the module imports only the standard library (and the
@@ -137364,7 +137364,7 @@ def test_ui2_users_audit_are_1_0s():
     for words in ("Settings", "Signed in", "your own password",
                   "Who may do what", "admins", "the show PC",
                   "Audit log", "Check the chain", "Send now",
-                  "Idle sign out", "after the last show",
+                  "Idle sign out",
                   "never shown"):
         check(words in para, f"OPERATOR.md, 2.0 Users, says {words!r}")
     _no_dashes(para, "OPERATOR.md, 2.0 Users")
