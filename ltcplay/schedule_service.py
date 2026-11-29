@@ -3066,9 +3066,10 @@ class Service:
     def end_of_night(self, who, screen):
         """End of night (Jeff, 2026-11-14): the idle look held after the
         last show (after_last_show "idle") ends, to black, as Close for
-        the night closes a night. Anyone may press it, signed in or not,
-        from any screen, like Stop: never refused for who or where (the
-        page asks for the deliberate second tap first). Refused, with a
+        the night closes a night. Never refused here for who or where:
+        the engine's route asks for a sign-in when users are set up
+        (remote.Remote.end_of_night_press), and the page for the
+        deliberate second tap. Refused, with a
         sentence, when the look is not held (a stale page, a night already
         over). Journaled by the engine with who, or "signed out".
         {"ok", "text", "state"}."""

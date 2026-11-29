@@ -50367,10 +50367,13 @@ def test_end_of_night_end_to_end_on_the_rig():
 
 
 def test_end_of_night_route_anyone_two_steps():
-    section("End of night's route (Jeff, 2026-11-14): anyone, signed out "
-            "included, like Stop (the role matrix's safety row); only with "
-            "{\"confirmed\": true}, the page's second tap; journaled with "
-            "who, or \"signed out\"; refused when the look is not held")
+    section("End of night's route (Jeff, 2026-11-14 and 2026-11-28): with "
+            "users set up only a signed-in person, any role (never "
+            "refused by the role matrix); only with {\"confirmed\": "
+            "true}, the page's second tap; it ends the held idle look "
+            "when there is one and signs everyone out, on every screen; "
+            "always there for a signed-in person, held look or not; "
+            "never while a show is live; journaled with who")
     S = _sched()
     if S is None:
         return
@@ -50388,14 +50391,19 @@ def test_end_of_night_route_anyone_two_steps():
           U.classify("/api/remote/end-of-night", {}) == "safety" and
           U.classify("/api/remote/end-of-night",
                      {"confirmed": True}) == "safety" and
-          "End of night" in U.SAFETY_ROWS,
-          "the role matrix: safety, everyone, always")
+          "End of night" not in U.SAFETY_ROWS,
+          "the role matrix never refuses it by role (the engine itself "
+          "asks for a sign-in), and the always-for-everyone row no "
+          "longer lists it")
     mx = U.normalise_matrix({})
     check(all(U.allowed(mx, role, "safety")
               for role in (None, "viewer", "operator", "admin")),
           "signed out and every role may")
     R = _RemoteRig(S)
     udir = tempfile.mkdtemp()
+    Mach = type(R.svc.machine)
+    wait_real = Mach.waiting
+    Mach.waiting = lambda self: False     # the night's last show is over
     try:
         st, _h, out = R.ask("POST", "/api/remote/end-of-night",
                             {"confirmed": True})
@@ -50412,21 +50420,91 @@ def test_end_of_night_route_anyone_two_steps():
                             {"confirmed": "yes"})
         check(st == 400 and R.svc.machine.held_look,
               f"only the JSON word true confirms: {st} {out}")
-        # Users on, nobody signed in: it goes, journaled "signed out".
+        # Users on, nobody signed in: refused, the look still held
+        # (Jeff, 2026-11-28, reversing 2026-11-14's "anyone").
         us = U.Users(udir, hash_params=_U_FAST)
         us.seed([("Jeff", "admin"), ("Vic", "viewer")])
         R.remote.users = us
         st, _h, out = R.ask("POST", "/api/remote/end-of-night",
                             {"confirmed": True})
+        check(st == 403 and out.get("error") == RM.END_OF_NIGHT_SIGN_IN
+              and R.svc.machine.held_look,
+              f"nobody signed in: refused, nothing changed: {st} {out}")
+        st, _h, sv = R.ask("GET", "/api/remote/status")
+        check(sv["schedule"]["end_of_night"] is False,
+              "and the button is not offered to a signed-out screen")
+        # A viewer signed in on an iPad, Jeff on the rack: the viewer's
+        # press ends the look and signs BOTH out.
+        loop = ("127.0.0.1", 5000)
+        _o, _w, jtok, _n = us.sign_in("Jeff", "", True, "rack",
+                                      new_password="Jeff-pw-1234")
+        us.sign_in("Vic", "", True, "rack", new_password="Vic-pw-12345")
+        _o, _w, vtok, _n = us.sign_in("Vic", "Vic-pw-12345", False, "iPad")
+        vck = {"Cookie": f"{U.COOKIE}={vtok}"}
+        st, _h, sv = R.ask("GET", "/api/remote/status", headers=vck)
+        check(sv["schedule"]["end_of_night"] is True,
+              "a signed-in screen is offered End of night")
+        live0 = R.remote.show_live_refusal
+        R.remote.show_live_refusal = lambda: "a scheduled show is live"
+        try:
+            st, _h, out = R.ask("POST", "/api/remote/end-of-night",
+                                {"confirmed": True}, headers=vck)
+            st2, _h, sv = R.ask("GET", "/api/remote/status", headers=vck)
+        finally:
+            R.remote.show_live_refusal = live0
+        check(st == 409 and out.get("error") == RM.END_OF_NIGHT_LIVE and
+              us.session(vtok) is not None and R.svc.machine.held_look and
+              sv["schedule"]["end_of_night"] is False,
+              f"a show live: refused, nobody signed out, not offered: "
+              f"{st} {out}")
+        # A show still to come tonight: not yet, and not offered (review
+        # of #316, P1-1: a tap twice before a show must not sign the
+        # operator out).
+        wait0 = Mach.waiting
+        Mach.waiting = lambda self: True
+        try:
+            st, _h, out = R.ask("POST", "/api/remote/end-of-night",
+                                {"confirmed": True}, headers=vck)
+            st2, _h, sv = R.ask("GET", "/api/remote/status", headers=vck)
+        finally:
+            Mach.waiting = wait0
+        check(st == 409 and out.get("error") == RM.END_OF_NIGHT_TO_COME
+              and us.session(vtok) is not None and
+              sv["schedule"]["end_of_night"] is False,
+              f"a show still to come: refused, nobody signed out, not "
+              f"offered: {st} {out}")
+        # A hold to arm under way is let go by it, as by a sign out.
+        with R.remote._arm_lock:
+            R.remote._holds[0] = {"device": "iPad at 10.20.0.44"}
+        st, _h, out = R.ask("POST", "/api/remote/end-of-night",
+                            {"confirmed": True}, headers=vck)
         R.settle()
         m = R.svc.machine
         check(st == 200 and out.get("ok") and not m.held_look and
-              m.closed_by_operator,
-              f"signed out, confirmed: the held look ends: {st} {out} "
+              m.closed_by_operator and out.get("signed_out") == 3 and
+              us.session(vtok) is None and us.session(jtok) is None and
+              not R.remote._holds,
+              f"a signed-in viewer, confirmed: the held look ends and "
+              f"everyone is signed out, the rack too: {st} {out} "
               f"{m.state}")
         rows = [x for x in R.svc.journal if x.get("action") == "END_NIGHT"]
-        check(rows and rows[-1].get("who") == "signed out",
-              f"journaled as signed out: {rows[-1:]}")
+        check(rows and rows[-1].get("who") == "Vic",
+              f"journaled with who: {rows[-1:]}")
+        _no_dashes(RM.END_OF_NIGHT_SIGN_IN + RM.END_OF_NIGHT_LIVE +
+                   RM.END_OF_NIGHT_TO_COME +
+                   RM.END_OF_NIGHT_CONFIRM + str(out.get("text")),
+                   "End of night's sentences")
+        # No idle look held (a night that went dark): still there for a
+        # signed-in person, and it signs everyone out.
+        _o, _w, jtok, _n = us.sign_in("Jeff", "Jeff-pw-1234", True, "rack")
+        _o, _w, vtok, _n = us.sign_in("Vic", "Vic-pw-12345", False, "iPad")
+        st, _h, out = R.ask("POST", "/api/remote/end-of-night",
+                            {"confirmed": True}, client=loop,
+                            headers={"Cookie": f"{U.COOKIE}={jtok}"})
+        check(st == 200 and out.get("signed_out") == 2 and
+              us.session(vtok) is None and us.session(jtok) is None,
+              f"no idle look held: End of night still signs everyone "
+              f"out: {st} {out}")
         # Signed out over Tailscale: remote._actor says "unsigned, <the
         # device>"; the journal says signed out, and keeps the device.
         R.svc.machine = replace(R.svc.machine, state=S.OFF,
@@ -50443,6 +50521,7 @@ def test_end_of_night_route_anyone_two_steps():
               f"over Tailscale, signed out: journaled as signed out, with "
               f"the device: {rows[-1:]}")
     finally:
+        Mach.waiting = wait_real
         R.remote.users = None
         R.close()
         shutil.rmtree(udir, ignore_errors=True)
@@ -50470,8 +50549,8 @@ def test_end_of_night_button_and_docs():
           "the button is in the next-step bar, hidden until held, a safe "
           "press")
     fn = _js_function(two, "eonShown") or ""
-    check("held_look === true" in fn,
-          f"shown only while the engine says the look is held: {fn!r}")
+    check("end_of_night === true" in fn,
+          f"shown only while the engine says it would take it: {fn!r}")
     tap = _js_function(two, "eonTap") or ""
     check("stopTapStep(EON_TAP, monoNow(), kind, false)" in tap and
           'press("end-of-night", {confirmed:true})' in tap and
@@ -50494,7 +50573,8 @@ def test_end_of_night_button_and_docs():
                         text.find("End of night") + 400], name)
     op = read("OPERATOR.md")
     for words in ("Keep the idle look until End of night",
-                  "Anyone may\n  press it, signed in or not",
+                  "Only a\n  signed-in person can press it",
+                  "it signs\n  everyone out on every screen",
                   "| ltcplay restarts |", "The hand over to the next night"):
         check(words.lower() in op.lower(), f"OPERATOR.md says {words!r}")
     print("  ok")
@@ -57333,9 +57413,10 @@ def test_tailscale_acts_as_an_ipad_signed_in():
 
 def test_tailscale_session_idle_and_binding():
     section("remote access over Tailscale (cold review of #244, M2 and "
-            "minors): a Tailscale sign-in signs out after 30 minutes with no "
-            "press or beat (the admin's idle sign out only shortens it; "
-            "status polls never count; the rack screen's rule unchanged); a "
+            "minors; Jeff, 2026-11-28): a Tailscale sign-in has no idle "
+            "sign out of its own any more (the 30 minutes signed operators "
+            "out mid-night); the admin's idle sign out, when one is set, "
+            "ends it as it ends any sign-in (status polls never count); a "
             "Tailscale session presented by another login, address or "
             "surface is ended and audited; a rack sign-in is never taken "
             "over Tailscale; checklist records carry the login")
@@ -57380,27 +57461,36 @@ def test_tailscale_session_idle_and_binding():
         check(us.session(tok).get("tailscale") ==
               {"login": _TS_LOGIN, "ip": "100.88.1.2"},
               "the session is bound to its login and address")
-        now[0] += 29 * 60
-        check(me(ck) == "Ollie", "29 minutes: still signed in")
-        _ask(D, "POST", "/api/remote/hold", {"seen": R.seen()},
-             client=_TS_PEER, headers={"Cookie": ck})
-        now[0] += 29 * 60
-        for _i in range(5):
-            me(ck)                       # polls never count as a press
-        check(me(ck) == "Ollie", "a press keeps it signed in")
-        now[0] += 2 * 60
-        check(me(ck) is None and us.session(tok) is None,
-              "31 minutes with no press: signed out by itself")
-        check(U.TAILSCALE_IDLE_S == 30 * 60, "30 minutes, a named constant")
-        # The admin's idle sign out only shortens it.
+        now[0] += 31 * 60
+        check(me(ck) == "Ollie" and us.session(tok) is not None,
+              "31 minutes with no press: still signed in (Jeff, "
+              "2026-11-28: no idle sign out of Tailscale's own)")
+        now[0] += 6 * 3600
+        check(me(ck) == "Ollie", "and six hours on, with the admin's idle "
+                                 "sign out off")
+        check(not hasattr(U, "TAILSCALE_IDLE_S"),
+              "the 30 minute constant is gone")
+        # The admin's idle sign out, when one is set, ends it as it ends
+        # any sign-in: polls never count as a press, a press does.
         us.set_idle(10)
         ck = ts_sign_in()
-        now[0] += 11 * 60
-        check(me(ck) is None, "idle sign out 10 min: 10 min on Tailscale")
+        now[0] += 9 * 60
+        _ask(D, "POST", "/api/remote/hold", {"seen": R.seen()},
+             client=_TS_PEER, headers={"Cookie": ck})
+        now[0] += 9 * 60
+        for _i in range(5):
+            me(ck)                       # polls never count as a press
+        check(me(ck) == "Ollie", "idle sign out 10 min: a press keeps it")
+        now[0] += 2 * 60
+        check(me(ck) is None, "idle sign out 10 min: 11 min with no press "
+                              "signs a Tailscale sign-in out")
         us.set_idle(120)
         ck = ts_sign_in()
         now[0] += 31 * 60
-        check(me(ck) is None, "idle sign out 120 min: still 30 on Tailscale")
+        check(me(ck) == "Ollie", "idle sign out 120 min: 31 min is still "
+                                 "signed in on Tailscale")
+        now[0] += 90 * 60
+        check(me(ck) is None, "and 121 min is signed out")
         us.set_idle(0)
         _o, _w, jtok, _n = us.sign_in("Jeff", "", True, "rack",
                                       new_password="Jeff-pw-1234")
@@ -57434,6 +57524,58 @@ def test_tailscale_session_idle_and_binding():
                 "refused" for a in audit[n0:]),
                   f"presented by {why}: rejected, ended, audited: "
                   f"{audit[n0:]}")
+        # Access taken away ends the sign-in itself, not only the door
+        # (cold review of #314, P1-1): a login taken off the list, then
+        # Tailscale switched off. The rack sign-in is never touched.
+        import types
+        su = types.SimpleNamespace(
+            session={"name": "Jeff", "role": U.SUPERUSER, "local": True},
+            local=True, tailscale=False, user="Jeff", screen="rack")
+        rm.tailscale_close = lambda: None
+        ck = ts_sign_in()
+        tok = ck.split("=", 1)[1]
+        st, out = rm.set_tailscale_logins({"logins": [_TS_LOGIN]}, su)
+        check(st == 200 and us.session(tok) is not None,
+              f"a list that still has the login keeps its sign-in: {st} "
+              f"{out}")
+        st, out = rm.set_tailscale_logins({"logins": ["bo@x.org"]}, su)
+        check(st == 200 and us.session(tok) is None and
+              us.session(jtok) is not None,
+              f"a login taken off the list is signed out at once, the "
+              f"rack sign-in kept: {st}")
+        rm.set_tailscale_logins({"logins": [_TS_LOGIN]}, su)
+        check(us.session(tok) is None,
+              "and put back on the list, the old sign-in is still gone")
+        ck = ts_sign_in()
+        tok = ck.split("=", 1)[1]
+        st, out = rm.set_tailscale({"on": False}, su)
+        check(us.session(tok) is None and us.session(jtok) is not None,
+              f"Tailscale switched off signs every Tailscale sign-in out, "
+              f"the rack sign-in kept: {st}")
+        RM.save_settings(R.work, tailscale_remote=True)
+        rm._tailscale_cache = None
+        # The SuperUser's own 15 minutes hold over Tailscale too, now the
+        # only limit there (P1-2).
+        ck = ts_sign_in()
+        tok = ck.split("=", 1)[1]
+        load0 = us._load
+
+        def as_superuser():
+            doc = json.loads(json.dumps(load0()))
+            doc["users"]["Ollie"]["role"] = U.SUPERUSER
+            return doc
+        us._load = as_superuser
+        try:
+            now[0] += 14 * 60
+            alive = tok in us._sessions and us.machine_user() is not None \
+                and tok in us._sessions
+            now[0] += 2 * 60
+            us.machine_user()
+            check(alive and tok not in us._sessions,
+                  "a SuperUser on Tailscale is signed out after 15 idle "
+                  "minutes, and not before")
+        finally:
+            us._load = load0
         # A rack sign-in over Tailscale: signed out there, kept here.
         got = me(f"{U.COOKIE}={jtok}")
         check(got is None and us.session(jtok) is not None,
@@ -59481,11 +59623,34 @@ def test_remote_has_no_arm_route():
     # the engine's own hazer list that flamesafe types "hazer", through
     # the per-hazer arm (hazers.Hazers.arm_all); never a flame group or a
     # laser. Pinned below, and in test_arm_all_hazers_only_arms_hazers.
-    check(armish == ["arm-hold", "arm-release", "hazers-arm-all",
-                     "laser-arm", "screen-arming"],
+    # arm-request and arm-confirm (Jeff, 2026-11-27: tap, then confirm,
+    # from a phone, confirmarm.py) arm nothing by themselves either: the
+    # tap answers a ticket, and the Confirm reaches the arm only through
+    # arm_hold, the hold's own handler, which the Stream Deck reads.
+    # Pinned below, and in test_confirm_arm_tap_then_confirm.
+    check(armish == ["arm-confirm", "arm-hold", "arm-release",
+                     "arm-request", "hazers-arm-all", "laser-arm",
+                     "screen-arming"],
           f"the only flame arm routes are the hold and its release, the "
-          f"one laser arm route, the hazer-only Arm all hazers and the "
-          f"switch: {armish}")
+          f"tap and its Confirm that stand in for the hold, the one laser "
+          f"arm route, the hazer-only Arm all hazers and the switch: "
+          f"{armish}")
+    import inspect as _insp0
+    from ltcplay import confirmarm as _CA0
+    ca_src = _insp0.getsource(_CA0)
+    rq_src = _insp0.getsource(RM.Remote.arm_request) + \
+        _insp0.getsource(RM.Remote.arm_confirm) + \
+        _insp0.getsource(RM.Remote.confirm_arming) + \
+        _insp0.getsource(RM.Remote.confirm_arm_refusal)
+    check("confirmarm.ConfirmArm(\n                        self.arm_hold,"
+          in rq_src and "_holds[" not in rq_src and
+          "arm.wanted" not in rq_src and "import" not in
+          ca_src.split('"""', 2)[2].replace("import hmac", "")
+          .replace("import secrets", "").replace("import threading", "")
+          .replace("import time", ""),
+          "the tap and its Confirm reach the arm only through arm_hold: "
+          "they never write a hold themselves, and confirmarm.py imports "
+          "nothing of the engine, the deck or flamesafe")
     import inspect as _insp
     from ltcplay import hazers as _HZ
     from ltcplay import users as _U
@@ -70200,6 +70365,383 @@ def test_stream_deck_start_stop_is_one_key():
               f"no Hold or Abort face, the spare key blank: {sorted(faces)}")
     finally:
         restore()
+    print("  ok")
+
+
+def test_confirm_arm_tap_then_confirm():
+    section("tap, then confirm, to arm from a phone (Jeff, 2026-11-27): an "
+            "Arm tap arms nothing and answers a one-use ticket; only a "
+            "Confirm from the same device, 0.3 to 5 s later, starts the "
+            "engine's own hold to arm, which the engine then beats itself "
+            "until the Stream Deck takes it; a Stop or a disarm after the "
+            "Arm tap refuses the Confirm, one during the hold ends it, and "
+            "it never carries on; 3 s with no take lets go")
+    S = _sched()
+    if S is None:
+        return
+    from ltcplay import remote as RM
+    from ltcplay import confirmarm as CA
+    from ltcplay import users as US
+    check(CA.TICKET_S == 5.0 and CA.CONFIRM_MIN_S == 0.3 and
+          CA.DRIVE_MAX_S == 3.0 and CA.BEAT_S == RM.ARM_BEAT_PERIOD_S,
+          "the numbers are what Jeff approved: 5 s to confirm, never the "
+          "same tap, 3 s to be taken, the hold's own beat")
+    check(RM.CONFIRM_ARM_ROUTES == ("arm-request", "arm-confirm") and
+          all(r in RM.POST_ROUTES and US.REMOTE_ROUTES.get(r) == "arm"
+              for r in RM.CONFIRM_ARM_ROUTES),
+          "both taps are routes of the arm row, like the hold")
+    R = _arm_rig(S)
+    R.remote.confirm_arm_threaded = False
+    other = ("10.20.0.45", 50001)
+
+    def step(dt=0.1):
+        R.mono[0] += dt
+        R.wall[0] += dt
+        R.remote._deck_seen = R.mono[0]
+        R.feed()
+
+    def tap(group="front row", **kw):
+        R.remote._deck_seen = R.mono[0]
+        return R.ask("POST", "/api/remote/arm-request",
+                     dict({"group": group, "seen": R.seen()}), **kw)
+
+    def confirm(ticket, group="front row", **kw):
+        R.remote._deck_seen = R.mono[0]
+        return R.ask("POST", "/api/remote/arm-confirm",
+                     {"group": group, "seen": R.seen(), "ticket": ticket},
+                     **kw)
+
+    def holds():
+        return R.remote.deck_input()["holds"]
+
+    def runs():
+        return R.remote.confirm_arming().view()["runs"]
+    try:
+        # Switched off: neither tap is taken.
+        RM.save_settings(R.work, screen_arming=False)
+        st, _h, out = tap()
+        check(st == 403 and out.get("arming_off") is True,
+              f"screen arming off: the Arm tap is refused: {st} {out}")
+        st, _h, out = confirm("x")
+        check(st == 403 and out.get("arming_off") is True,
+              f"and the Confirm: {st} {out}")
+        RM.save_settings(R.work, screen_arming=True)
+        # The Arm tap: a ticket, nothing held, nothing armed.
+        st, _h, out = tap()
+        tk = out.get("ticket")
+        check(st == 200 and isinstance(tk, str) and len(tk) >= 16 and
+              out["expires_s"] == 5.0 and holds() == [] and
+              R.groups[0]["armed"] == "disarmed",
+              f"an Arm tap answers a ticket and holds nothing: {st} {out}")
+        v = R.remote.confirm_arming().view("iPad at 10.20.0.44")
+        check(len(v["waiting"]) == 1 and v["waiting"][0]["mine"] and
+              "ticket" not in v["waiting"][0] and tk not in repr(v),
+              f"the status says who is waiting, never the ticket: {v}")
+        # The same tap is never both.
+        st, _h, out = confirm(tk)
+        check(st == 409 and out["error"] == CA.TOO_SOON and holds() == [],
+              f"a Confirm with the Arm tap itself is refused: {st} {out}")
+        step(1.0)
+        st, _h, out = confirm(tk)
+        check(st == 409 and out["error"] == CA.NO_TICKET and holds() == [],
+              f"and that ticket is spent: {st} {out}")
+        # Another device, another group, too late, a made-up ticket.
+        st, _h, out = tap()
+        tk = out["ticket"]
+        step(1.0)
+        st, _h, out = confirm(tk, client=other)
+        check(st == 409 and out["error"] == CA.NO_TICKET and holds() == [],
+              f"another device's Confirm is refused: {st} {out}")
+        # The ticket itself: this device, a wrong ticket, then the right.
+        st, _h, out = confirm(tk[:-1] + ("A" if tk[-1] != "A" else "B"))
+        check(st == 409 and out["error"] == CA.NO_TICKET and holds() == [],
+              f"the right device with a wrong ticket is refused: {out}")
+        v = R.remote.confirm_arming().view("iPad at 10.20.0.44")
+        check(len(v["waiting"]) == 1,
+              "and neither spent it: nobody else's Confirm, and no wrong "
+              "ticket, takes an Arm tap away from the one who made it")
+        st, _h, out = confirm(tk)
+        check(st == 200 and len(holds()) == 1,
+              f"the right ticket from the right device is taken: {out}")
+        R.remote.cancel_holds("the test lets it go")
+        step()
+        R.remote.confirm_arming().tick()
+        check(runs()[0]["state"] == "refused" and holds() == [],
+              "(let go again for the cases below)")
+        step(3.0)
+        st, _h, out = tap()
+        tk = out["ticket"]
+        st, _h, out = tap(client=other)
+        check(st == 409 and "already arming" in out["error"],
+              f"a second device cannot tap Arm on a waiting group: {out}")
+        step(1.0)
+        st, _h, out = confirm(tk, group="cat-walk")
+        check(st == 409 and out["error"] == CA.NO_TICKET and holds() == [],
+              f"a ticket is its own group's only: {st} {out}")
+        step(4.5)
+        st, _h, out = confirm(tk)
+        check(st == 409 and out["error"] == CA.TOO_LATE and holds() == [],
+              f"a Confirm 5.5 s after the tap is refused: {st} {out}")
+        st, _h, out = confirm("A" * 24)
+        check(st == 409 and out["error"] == CA.NO_TICKET and holds() == [],
+              "a made-up ticket is refused")
+        # The ticket is one device's and one person's (with sign-ins the
+        # same person may be on two phones, and two people on one).
+        import types as _ty
+        tt = [50.0]
+        pressed = []
+        solo = CA.ConfirmArm(
+            lambda b, c: (pressed.append(b), (200, {"hold_id": 1}))[1],
+            lambda i, t: None, lambda *a: "", clock=lambda: tt[0],
+            wall=lambda: tt[0], threaded=False)
+        pa, pb = (_ty.SimpleNamespace(device="phone A", token=""),
+                  _ty.SimpleNamespace(device="phone B", token=""))
+        _c, o = solo.request(0, "g", pa, "Jeff", "iPad", 1)
+        tt[0] += 1
+        c1, o1 = solo.confirm(0, "g", pb, "Jeff", "iPad", 1, o["ticket"])
+        _c, o = solo.request(0, "g", pa, "Jeff", "iPad", 1)
+        tt[0] += 1
+        c2, o2 = solo.confirm(0, "g", pa, "Andy", "iPad", 1, o["ticket"])
+        check(c1 == 409 and o1["error"] == CA.NO_TICKET and c2 == 409 and
+              o2["error"] == CA.NO_TICKET and pressed == [],
+              f"the same person on another phone, or another person on "
+              f"the same phone, cannot confirm: {c1} {c2} {pressed}")
+        _c, o = solo.request(0, "g", pa, "Jeff", "iPad", 1)
+        tt[0] += 1
+        c3, _o = solo.confirm(0, "g", pa, "Jeff", "iPad", 1, o["ticket"])
+        check(c3 == 200 and pressed == [{"group": 0, "seen": 1}],
+              f"and the one who tapped can: {c3} {pressed}")
+        # The rules of a hold, at the tap.
+        st, _h, out = tap("wave flamer")
+        check(st == 409 and "already armed" in out["error"],
+              f"an armed group is not tapped: {st} {out}")
+        st, _h, out = tap("no such")
+        check(st == 400, "a group flamesafe does not report is refused")
+        st, _h, out = R.ask("POST", "/api/remote/arm-request",
+                            {"group": "front row",
+                             "seen": R.seen() - 2600})
+        check(st == 409 and "2.5 s old" in out["error"],
+              f"a page status 2.6 s old cannot tap Arm: {st} {out}")
+        R.remote._deck_seen = R.mono[0] - 5
+        st, _h, out = R.ask("POST", "/api/remote/arm-request",
+                            {"group": "front row", "seen": R.seen()})
+        check(st == 409 and "Stream Deck program" in out["error"],
+              f"no Stream Deck program reading: refused at the tap: {out}")
+        # A Stop (every hold cut) between the tap and the Confirm.
+        st, _h, out = tap()
+        tk = out["ticket"]
+        step(0.5)
+        R.remote.cancel_holds("a Stop")
+        step(0.5)
+        st, _h, out = confirm(tk)
+        check(st == 409 and out["error"] == RM.CONFIRM_ARM_CUT and
+              holds() == [],
+              f"a Stop after the Arm tap refuses the Confirm, though the "
+              f"page has read a newer status since: {st} {out}")
+        _no_dashes(RM.CONFIRM_ARM_CUT + CA.TOO_SOON + CA.TOO_LATE +
+                   CA.NO_TICKET + CA.TIMED_OUT + CA.ELSEWHERE +
+                   CA.SIGNED_OUT, "the confirmed arm's sentences")
+        # The whole thing: tap, confirm, the engine beats, the deck takes.
+        step(3.0)
+        st, _h, out = tap()
+        tk = out["ticket"]
+        step(0.6)
+        st, _h, out = confirm(tk)
+        hs = holds()
+        check(st == 200 and out["state"] == "holding" and len(hs) == 1 and
+              hs[0]["group"] == 0 and hs[0]["fresh"] and
+              hs[0]["held_s"] == 0.0 and
+              hs[0]["who"] == "iPad at 10.20.0.44",
+              f"a Confirm starts the engine's own hold, at nothing held: "
+              f"{st} {out} {hs}")
+        hid = hs[0]["id"]
+        for _ in range(10):
+            step()
+            R.remote.confirm_arming().tick()
+        hs = holds()
+        check(len(hs) == 1 and hs[0]["id"] == hid and hs[0]["fresh"] and
+              abs(hs[0]["held_s"] - RM.SCREEN_HOLD_S) < 1e-6,
+              f"ten beats of the engine's own prove the 1 s the deck "
+              f"needs, on the same hold: {hs}")
+        check(runs()[0]["state"] == "holding",
+              "and nothing is claimed before the deck takes it")
+        R.groups[0]["wanted"] = True
+        R.feed()
+        R.remote.deck_input(f"taken={hid}")
+        step()
+        R.remote.confirm_arming().tick()
+        check(runs()[0]["state"] == "armed" and holds() == [] and
+              any(r.get("action") == "arm confirm" and
+                  r.get("outcome") == "armed" for r in R.svc.journal),
+              f"the deck took it: said, journaled, the hold over: {runs()}")
+        st, _h, out = R.ask("GET", "/api/remote/status")
+        cf = (out.get("arming") or {}).get("confirm") or {}
+        check(st == 200 and cf.get("runs") and
+              cf["runs"][0]["state"] == "armed" and cf["runs"][0]["mine"],
+              f"the status carries the run for the page: {cf}")
+        # A disarm of the group during the engine's hold: it ends, and the
+        # watcher never presses again.
+        R.groups[0]["wanted"] = False
+        R.feed()
+        step(3.0)
+        st, _h, out = tap()
+        step(0.6)
+        st, _h, out = confirm(out["ticket"])
+        check(st == 200 and len(holds()) == 1, f"a second run: {st} {out}")
+        for _ in range(3):
+            step()
+            R.remote.confirm_arming().tick()
+        R.remote.cancel_holds("Disarm all")
+        step()
+        R.remote.confirm_arming().tick()
+        check(runs()[0]["state"] == "refused" and holds() == [] and
+              runs()[0]["text"] == CA.CUT,
+              f"a cut during the hold ends the run, said as the cut it "
+              f"was: {runs()}")
+        # The cut alone ends it, whatever became of the hold: a hold put
+        # back by hand after the cut is let go on the next beat.
+        step(3.0)
+        st, _h, out = tap()
+        step(0.6)
+        st, _h, out = confirm(out["ticket"])
+        step()
+        R.remote.confirm_arming().tick()
+        with R.remote._arm_lock:
+            kept = dict(R.remote._holds[0])
+        R.remote.cancel_holds("a Stop")
+        with R.remote._arm_lock:
+            R.remote._holds[0] = kept
+        step()
+        R.remote.confirm_arming().tick()
+        check(runs()[0]["state"] == "refused" and
+              runs()[0]["text"] == CA.CUT and holds() == [],
+              f"a beat after a cut stamped since the Confirm lets the hold "
+              f"go even if it is still there: {runs()} {holds()}")
+        # The group's own Disarm, through its route, during the hold.
+        step(3.0)
+        st, _h, out = tap()
+        step(0.6)
+        st, _h, out = confirm(out["ticket"])
+        step()
+        R.remote.confirm_arming().tick()
+        st, _h, out = R.ask("POST", "/api/remote/group-disarm",
+                            {"group": "front row", "seen": R.seen()})
+        step()
+        R.remote.confirm_arming().tick()
+        check(runs()[0]["state"] == "refused" and holds() == [],
+              f"the group's Disarm ends the run: {st} {runs()}")
+        # Armed by something else while the engine holds: never credited.
+        step(3.0)
+        st, _h, out = tap()
+        step(0.6)
+        st, _h, out = confirm(out["ticket"])
+        step()
+        R.remote.confirm_arming().tick()
+        R.groups[0]["wanted"] = True
+        R.feed()
+        for _ in range(7):
+            step()
+            R.remote.confirm_arming().tick()
+        check(runs()[0]["state"] == "elsewhere" and
+              runs()[0]["text"] == CA.ELSEWHERE and holds() == [],
+              f"asked for with no word from the deck that this press did "
+              f"it: said as armed elsewhere, never as this press's: "
+              f"{runs()}")
+        R.groups[0]["wanted"] = False
+        R.groups[0]["armed"] = "disarmed"
+        R.feed()
+        # The words never say "nothing was armed" over a group that is.
+        tt2 = [10.0]
+        lamp = [False]
+        hid2 = [0]
+
+        def press2(b, c):
+            if b.get("hold_id") is None:
+                hid2[0] += 1
+            return 200, {"hold_id": hid2[0]}
+        slow = CA.ConfirmArm(press2, lambda i, t: None, lambda *a: "",
+                             asked=lambda i: lamp[0],
+                             clock=lambda: tt2[0], wall=lambda: tt2[0],
+                             threaded=False)
+        pa2 = _ty.SimpleNamespace(device="phone A", token="")
+        _c, o = slow.request(0, "front row", pa2, "Jeff", "iPad", 1)
+        tt2[0] += 1
+        slow.confirm(0, "front row", pa2, "Jeff", "iPad", 1, o["ticket"])
+        lamp[0] = True
+        tt2[0] += CA.DRIVE_MAX_S + 0.1
+        slow.tick()
+        sr = slow.view()["runs"][0]
+        check(sr["state"] == "timeout" and
+              sr["text"] == CA.ARMED_ANYWAY.format(g="front row") and
+              "Nothing was armed" not in sr["text"],
+              f"3 s up with the group in fact asked for: the words say "
+              f"armed, and to check the lamp: {sr}")
+        _no_dashes(CA.ARMED_ANYWAY + CA.CUT + CA.BROKE, "the run's words")
+        # A sign out during the hold, and a watcher that raises.
+        live = [True]
+        gone = []
+        so = CA.ConfirmArm(press2, lambda i, t: gone.append((i, t)),
+                           lambda *a: "", session_live=lambda c: live[0],
+                           clock=lambda: tt2[0], wall=lambda: tt2[0],
+                           threaded=False)
+        _c, o = so.request(0, "g", pa2, "Jeff", "iPad", 1)
+        tt2[0] += 1
+        so.confirm(0, "g", pa2, "Jeff", "iPad", 1, o["ticket"])
+        live[0] = False
+        tt2[0] += 0.1
+        so.tick()
+        check(so.view()["runs"][0]["text"] == CA.SIGNED_OUT and
+              gone == [(0, "phone A")],
+              f"a sign out during the hold lets it go: {so.view()['runs']}")
+
+        def boom(c):
+            raise RuntimeError("x")
+        bad = CA.ConfirmArm(press2, lambda i, t: gone.append("b"),
+                            lambda *a: "", session_live=boom,
+                            clock=lambda: tt2[0], wall=lambda: tt2[0],
+                            threaded=False)
+        _c, o = bad.request(0, "g", pa2, "Jeff", "iPad", 1)
+        tt2[0] += 1
+        bad.confirm(0, "g", pa2, "Jeff", "iPad", 1, o["ticket"])
+        tt2[0] += 0.1
+        bad.tick()
+        check(bad.view()["runs"][0]["state"] == "refused" and
+              bad.view()["runs"][0]["text"] == CA.BROKE and "b" in gone and
+              bad.request(0, "g", pa2, "Jeff", "iPad", 1)[0] == 200,
+              f"a check that raises ends the run and lets go; the group "
+              f"can be tapped again: {bad.view()['runs']}")
+        # A new sign-in is a new person at the phone: an old ticket is not
+        # theirs.
+        tk1 = _ty.SimpleNamespace(device="phone A", token="session-1")
+        tk2 = _ty.SimpleNamespace(device="phone A", token="session-2")
+        _c, o = bad.request(1, "h", tk1, "Jeff", "iPad", 1)
+        tt2[0] += 1
+        c9, o9 = bad.confirm(1, "h", tk2, "Jeff", "iPad", 1, o["ticket"])
+        check(c9 == 409 and o9["error"] == CA.NO_TICKET,
+              f"a ticket from before a sign out and back in is refused: "
+              f"{c9} {o9}")
+        for _ in range(15):
+            step()
+            R.remote.confirm_arming().tick()
+        check(holds() == [] and R.groups[0]["armed"] == "disarmed",
+              "and nothing is held again: an interrupted arm never "
+              "carries on")
+        # Nobody takes it: let go at 3 s.
+        step(3.0)
+        st, _h, out = tap()
+        step(0.6)
+        st, _h, out = confirm(out["ticket"])
+        for _ in range(32):
+            step()
+            R.remote.confirm_arming().tick()
+        check(runs()[0]["state"] == "timeout" and
+              runs()[0]["text"] == CA.TIMED_OUT and holds() == [],
+              f"3 s with no deck taking it: let go, said: {runs()}")
+    finally:
+        ca = R.remote.confirm_arm
+        if ca is not None:
+            ca.close()
+        R.close()
     print("  ok")
 
 
@@ -83336,6 +83878,619 @@ def _tp_lines(R, outcome):
             if r.get("action") == "purge" and r.get("outcome") == outcome]
 
 
+def test_phone_master_disarm():
+    section("the phone page's master DISARM (Jeff, 2026-11-27): one "
+            "request, and the engine does every step itself; the flames "
+            "always; hazers, lasers and Stop are this show machine's three "
+            "switches, hazers and lasers on when the setting is missing or "
+            "cannot be read; an admin changes them, never with a show "
+            "playing or anything armed")
+    S = _sched()
+    if S is None:
+        return
+    import json as _j
+    from ltcplay import remote as RM
+    from ltcplay import users as US
+    check(RM.PHONE_MASTER_DEFAULT == {"hazers": True, "lasers": True,
+                                      "stop": False} and
+          US.REMOTE_ROUTES["master-disarm"] == "safety" and
+          US.classify("/api/remote/master-disarm", {}) == "safety" and
+          US.REMOTE_ROUTES["master-disarm-mode"] == "settings" and
+          all(r in RM.POST_ROUTES for r in RM.MASTER_ROUTES),
+          "the press is a safety press, never restricted; its switches "
+          "are the settings row's")
+    R = _morning_rig(S, _MO_CONFIG)
+    loop = ("127.0.0.1", 5000)
+    R.groups[2]["armed"], R.groups[2]["wanted"] = "disarmed", False
+    R.feed()
+    four = ("laser-1", "laser-2", "laser-3", "laser-4")
+
+    def press():
+        R.remote._master_mode = None
+        return R.ask("POST", "/api/remote/master-disarm",
+                     {"seen": R.seen()})
+
+    def switch(**kw):
+        R.remote._deck_seen = R.mono[0]
+        return R.ask("POST", "/api/remote/master-disarm-mode",
+                     dict(kw, seen=R.seen()), client=loop)
+
+    def lasers():
+        return sorted(R.m.laser_arm.armed_ids())
+
+    def saved():
+        return RM.load_settings(R.work)["phone_master_disarm"]
+    try:
+        st, _h, out = R.ask("GET", "/api/remote/status")
+        check(out["phone"] == {"master": RM.PHONE_MASTER_DEFAULT,
+                               "master_locked": ""},
+              f"no setting: hazers and lasers too, no Stop, and it may be "
+              f"changed: {out.get('phone')}")
+        # Everything: the lasers go too. Not changed with one armed.
+        _mo_arm(R, *four)
+        check(len(lasers()) == 4, f"(set up: lasers armed: {lasers()})")
+        st, _h, out = switch(lasers=False)
+        check(st == 409 and "A laser is armed" in out["error"] and
+              saved() == RM.PHONE_MASTER_DEFAULT,
+              f"with a laser armed its meaning is not changed: {st} {out}")
+        st, _h, out = press()
+        check(st == 200 and out["done"] == ["Flames", "Lasers"] and
+              lasers() == [],
+              f"flames and lasers in one request (this rig has no hazers, "
+              f"which is no failure), and no Stop: {st} {out} {lasers()}")
+        # The flames are never a switch.
+        st, _h, out = switch(flames=False)
+        st2, _h, out2 = switch(lasers="no")
+        check(st == 400 and st2 == 400 and
+              saved() == RM.PHONE_MASTER_DEFAULT,
+              f"the flames cannot be switched off, and a switch is true or "
+              f"false: {st} {out} {st2} {out2}")
+        # Lasers off: they stay armed. One switch changes only itself.
+        st, _h, out = switch(lasers=False)
+        check(st == 200 and saved() == {"hazers": True, "lasers": False,
+                                        "stop": False},
+              f"nothing armed: an admin's change is saved, the other "
+              f"switches kept: {st} {out} {saved()}")
+        _mo_arm(R, *four)
+        st, _h, out = press()
+        check(st == 200 and out["done"] == ["Flames"] and
+              len(lasers()) == 4,
+              f"lasers off: they stay armed: {st} {out} {lasers()}")
+        R.m.laser_arm.disarm_all("the test")
+        R.m.laser_arm.run_pending()
+        # Stop only when its switch is on.
+        st, _h, out = switch(stop=True, lasers=True)
+        st2, _h, out2 = press()
+        check(st == 200 and st2 in (200, 500) and
+              ("Stop" in out2.get("done", []) or
+               any(f.startswith("Stop:") for f in out2.get("failed", []))),
+              f"Stop on: Stop is one of its steps: {st2} {out2}")
+        # A setting that cannot be read, or is not the three switches:
+        # hazers and lasers too, never less.
+        for bad in ("{ not json", _j.dumps({"phone_master_disarm": "all"}),
+                    _j.dumps({"phone_master_disarm": {"lasers": 0}})):
+            with open(os.path.join(R.work, RM.SETTINGS_FILE), "w",
+                      encoding="utf-8") as fh:
+                fh.write(bad)
+            R.remote._master_mode = None
+            check(R.remote.master_mode() == RM.PHONE_MASTER_DEFAULT,
+                  f"a setting that cannot be used ({bad[:28]}): hazers and "
+                  f"lasers too, never less: {R.remote.master_mode()}")
+        with open(os.path.join(R.work, RM.SETTINGS_FILE), "w",
+                  encoding="utf-8") as fh:
+            _j.dump({"screen_arming": True}, fh)
+        # A step that fails is said, and the others are still done.
+        _mo_arm(R, *four)
+        real = R.remote.disarm_all
+        R.remote.disarm_all = lambda who, screen: (
+            409, {"ok": False, "plain": False, "text": "flamesafe did not "
+                  "answer.", "error": "flamesafe did not answer."})
+        try:
+            st, _h, out = press()
+        finally:
+            R.remote.disarm_all = real
+        check(st == 500 and out["ok"] is False and
+              out["error"].startswith("NOT ALL DISARMED. Flames:") and
+              out["done"] == ["Lasers"] and lasers() == [],
+              f"the flame step failing is said, and the lasers are still "
+              f"disarmed: {st} {out} {lasers()}")
+        _no_dashes(out["error"], "the master DISARM's failure")
+        flt = [r for r in R.svc.journal
+               if r.get("action") == "master disarm"]
+        check(flt and "NOT ALL DISARMED" in str(flt[-1].get("text")) and
+              any(r.get("outcome") == "done" for r in flt),
+              f"a failed master DISARM is in the journal as a fault, and a "
+              f"good one as done: {flt[-2:]}")
+        # Cold review of #312. The flames go FIRST, before the setting is
+        # read, and a setting that cannot be read at all never stands in
+        # their way; the hazer step is sent when its switch is on.
+        sent = []
+        post0 = R.remote.post
+
+        def post(route, body, ctx):
+            if route != "/api/remote/master-disarm":
+                sent.append(route.rsplit("/", 1)[1])
+            return post0(route, body, ctx)
+        mode0 = R.remote.master_mode
+
+        def no_mode():
+            check(sent[:1] == ["disarm-all"],
+                  f"the flames were sent before the setting was read: "
+                  f"{sent}")
+            raise RecursionError("the settings file")
+        R.remote.post, R.remote.master_mode = post, no_mode
+        try:
+            st, _h, out = press()
+        finally:
+            R.remote.master_mode = mode0
+        check(st == 200 and sent == ["disarm-all", "hazers-off",
+                                     "laser-arm"],
+              f"a setting that cannot be read: flames first, then hazers "
+              f"and lasers, no Stop: {st} {sent} {out}")
+        # A press that arrives late (a phone that lost its link) disarms
+        # everything and does not stop a show started since.
+        check(switch(stop=True)[0] == 200 and
+              R.remote.master_mode()["stop"] is True,
+              "(set up: Stop on, and the engine acts on it at once)")
+        del sent[:]
+        st, _h, out = R.ask("POST", "/api/remote/master-disarm",
+                            {"seen": R.seen(), "age_ms": 60000})
+        check(st == 200 and "stop" not in sent and
+              sent[:1] == ["disarm-all"] and
+              "Press Stop" in " ".join(out.get("skipped") or []),
+              f"a press a minute old disarms and does not Stop, and says "
+              f"so: {st} {sent} {out}")
+        del sent[:]
+        R.ask("POST", "/api/remote/master-disarm",
+              {"seen": R.seen(), "age_ms": 3000})
+        check("stop" in sent, f"a fresh press does Stop: {sent}")
+        # Time in flight counts too: the status it was pressed on was
+        # served a minute ago (the page's own count stops while a phone
+        # sleeps). And an age that is no number is a fresh press, never
+        # an error.
+        del sent[:]
+        st, _h, out = R.ask("POST", "/api/remote/master-disarm",
+                            {"seen": R.seen() - 60000, "age_ms": 0})
+        check(st == 200 and "stop" not in sent and out.get("skipped"),
+              f"pressed on a status a minute old: disarms, no Stop: {st} "
+              f"{sent} {out}")
+        for odd in (float("inf"), "soon", None, -5, True):
+            del sent[:]
+            st, _h, out = R.ask("POST", "/api/remote/master-disarm",
+                                {"seen": R.seen(), "age_ms": odd})
+            check(st in (200, 500) and "stop" in sent and
+                  not out.get("skipped"),
+                  f"an age of {odd!r} is a fresh press and no error: {st} "
+                  f"{sent} {out}")
+        R.remote.post = post0
+        # A press and a status poll never wait on a save under way.
+        import threading as _th
+        got_, t0_ = [], time.monotonic()
+        with R.remote._master_lock:
+            R.remote._master_mode = None
+            th_ = _th.Thread(target=lambda: got_.append(
+                R.remote.master_mode()), daemon=True)
+            th_.start()
+            th_.join(2.0)
+        check(got_ and got_[0]["stop"] is True and
+              time.monotonic() - t0_ < 1.0,
+              f"with a save holding the lock the mode is answered at once "
+              f"from the last one read: {got_}")
+        # Something armed while the change was saved, and the put back
+        # fails: said as the fault it is, never as a plain change.
+        real_save, real_lock = RM.save_settings, R.remote.master_mode_locked
+        calls = []
+
+        def save(folder, **kw):
+            calls.append(kw)
+            if len(calls) == 2:
+                raise OSError("the file is in use")
+            return real_save(folder, **kw)
+
+        def locked_():
+            return "A laser is armed." if calls else ""
+        RM.save_settings, R.remote.master_mode_locked = save, locked_
+        try:
+            st, _h, out = switch(lasers=False)
+        finally:
+            RM.save_settings = real_save
+            R.remote.master_mode_locked = real_lock
+        check(st == 500 and out.get("ok") is False and
+              "could NOT be put back" in out["error"] and
+              out["mode"]["lasers"] is False and
+              R.remote.master_mode()["lasers"] is False and
+              any(r.get("action") == "master disarm mode" and
+                  "could NOT be put back" in str(r.get("text"))
+                  for r in R.svc.journal),
+              f"a change that could not be put back is a fault, with what "
+              f"the button now does: {st} {out}")
+        _no_dashes(out["error"], "the put back failure")
+        check(switch(lasers=True)[0] == 200, "(set right again)")
+        # With no users set up the role matrix lets every press through:
+        # only the show PC itself may change what the button does.
+        st, _h, out = R.ask("POST", "/api/remote/master-disarm-mode",
+                            {"stop": False, "seen": R.seen()})
+        check(not R.remote.users_active() and st == 403 and
+              saved()["stop"] is True,
+              f"no users: a device on the network cannot change it: {st} "
+              f"{out} {saved()}")
+    finally:
+        R.close()
+    print("  ok")
+
+
+def test_confirm_purge_tap_then_confirm():
+    section("tap, then confirm, for a timed purge from a phone (Jeff, "
+            "2026-11-27): a Purge tap selects nothing; only a Confirm from "
+            "the same device, 0.3 to 5 s later, selects the machines; the "
+            "engine keeps the page open, waits for every group armed, "
+            "starts the timed purge through its own route, and clears the "
+            "selection when it is over; a selection taken away is never "
+            "selected again; 5 s with a group not armed clears it")
+    S = _sched()
+    if S is None:
+        return
+    from ltcplay import remote as RM
+    import types
+    from ltcplay import confirmpurge as CP
+    from ltcplay import users as US
+    check(CP.TICKET_S == 5.0 and CP.CONFIRM_MIN_S == 0.3 and
+          CP.ARM_WAIT_S == 5.0 and CP.OPEN_S < 0.5 and CP.BEAT_S == 0.1,
+          "the numbers Jeff approved: 5 s to confirm, never the same tap, "
+          "5 s for the groups to arm, the page's open beat kept up")
+    check(all(r in RM.POST_ROUTES and US.REMOTE_ROUTES.get(r) == "arm"
+              for r in RM.CONFIRM_PURGE_ROUTES),
+          "both taps are routes of the arm row, like the purge's own")
+    R = _morning_rig(S, _MO_CONFIG, link=_FakeTimedLink())
+    R.m.timed_blockers = R.remote.timed_purge_blockers
+    R.remote.confirm_purge_threaded = False
+    link = R.link
+    other = ("10.20.0.45", 50001)
+    phone = "iPad at 10.20.0.44"
+
+    def cp():
+        return R.remote.confirm_purging()
+
+    def step(dt=0.1):
+        R.mono[0] += dt
+        R.wall[0] += dt
+        R.feed()
+        R.remote._deck_seen = R.mono[0]
+        cp().tick()
+        if R.m.purge.timed_running():
+            R.m.purge.timed_send()
+        R.m.tick()
+
+    def run(n):
+        for _ in range(n):
+            step()
+
+    def tap(seconds=2, machines=("g1", "g2"), **kw):
+        return R.ask("POST", "/api/remote/purge-request",
+                     {"machines": list(machines), "seconds": seconds,
+                      "seen": R.seen()}, **kw)
+
+    def confirm(ticket, **kw):
+        return R.ask("POST", "/api/remote/purge-confirm",
+                     {"ticket": ticket, "seen": R.seen()}, **kw)
+
+    def state():
+        return (cp().view()["run"] or {}).get("state")
+
+    def front(armed):
+        R.groups[0]["armed"] = "armed" if armed else "disarmed"
+        R.groups[0]["wanted"] = armed
+        R.feed()
+    try:
+        # The Purge tap: a ticket, nothing selected, nothing fired.
+        st, _h, out = tap()
+        tk = out.get("ticket")
+        check(st == 200 and isinstance(tk, str) and len(tk) >= 16 and
+              out["seconds"] == 2 and R.m.purge.selected == [] and
+              not link.frames,
+              f"a Purge tap answers a ticket and selects nothing: {out}")
+        check(tk not in repr(cp().view()),
+              "the status never carries the ticket")
+        st, _h, out = confirm(tk)
+        check(st == 409 and out["error"] == CP.TOO_SOON and
+              R.m.purge.selected == [],
+              f"a Confirm with the tap itself is refused: {st} {out}")
+        st, _h, out = tap(31)
+        check(st == 409 and "longer than the longest" in out["error"],
+              f"over this show machine's longest: refused at the tap: {out}")
+        # Another device, and a wrong ticket: refused, the ticket kept.
+        st, _h, out = tap()
+        tk = out["ticket"]
+        step(0.6)
+        st, _h, out = confirm(tk, client=other)
+        st2, _h, out2 = confirm(tk[:-1] + ("A" if tk[-1] != "A" else "B"))
+        check(st == 409 and out["error"] == CP.NO_TICKET and st2 == 409 and
+              out2["error"] == CP.NO_TICKET and R.m.purge.selected == [],
+              f"another device, or a wrong ticket, selects nothing: {out} "
+              f"{out2}")
+        # The Confirm: selected in the phone's name, nothing fired yet.
+        st, _h, out = confirm(tk)
+        check(st == 200 and out["state"] == "arming" and
+              R.m.purge.selected == ["g1", "g2"] and
+              R.m.purge.owner == phone and not link.frames,
+              f"the Confirm selects the machines and fires nothing: {st} "
+              f"{out} {R.m.purge.selected} {R.m.purge.owner}")
+        # Its group not armed yet: the engine keeps the page open and
+        # waits. Nothing fires.
+        run(25)
+        check(state() == "arming" and R.m.purge.selected == ["g1", "g2"]
+              and not link.frames and not R.m.purge.timed_running(),
+              f"2.5 s with the group not armed: the selection lives on the "
+              f"engine's own open beat, and nothing fires: {state()}")
+        # flamesafe reports it armed: the timed purge's own hold, then it
+        # runs for its seconds and stops by itself.
+        front(True)
+        run(13)
+        check(state() == "firing" and R.m.purge.timed_running() and
+              link.frames and link.limits and
+              _tp_lines(R, "timed_start"),
+              f"armed: the engine's beats start the timed purge through "
+              f"its own route, with the link's hard end: {state()} "
+              f"{link.limits}")
+        run(22)
+        check(state() == "done" and not R.m.purge.timed_running() and
+              R.m.purge.selected == [] and R.m.purge.owner is None,
+              f"its 2 s up: it stopped by itself and the engine cleared "
+              f"the selection, so the deck lets the group go: "
+              f"{cp().view()['run']} {R.m.purge.selected}")
+        check("front row" in R.m.purge.purge_groups(),
+              f"that clear is the system's, never an operator's Clear: the "
+              f"purge's group stays remembered while flamesafe still "
+              f"reports it armed, so a show start still waits for it: "
+              f"{R.m.purge.purge_groups()}")
+        # A second run from the same screen fires too (its start hold's
+        # beats count on from the first's), and Stop purge from another
+        # screen ends it.
+        step(2.5)
+        st, _h, out = tap()
+        step(0.6)
+        st, _h, out = confirm(out["ticket"])
+        run(15)
+        check(state() == "firing" and R.m.purge.timed_running(),
+              f"a second confirmed purge from the same screen fires: "
+              f"{cp().view()['run']}")
+        st, _h, out = R.ask("POST", "/api/remote/purge-stop",
+                            {"seen": R.seen()}, client=other)
+        run(2)
+        check(st == 200 and state() == "stopped" and
+              not R.m.purge.timed_running() and R.m.purge.selected == [],
+              f"Stop purge from another screen ends it and clears it: "
+              f"{st} {out} {cp().view()['run']}")
+        n_frames = len(link.frames)
+        # Stop purge BEFORE the flame: while the group is arming, and in
+        # the start hold. Nothing is held down here, so Stop purge is the
+        # only cancel, and it must work at every step.
+        for held, what in ((False, "arming"), (True, "the start hold")):
+            front(held)
+            step(2.5)
+            st, _h, out = tap()
+            step(0.6)
+            st, _h, out = confirm(out["ticket"])
+            run(4)
+            check(state() == ("holding" if held else "arming"),
+                  f"(set up: {what}: {state()})")
+            st, _h, out = R.ask("POST", "/api/remote/purge-stop",
+                                {"seen": R.seen()})
+            if held:
+                check("front row" in R.m.purge.purge_groups(),
+                      f"its clear is the system's: with the group still "
+                      f"armed at flamesafe it stays remembered, so a show "
+                      f"start still waits for it to be off: "
+                      f"{R.m.purge.purge_groups()}")
+            front(True)
+            run(20)
+            check(st == 200 and state() == "stopped" and
+                  R.m.purge.selected == [] and
+                  not R.m.purge.timed_running() and
+                  len(link.frames) == n_frames,
+                  f"Stop purge during {what}: ended, cleared, and no "
+                  f"flame ever starts: {st} {out} {cp().view()['run']}")
+        # A machine added by the same device after the Confirm is not on
+        # the ticket: the run ends, and nothing fires.
+        front(False)
+        step(2.5)
+        st, _h, out = tap(machines=("g1",))
+        step(0.6)
+        st, _h, out = confirm(out["ticket"])
+        run(2)
+        st, _h, out = R.ask("POST", "/api/remote/purge-select",
+                            {"machine": "g2", "seen": R.seen()})
+        check(st == 200 and "g2" in R.m.purge.selected,
+              f"(set up: Ground 2 added from the same device: {st} {out})")
+        front(True)
+        run(20)
+        check(state() == "stopped" and
+              cp().view()["run"]["text"] == CP.TAKEN_AWAY and
+              R.m.purge.selected == [] and len(link.frames) == n_frames,
+              f"a machine added after the Confirm ends the run with "
+              f"nothing fired: {cp().view()['run']}")
+        # The group never arms: cleared at 5 s, nothing fired.
+        front(False)
+        step(2.5)
+        st, _h, out = tap()
+        step(0.6)
+        st, _h, out = confirm(out["ticket"])
+        check(st == 200 and R.m.purge.selected == ["g1", "g2"],
+              f"a second run: {st} {out}")
+        run(52)
+        check(state() == "timeout" and
+              cp().view()["run"]["text"] == CP.NOT_ARMED and
+              R.m.purge.selected == [] and len(link.frames) == n_frames,
+              f"5 s with the group not armed: cleared, nothing fired: "
+              f"{cp().view()['run']}")
+        # The selection taken away (a Stop, a Hold, a Clear): never
+        # selected again, and nothing fires even once the group arms.
+        step(2.5)
+        st, _h, out = tap()
+        step(0.6)
+        st, _h, out = confirm(out["ticket"])
+        run(3)
+        R.m.purge.clear("a Stop")
+        run(2)
+        front(True)
+        run(20)
+        check(state() == "stopped" and
+              cp().view()["run"]["text"] == CP.TAKEN_AWAY and
+              R.m.purge.selected == [] and len(link.frames) == n_frames,
+              f"a selection taken away ends the run; nothing is selected "
+              f"or fired again: {cp().view()['run']}")
+        # A Stop, a Hold or a Disarm AFTER the Purge tap voids it: the
+        # Confirm selects nothing (second cold review of #310, P0-1), and
+        # the ticket is spent, so it is never tried twice.
+        front(False)
+        for press in ("disarm-all", "hold", "stop"):
+            step(2.5)
+            st, _h, out = tap()
+            tk = out.get("ticket")
+            step(0.6)
+            stp, _h, outp = R.ask("POST", "/api/remote/" + press,
+                                  {"seen": R.seen(), "confirmed": True})
+            step(0.3)
+            st2, _h, out2 = confirm(tk)
+            front(True)
+            run(20)
+            front(False)
+            check(st == 200 and stp == 200 and st2 == 409 and
+                  out2["error"] == CP.CUT and R.m.purge.selected == [] and
+                  len(link.frames) == n_frames,
+                  f"a Confirm after {press} selects and fires nothing: "
+                  f"{st} {stp} {outp} {st2} {out2}")
+            check(confirm(tk)[2].get("error") == CP.NO_TICKET,
+                  "and its ticket is spent")
+        # The same for the presses that are none of those in the engine:
+        # the show PC page's own Stop, an operator's Clear, and a group
+        # disarmed on the Stream Deck's own key, which the engine only
+        # sees as flamesafe reporting it no longer armed (third review).
+        loop_ = ("127.0.0.1", 5000)
+        for what, press in (
+                ("the show PC page's Stop", lambda: R.ask(
+                    "POST", "/api/stop", {}, client=loop_)),
+                ("an operator's Clear", lambda: R.ask(
+                    "POST", "/api/remote/purge-clear", {"seen": R.seen()},
+                    client=loop_)),
+                ("a disarm on the Stream Deck's own key",
+                 lambda: front(False))):
+            step(2.5)
+            if "Stream Deck" in what:
+                front(True)
+                step(0.2)
+            st, _h, out = tap()
+            tk = out.get("ticket")
+            step(0.6)
+            press()
+            step(0.3)
+            st2, _h, out2 = confirm(tk)
+            front(True)
+            run(20)
+            front(False)
+            check(st == 200 and st2 == 409 and out2["error"] == CP.CUT and
+                  R.m.purge.selected == [] and
+                  len(link.frames) == n_frames,
+                  f"a Confirm after {what} selects and fires nothing: "
+                  f"{st} {out} {st2} {out2}")
+        # A cut that lands inside the very pass that starts the purge
+        # (after its check, before the start): the purge is stopped at
+        # once.
+        step(2.5)
+        st, _h, out = tap()
+        step(0.6)
+        st, _h, out = confirm(out["ticket"])
+        ask0 = cp()._ask
+
+        def ask_cut(name_, body_, ctx_):
+            code_, out_ = ask0(name_, body_, ctx_)
+            if name_ == "purge-timed" and out_.get("started") is True:
+                R.remote.purge_cut_now()
+            return code_, out_
+        cp()._ask = ask_cut
+        try:
+            front(True)
+            run(14)
+        finally:
+            cp()._ask = ask0
+        front(False)
+        check(st == 200 and state() == "stopped" and
+              cp().view()["run"]["text"] == CP.CUT and
+              not R.m.purge.timed_running() and R.m.purge.selected == [],
+              f"a cut inside the pass that starts the purge stops it at "
+              f"once: {cp().view()['run']}")
+        n_frames = len(link.frames)
+        # One group's Disarm while its purge waits to arm ends the run:
+        # nothing fires when the group reports armed after it (P1-1).
+        step(2.5)
+        st, _h, out = tap()
+        step(0.6)
+        st, _h, out = confirm(out["ticket"])
+        run(3)
+        check(st == 200 and state() == "arming",
+              f"(set up: arming: {st} {out})")
+        R.remote.group_disarm({"group": 0}, types.SimpleNamespace(
+            device="Rack screen", screen="Rack screen", local=True,
+            user="", token="", window=""), confirm=False)
+        run(2)
+        front(True)
+        run(20)
+        front(False)
+        check(state() == "stopped" and
+              cp().view()["run"]["text"] == CP.CUT and
+              R.m.purge.selected == [] and len(link.frames) == n_frames,
+              f"one group's Disarm ends a purge that has not fired: "
+              f"{cp().view()['run']}")
+        # A ticket is used once: a second Confirm with it is refused.
+        step(2.5)
+        st, _h, out = tap()
+        tk = out["ticket"]
+        step(0.6)
+        st, _h, out = confirm(tk)
+        st2, _h, out2 = confirm(tk)
+        check(st == 200 and st2 == 409 and out2["error"] == CP.NO_TICKET,
+              f"a ticket is taken once: {st} {st2} {out2}")
+        R.ask("POST", "/api/remote/purge-stop", {"seen": R.seen()})
+        run(2)
+        # A Purge tap inside the purge's own 2 s double tap window is
+        # refused at the tap, in its own words (second review, P2-2).
+        st, _h, out = tap()
+        check(st == 409 and "Wait a moment" in out["error"] and
+              "ticket" not in out,
+              f"a tap under 2 s after a purge ended: refused at the tap, "
+              f"saying to wait: {st} {out}")
+        _no_dashes(out["error"], "the wait sentence")
+        # The watcher's start hold is a window of its own: the page's own
+        # hold still works after a confirmed purge (P2-1).
+        check(cp().view()["run"] is not None and
+              CP.WINDOW == "confirm-purge" and
+              all(o[1] == CP.WINDOW or o[0] != phone
+                  for o in R.m.purge._timed_ended),
+              f"the engine's beats never count against the page's own "
+              f"hold: {list(R.m.purge._timed_ended)}")
+        # A ticket is refused, before anything is selected, for a machine
+        # purge-select would refuse.
+        step(2.5)
+        st, _h, out = R.ask("POST", "/api/remote/lock",
+                            {"kind": "machine", "id": "g2", "on": True})
+        step(0.3)
+        st2, _h, out2 = tap()
+        check(st == 200 and st2 == 409 and "locked out" in out2["error"]
+              and R.m.purge.selected == [],
+              f"a locked out machine on the ticket: refused at the tap, "
+              f"nothing selected: {st} {st2} {out2}")
+        _no_dashes(CP.NO_TICKET + CP.TOO_LATE + CP.TOO_SOON + CP.BUSY +
+                   CP.NOT_ARMED + CP.NOT_STARTED + CP.TAKEN_AWAY + CP.CUT +
+                   CP.SIGNED_OUT + CP.NOT_SELECTED + CP.BROKE,
+                   "the confirmed purge's sentences")
+    finally:
+        c = R.remote.confirm_purge
+        if c is not None:
+            c.close()
+        R.close()
+    print("  ok")
+
+
 def test_timed_purge_flame_link_hard_end():
     section("timed purge, the flame link (Jeff, 2026-10-29): purge_limit "
             "sets a hard end on the link's own clock; past it every frame "
@@ -86340,19 +87495,24 @@ console.log(JSON.stringify(out));
     print("  ok")
 
 
-def test_users_sign_out_after_the_last_show():
-    """Jeff, 2026-10-26: once the night's last show has ended, and N
-    minutes have passed (default 10, 0 is off), everyone signed in is
-    signed out, once for that night; a sign-in after that stays; never
-    while a show is live, held or an Abort stands; no schedule, never."""
-    section("users: everyone is signed out N minutes after the last show "
-            "of the night (default 10, 0 off), once a night; a later "
-            "sign-in stays; never while live, held or aborted")
+def test_users_signed_out_by_end_of_night_and_the_4am_backstop():
+    """Jeff, 2026-11-28: nobody is signed out because a show ended (they
+    purge and test after the last show). End of night signs everyone out
+    everywhere; 4 AM in the show's time zone does too, only after a night
+    that had shows on the schedule, never on a dark day."""
+    section("users: no sign out after the last show any more; End of "
+            "night's sign out is everyone, everywhere, Tailscale too; the "
+            "4 AM backstop signs out everyone from before it, only after a "
+            "night with shows, never a dark day, and waits while a show is "
+            "live or anything is armed; a later sign-in stays")
     import shutil
     import types
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta
     from ltcplay import users as U
     from ltcplay import remote as RM
+    S = _sched()
+    if S is None:
+        return
     d = tempfile.mkdtemp()
     try:
         t, clock = _u_clock()
@@ -86367,13 +87527,16 @@ def test_users_sign_out_after_the_last_show():
                    new_password="right-pw-1")
         us.sign_in("Andy", "andy-temp-1", False, "iPad",
                    new_password="right-pw-2")
-        check(us.last_show_minutes() == 10 and
-              U.LAST_SHOW_SIGNOUT_DEFAULT_MIN == 10 and
-              us.view()["signout_after_last_show_min"] == 10 and
+        check("signout_after_last_show_min" not in us.view() and
+              not hasattr(us, "set_last_show") and
+              not hasattr(us, "last_show") and
+              "last-show-signout" not in U.REMOTE_ROUTES and
+              "last-show-signout" not in RM.USER_POST_ROUTES and
               us.idle_minutes() == 0,
-              "on by default at 10 minutes; idle sign out stays off")
-        info = [None]
-        us.last_show = lambda: info[0]
+              "the sign out after the last show is gone: no setting, no "
+              "route; idle sign out stays off")
+        at = [None]
+        us.backstop = lambda: at[0]
 
         def sin(name, pw, local=True, src="Rack screen"):
             ok, why, tok, _n = us.sign_in(name, pw, local, src)
@@ -86381,159 +87544,138 @@ def test_users_sign_out_after_the_last_show():
             return tok
         a = sin("Jeff", "right-pw-1")
         b = sin("Andy", "right-pw-2", False, "iPad")
-        w[0] += 6 * 3600
-        t[0] += 6 * 3600
+        w[0] += 5 * 24 * 3600
+        t[0] += 60
         check(us.session(a) is not None and us.session(b) is not None,
-              "no last show over (None from the engine): nobody is "
-              "signed out, hours later")
-        ended = w[0]
-        info[0] = {"night": "2026-11-14", "ended": ended}
-        w[0] = ended + 9 * 60 + 59
-        check(us.session(a) is not None and us.machine_user() is not None,
-              "9:59 after the last show ended: still signed in")
-        c = sin("Andy", "right-pw-2", False, "iPad 2")   # inside the grace
-        w[0] = ended + 10 * 60
+              "no backstop named (dark days, None from the engine): "
+              "nobody is signed out, days later")
+        at[0] = w[0] + 60
+        w[0] += 120
+        t[0] += 120
+        c = sin("Andy", "right-pw-2", False, "iPad 2")   # after that 4 AM
+        check(us.machine_user() is None,
+              "the Stream Deck's own read finds it first: the deck acts "
+              "as nobody")
         check(us.session(a) is None and us.session(b) is None and
               us.machine_user() is None,
-              "10 minutes after: every session from before the show ended "
-              "is signed out, and the deck acts as nobody")
+              "the 4 AM the engine names: everyone signed in before it is "
+              "signed out, and the deck acts as nobody")
         check(us.session(c) is not None,
-              "a sign-in after the show ended (inside the grace) is not "
-              "signed out (review of PR #125, P2-5)")
-        us.sign_out(c)
+              "a sign-in after that 4 AM stays signed in")
         outs = [n for n in notes if n.get("action") == "sign-out" and
-                "after the last show" in n.get("reason", "")]
-        # Four sessions: the two first sign-ins (choosing a password), a
-        # and b.
+                "4 AM" in n.get("reason", "")]
         check(len(outs) == 4 and {n["user"] for n in outs} ==
-              {"Jeff", "Andy"} and all("—" not in n["reason"] and "–" not in
-                                       n["reason"] for n in outs),
-              f"each one journaled as signed out after the last show: "
-              f"{outs}")
-        e = sin("Jeff", "right-pw-1")
-        w[0] += 3 * 3600
-        t[0] += 60
-        check(us.session(e) is not None,
-              "a sign-in after it is not signed out again that night")
-        us.after_last_show_tick()
-        check(us.session(e) is not None, "nor by the engine's own beat")
-        # An extra show (Start now) ends later the same night: the night
-        # was already signed out once, so the later sign-in stays.
-        info[0] = {"night": "2026-11-14", "ended": w[0]}
-        w[0] += 3600
-        us.after_last_show_tick()
-        check(us.session(e) is not None,
-              "a later show ending the same night signs nobody out again")
-        # A restart (a new Users, the same file) with a sign-in after the
-        # sign out: it is not signed out either.
-        us2 = U.Users(d, clock=clock, wall=lambda: w[0], hash_params=_U_FAST)
-        us2.last_show = lambda: info[0]
-        ok, _w, f, _n = us2.sign_in("Jeff", "right-pw-1", True, "Rack")
-        w[0] += 60
-        check(ok and us2.session(f) is not None,
-              "after a restart a later sign-in stays signed in")
-        # The next night: again, once. The Stream Deck's own read (who
-        # is signed in on this machine) finds it on its own.
-        info[0] = {"night": "2026-11-15", "ended": w[0]}
-        w[0] += 10 * 60
-        check(us.machine_user() is None, "the next night's last show: the "
-                                         "deck reads nobody signed in")
-        check(us.session(e) is None, "signed out again, once")
-        # Live, held, aborted: the engine says None; nothing happens.
-        g = sin("Jeff", "right-pw-1")
-        info[0] = None
-        w[0] += 24 * 3600
-        check(us.session(g) is not None, "while the engine says no: never")
+              {"Jeff", "Andy"},
+              f"each one audited as signed out at 4 AM: {outs}")
+        _no_dashes(" ".join(n["reason"] for n in outs), "the audit reason")
+        # The PC's clock set back after a sign-in never lets it escape:
+        # the sign-in's age is counted on the clock that never steps.
+        k = sin("Jeff", "right-pw-1")
+        w[0] -= 3 * 3600             # the clock was three hours fast
+        t[0] += 600
+        w[0] += 600                  # ten minutes after that sign-in
+        at[0] = w[0] - 300           # a 4 AM five minutes ago
+        check(us.session(k) is None and us.session(c) is None,
+              "a sign-in made while the PC's clock was fast is still "
+              "signed out at 4 AM")
+        c = sin("Andy", "right-pw-2", False, "iPad 2")
+        at[0] = w[0] + 3600
+        check(us.session(c) is not None, "a 4 AM still to come: nobody")
         # A broken answer from the engine never signs anyone out.
-        us.last_show = lambda: 1 / 0
-        check(us.session(g) is not None, "an engine error: nothing")
-        us.last_show = lambda: {"night": "2026-11-16"}
-        check(us.session(g) is not None, "a half answer: nothing")
-        # 0 is off.
-        us.last_show = lambda: info[0]
-        check("off" in us.set_last_show(0), "0 turns it off")
-        info[0] = {"night": "2026-11-17", "ended": w[0] - 3600}
-        check(us.session(g) is not None and us.last_show_minutes() == 0,
-              "off: never signed out")
-        check("30 min" in us.set_last_show(30) and
-              us.view()["signout_after_last_show_min"] == 30,
-              "an admin sets it in minutes")
-        check(us.session(g) is None, "and on again it applies")
-        for bad in (-1, 1441, True, "10", 2.5, None):
-            try:
-                us.set_last_show(bad)
-                check(False, f"{bad!r} accepted")
-            except ValueError as ex:
-                check("0 (off) to 1440" in str(ex), f"{bad!r} refused")
-        check(U.classify("/api/remote/last-show-signout", {}) == "settings"
-              and "last-show-signout" in RM.USER_POST_ROUTES,
-              "setting it is a Settings press, on the Users screen")
+        us.backstop = lambda: 1 / 0
+        check(us.session(c) is not None, "an engine error: nothing")
+        us.backstop = lambda: "soon"
+        check(us.session(c) is not None, "an answer that is no time: "
+                                         "nothing")
+        us.backstop = None
+        # End of night's sign out: everyone, a Tailscale sign-in too.
+        e = sin("Jeff", "right-pw-1")
+        us.bind_tailscale(c, "andy@example.com", "100.88.1.2")
+        n0 = len(notes)
+        gone = us.end_all("End of night, pressed by Jeff on the Rack")
+        check(sorted(g["name"] for g in gone) == ["Andy", "Jeff"] and
+              {g["token"] for g in gone} == {c, e} and not us._sessions and
+              us.session(c) is None and us.session(e) is None and
+              all("End of night" in n["reason"] for n in notes[n0:]) and
+              len(notes) - n0 == 2,
+              f"end_all signs out everyone everywhere, audited: {gone} "
+              f"{notes[n0:]}")
     finally:
         shutil.rmtree(d, ignore_errors=True)
-    # The engine's side: when is the last show over?
+    # The engine's side: which 4 AM, if any. Saturday 2026-11-14 is the
+    # only night with shows; the show's time zone is Denver.
     import threading as _th
-    utc = timezone.utc
-    end = datetime(2026, 11, 15, 4, 30, tzinfo=utc)
-    early = datetime(2026, 11, 15, 2, 0, tzinfo=utc)
+    rule = _one_night_rule(S)
+    tz = S.zone("America/Denver")
+    four = datetime(2026, 11, 15, 4, 0, tzinfo=tz)
 
-    def slot(ended=end, origin="rule"):
-        return types.SimpleNamespace(ended_at=ended, origin=origin)
-
-    def machine(**kw):
-        base = dict(state="CLOSING", running=0, last_end=end,
-                    date="2026-11-14",
-                    pending=False, slots=(slot(early), slot(end)))
-        base.update(kw)
-        m = types.SimpleNamespace(**base)
-        m.waiting = lambda: m.pending
-        return m
-
-    def rig(m, look=None, latched=False, playing=False):
+    def rig(now, state="IDLE", running=0, look=None, playing=False,
+            the_rule=rule, pending=False):
+        m = types.SimpleNamespace(state=state, running=running,
+                                  waiting=lambda: pending)
         svc = types.SimpleNamespace(
-            machine=m, conductor=types.SimpleNamespace(_look=look,
-                                                       latched=latched))
+            machine=m, rule=the_rule,
+            conductor=types.SimpleNamespace(_look=look))
         clk = types.SimpleNamespace(playing=playing)
         r = types.SimpleNamespace(
             schedule=svc, control=types.SimpleNamespace(
                 session=types.SimpleNamespace(clock=clk)),
             _arm_lock=_th.Lock(), _holds={}, morning=None,
-            flame_status=None, _last_show_seen=None)
+            flame_status=None, wall=lambda: now.timestamp())
         r.show_live_refusal = lambda: RM.Remote.show_live_refusal(r)
         r.rig_busy = lambda armed=False: RM.Remote.rig_busy(r, armed)
-        r.ask = lambda: RM.Remote.last_show_over(r)
+        r.ask = lambda: RM.Remote.signout_backstop(r)
         return r
 
-    def engine(m, **kw):
-        return rig(m, **kw).ask()
-    got = engine(machine())
-    check(got == {"night": "2026-11-14", "ended": end.timestamp()},
-          f"the last show ended: the night and when: {got}")
-    check(engine(machine(state="IDLE")) == got and
-          engine(machine(state="OFF")) == got,
-          "standing dark after the night closed still counts")
-    check(engine(machine(slots=(slot(end), slot(early, "operator")))) ==
-          got, "the latest end counts, whatever the slot order")
-    got_op = engine(machine(slots=(slot(early), slot(end, "operator"))))
-    check(got_op == got, "a Start now show after the scheduled ones counts")
+    def engine(now, **kw):
+        return rig(now, **kw).ask()
+    got = four.timestamp()
+    check(RM.SIGNOUT_BACKSTOP_HOUR == 4 and RM.SIGNOUT_BACKSTOP_DAYS == 8,
+          "the backstop is 4 AM, looked for over the last 8 days")
+    for why, now, want in (
+            ("3:59 after the show night: the 4 AM before it ended Friday, "
+             "a dark night", four - timedelta(minutes=1), None),
+            ("4:00 after the show night", four, got),
+            ("that afternoon", four + timedelta(hours=11), got),
+            ("3:59 the next morning: still that 4 AM",
+             four + timedelta(hours=23, minutes=59), got),
+            ("4:00 Monday, after dark Sunday: no new one, still Sunday's "
+             "(so nobody who signed in since is signed out)",
+             four + timedelta(days=1), got),
+            ("a dark day's afternoon", four + timedelta(days=1, hours=9),
+             got),
+            ("five dark days on (held back that long, it is not "
+             "forgotten)", four + timedelta(days=5, hours=1), got),
+            ("4:00 on the show day itself (Friday was dark)",
+             four - timedelta(days=1), None)):
+        check(engine(now) == want, f"{why}: {engine(now)} not {want}")
+    late = four + timedelta(minutes=5)
+    # A night written after midnight on its own date (00:30 to 01:20):
+    # that morning's 4 AM is its backstop, not the next day's.
+    own = S.parse_rule(_sched_doc(
+        weekly={"sat": {"first_start": "00:30", "interval_min": 20,
+                        "last_end": "01:20"}},
+        exceptions={}, late_grace_s=0, show_len_s=440, guard_s=120))
+    sat4 = datetime(2026, 11, 14, 4, 0, tzinfo=tz)
+    check(engine(sat4 + timedelta(minutes=1), the_rule=own) ==
+          sat4.timestamp() and
+          engine(sat4 - timedelta(minutes=1), the_rule=own) is None,
+          f"shows after midnight on their own date: that morning's 4 AM: "
+          f"{engine(sat4 + timedelta(minutes=1), the_rule=own)}")
     for why, eng in (
-            ("no schedule", lambda: RM.Remote.last_show_over(
+            ("no schedule", lambda: RM.Remote.signout_backstop(
                 types.SimpleNamespace(schedule=None))),
-            ("a show live", lambda: engine(machine(state="SHOW",
-                                                   running=3))),
-            ("paused", lambda: engine(machine(state="PAUSED", running=3))),
-            ("on Hold", lambda: engine(machine(state="HOLD"))),
-            ("the conductor holding", lambda: engine(machine(),
-                                                     look="HELD")),
-            ("a show still to come or delayed", lambda: engine(
-                machine(state="STANDBY", pending=True))),
-            ("the show clock playing", lambda: engine(machine(),
-                                                      playing=True)),
-            ("no show ended tonight (a restart's assumed end does not "
-             "count)", lambda: engine(machine(slots=(slot(None),)))),
-            ("a night with no show on the schedule, only Start now",
-             lambda: engine(machine(slots=(slot(end, "operator"),))))):
-        check(eng() is None, f"{why}: not over, nobody is signed out")
-    # Anything going on at the rig: wait until it is clear (P2-5).
+            ("no rule loaded", lambda: engine(late, the_rule=None)),
+            ("a show live", lambda: engine(late, state="SHOW", running=3)),
+            ("paused", lambda: engine(late, state="PAUSED", running=3)),
+            ("on Hold", lambda: engine(late, state="HOLD")),
+            ("a show still to come tonight (a night that runs past 4 AM)",
+             lambda: engine(late, pending=True)),
+            ("the conductor holding", lambda: engine(late, look="HELD")),
+            ("the show clock playing", lambda: engine(late, playing=True))):
+        check(eng() is None, f"{why}: no backstop, nobody is signed out")
+    # Anything going on at the rig: it waits until that is clear, and
+    # then still names that 4 AM.
 
     class _Purge:
         fire = None
@@ -86555,18 +87697,15 @@ def test_users_sign_out_after_the_last_show():
 
         def view(self):
             return self.v
-    r = rig(machine())
+    r = rig(late)
     r.morning = types.SimpleNamespace(purge=_Purge(), lasers=_Lasers(),
                                       laser_arm=_Arm())
     r.flame_status = _Flames()
-    check(r.ask() == got, "setup: a quiet rig, the last show is over")
+    check(r.ask() == got, "setup: a quiet rig after a show night")
     for why, on, off in (
             ("a purge firing",
              lambda: setattr(r.morning.purge, "fire", {"id": 1}),
              lambda: setattr(r.morning.purge, "fire", None)),
-            ("machines armed for a purge",
-             lambda: setattr(r.morning.purge, "selected", ["g1"]),
-             lambda: setattr(r.morning.purge, "selected", [])),
             ("a laser test on",
              lambda: setattr(r.morning.lasers, "on", {"l1": {}}),
              lambda: setattr(r.morning.lasers, "on", {})),
@@ -86592,35 +87731,20 @@ def test_users_sign_out_after_the_last_show():
         check(r.ask() is None, f"{why}: it waits")
         off()
         check(r.ask() == got, f"{why} over: it goes")
-    # A night whose last show ended just before the 02:00 reset: the new
-    # night (its shows still to come) carries the old night's end, so the
-    # sign-out still comes (P2-8).
-    r = rig(machine())
-    check(r.ask() == got, "setup: the night's last show seen")
-    r.schedule.machine = machine(date="2026-11-15", state="IDLE",
-                                 pending=True, slots=(slot(None),),
-                                 last_end=None)
-    check(r.ask() == got, "after the reset the closed night's end still "
-                          "counts")
-    r.schedule.machine = machine(date="2026-11-15", state="SHOW",
-                                 running=1, pending=True)
-    check(r.ask() is None, "but never while the new night's show is live")
-    r2 = rig(machine(state="STANDBY", pending=True))
-    check(r2.ask() is None, "setup: a show still to come tonight")
-    r2.schedule.machine = machine(state="STANDBY", pending=True,
-                                  date="2026-11-14")
-    check(r2.ask() is None, "the same night is never carried")
-    # Users' own beat signs out with no page asking (P2-6).
+    # Users' own beat signs out with no page asking.
     d2 = tempfile.mkdtemp()
     try:
         w2 = [1_800_000_000.0]
-        u2 = U.Users(d2, wall=lambda: w2[0], hash_params=_U_FAST)
+        c2 = [50.0]
+        u2 = U.Users(d2, clock=lambda: c2[0], wall=lambda: w2[0],
+                     hash_params=_U_FAST)
         u2.add("Jeff", "admin", "jeff-temp-1")
         u2.sign_in("Jeff", "jeff-temp-1", True, "Rack",
                    new_password="right-pw-1")
-        ended2 = w2[0] + 1
+        at2 = w2[0] + 1
         w2[0] += 3600
-        u2.last_show = lambda: {"night": "n", "ended": ended2}
+        c2[0] += 3600
+        u2.backstop = lambda: at2
         u2.start(every_s=0.02)
         deadline = time.monotonic() + 5
         while u2._sessions and time.monotonic() < deadline:
@@ -86633,43 +87757,13 @@ def test_users_sign_out_after_the_last_show():
         shutil.rmtree(d2, ignore_errors=True)
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                             "ltcplay", "web.py"), encoding="utf-8").read()
-    check("r.users.last_show = r.last_show_over" in src and
+    check("r.users.backstop = r.signout_backstop" in src and
           "r.users.start()" in src and "r.users.stop()" in src,
           "web.serve gives the users the engine's answer")
     page = screen_text()
-    check('post("/api/remote/last-show-signout", {minutes:lastShow})' in
-          page and 'id="au-lastshow"' in page,
-          "the Users screen has the setting and saves it")
-    # A blank or wrong number is said and nothing is saved, never read as
-    # 0 (off) (review of PR #125, P2-7).
-    h = page[page.find('$("au-save").addEventListener'):]
-    h = h[:h.find("});")]
-    check(h.find("lastShowMinutes(") >= 0 and
-          0 <= h.find("if(lastShow === null)") < h.find("post(") and
-          "Nothing was saved" in h and "parseInt($(\"au-lastshow\")" not
-          in h, "Save checks the minutes before it sends anything")
-    import shutil as _sh2
-    import json as _json2
-    logic = page[page.find("// LOGIC BEGIN"):page.find("// LOGIC END")]
-    check("function lastShowMinutes(" in logic, "lastShowMinutes is pure "
-                                                "page logic")
-    node = _sh2.which("node")
-    if node:
-        cases = [["", None], ["  ", None], ["abc", None], ["-1", None],
-                 ["2.5", None], ["1441", None], ["99999", None],
-                 [None, None], ["0", 0], ["10", 10], [" 30 ", 30],
-                 ["1440", 1440]]
-        js = logic + "console.log(JSON.stringify(" + _json2.dumps(cases) + \
-            ".map(c => [c[0], lastShowMinutes(c[0]), c[1]])));"
-        # Through a temporary file (_node_js): the logic block is over
-        # Windows' 32,767 character command line (WinError 206).
-        r = _node_js(node, js, capture_output=True, text=True, timeout=60)
-        try:
-            got = _json2.loads(r.stdout)
-        except ValueError:
-            got = None
-        check(got is not None and all(g[1] == g[2] for g in got),
-              f"the page reads the minutes right: {got or r.stderr[-300:]}")
+    check("last-show-signout" not in page and "au-lastshow" not in page
+          and "lastShowMinutes" not in page,
+          "the Users screen has no last show setting any more")
     print("  ok")
 
 
@@ -87230,7 +88324,6 @@ def test_superuser_session_limit_and_password_again():
     ok, _w, jt, _n = us.sign_in("Jeff", "jeff-own-pw-1", True, "Rack screen")
     ok, _w, at, _n = us.sign_in("Andy", "andy-own-pw-1", True, "Rack screen")
     us.set_idle(0)
-    us.set_last_show(0)
     now[0] += U.SUPERUSER_IDLE_S - 5
     us.touch(at)
     check(us.session(jt) is not None, "Jeff before the limit")
@@ -87816,6 +88909,7 @@ _SU_PLAIN_ROUTES = (
     "/api/remote/announce-outputs", "/api/remote/announce-play",
     "/api/remote/announce-stop", "/api/remote/announce-test-tone",
     "/api/remote/arm-hold", "/api/remote/arm-release",
+    "/api/remote/arm-confirm", "/api/remote/arm-request",
     "/api/remote/arrangement", "/api/remote/audit-verify", "/api/remote/awc",
     "/api/remote/booth-speaker",
     "/api/remote/awc:", "/api/remote/checklist-",
@@ -87840,8 +88934,9 @@ _SU_PLAIN_ROUTES = (
     "/api/remote/hazers-arm-all", "/api/remote/hazers-off",
     "/api/remote/hold", "/api/remote/idle-signout", "/api/remote/jump",
     "/api/remote/laser-arm", "/api/remote/laser-test",
-    "/api/remote/last-show-signout", "/api/remote/layout",
+    "/api/remote/layout",
     "/api/remote/live-flame", "/api/remote/lock", "/api/remote/loop",
+    "/api/remote/master-disarm", "/api/remote/master-disarm-mode",
     "/api/remote/mark-a", "/api/remote/mark-b", "/api/remote/mesonet",
     "/api/remote/morning", "/api/remote/morning-open",
     "/api/remote/my-password", "/api/remote/network", "/api/remote/nws_obs",
@@ -87849,6 +88944,7 @@ _SU_PLAIN_ROUTES = (
     "/api/remote/play-from", "/api/remote/play-from-cues",
     "/api/remote/play-from-cues-save", "/api/remote/preroll-check",
     "/api/remote/preroll-continue", "/api/remote/preshow-audio",
+    "/api/remote/purge-confirm", "/api/remote/purge-request",
     "/api/remote/purge-clear", "/api/remote/purge-fire",
     "/api/remote/purge-select", "/api/remote/purge-stop",
     "/api/remote/purge-timed", "/api/remote/reload-engine",
@@ -87867,8 +88963,8 @@ _SU_PLAIN_ROUTES = (
     "/api/schedule/logging", "/api/schedule/operator", "/api/schedule/state",
     "/api/schedule/tonight", "/api/showdir", "/api/skip", "/api/start",
     "/api/state", "/api/stop", "/api/timelines", "/api/trigger", "/brand/",
-    "/index.html", "/remote", "/remote-logic.js", "/remote1", "/remote2",
-    "/ui")
+    "/index.html", "/phone", "/remote", "/remote-logic.js", "/remote1",
+    "/remote2", "/ui")
 
 
 def _su_routes_in_source(src, prefix="/api/remote/"):
@@ -109556,6 +110652,17 @@ def test_preroll_continue_anyway_needs_a_signed_in_hold():
           f"refusal ends with it: {starting_seen}")
     st, out = go({"phase": "done", "token": "t4"})
     check(st == 409 and len(said) == 1, "a hold is used once")
+    # From an iPad or a phone: the screen is the screen list's name for
+    # it, which the scheduler takes, never the device's own.
+    pad = types.SimpleNamespace(user="Andy", local=False, screen="iPad",
+                                device="iPad at 10.20.0.44")
+    pr.continued = None
+    go({"phase": "begin", "token": "t5"}, pad)
+    time.sleep(P.CONTINUE_HOLD_S + 0.05)
+    st, out = go({"phase": "done", "token": "t5"}, pad)
+    check(st == 200 and said[-1] == ("Andy", "iPad"),
+          f"from an iPad: continued, named as the screen list names it: "
+          f"{st} {out} {said}")
     # What a Continue leaves off, from the failed checks.
     off = P.outputs_off([
         {"name": "Video", "ok": False}, {"name": "Audio", "ok": False},
@@ -109765,10 +110872,35 @@ def test_preroll_wiring_in_the_engine():
     check(isinstance(pr, P.PreRoll) and svc.preroll is pr and
           remote.preroll is pr and pr.window_s == 10 and
           [c[0] for c in pr.checks] == list(P.NAMES) and
-          all(c[1] == (c[0] != "Announcements") for c in pr.checks),
+          all(c[1] == (c[0] not in ("Announcements", "Booth speaker"))
+              for c in pr.checks),
           f"built, every check required but Announcements (advisory, "
-          f"Jeff 2026-10-30), in order: "
+          f"Jeff 2026-10-30) and Booth speaker (advisory, Jeff "
+          f"2026-11-27), in order: "
           f"{[c[:2] for c in getattr(pr, 'checks', [])]}")
+    # A booth speaker that is named but not attached (Jeff, 2026-11-27):
+    # with the engine's own wiring it is a warning line, the rig check
+    # passes, and no alert holds the show.
+    booth_req = [c[1] for c in pr.checks if c[0] == "Booth speaker"]
+    al = AL.Alerts()
+    bp = P.PreRoll([("Audio", True, lambda p: (True, "")),
+                    ("Booth speaker", booth_req[0] if booth_req else True,
+                     lambda p: P.check_booth(
+                         p, types.SimpleNamespace(enabled=True,
+                                                  device_name="Booth"),
+                         lambda n: (_ for _ in ()).throw(
+                             RuntimeError("gone"))))],
+                   window_s=3, alert=al.raise_, clear_alert=lambda k: None)
+    r = bp.run(("night", 1), "show 1 (18:00)")
+    item = [i for i in r["items"] if i["name"] == "Booth speaker"]
+    check(r["state"] == "passed" and item and not item[0]["ok"] and
+          item[0]["required"] is False,
+          f"a booth speaker not attached: the rig check passes: {r}")
+    check("Booth speaker WARNING: booth speaker Booth is not attached"
+          in r["text"] and "FAILED" not in r["text"],
+          f"said as a warning line: {r['text']}")
+    check(not al.open() and bp.last_failed() is None,
+          f"no alert, nothing to continue past: {al.view()}")
     # Fail closed: a rig check that cannot be built is an alert that holds
     # every show, never a quiet print.
     svc.preroll = None
@@ -114558,7 +115690,7 @@ _UI2_ROUTES = {
     "/api/remote/cleaning-stop": "safety",
     "/api/remote/continue": "show",
     "/api/remote/disarm-all": "safety",
-    # End of night (Jeff, 2026-11-14): anyone, like Stop.
+    # End of night: never refused by a role; the engine asks for a sign-in.
     "/api/remote/end-of-night": "safety",
     "/api/remote/fireball": None,
     "/api/remote/fireball-beat": "arm",
@@ -114587,7 +115719,6 @@ _UI2_ROUTES = {
     "/api/remote/idle-signout": "settings",
     "/api/remote/jump": "show",
     "/api/remote/laser-arm": "arm",
-    "/api/remote/last-show-signout": "settings",
     "/api/remote/live-flame": "settings",
     "/api/remote/loop": "show",
     "/api/remote/mark-a": "show",
@@ -126153,7 +127284,7 @@ def test_fireball_timeline_routes():
           "admin only by default, and the row says so")
     here = os.path.dirname(os.path.abspath(__file__))
     users_md = open(os.path.join(here, "USERS.md"), encoding="utf-8").read()
-    check("sign out after the last show, the play-from cues, the fireball "
+    check("idle sign out, the play-from cues, the fireball "
           "timeline, the haze fluid settings) | always | yes | no | no | "
           "never |" in users_md,
           "USERS.md's matrix row")
@@ -133915,7 +135046,7 @@ def test_play_from_cue_routes():
           "admin only by default, and the row says so")
     here = os.path.dirname(os.path.abspath(__file__))
     users_md = open(os.path.join(here, "USERS.md"), encoding="utf-8").read()
-    check("sign out after the last show, the play-from cues" in users_md
+    check("idle sign out, the play-from cues" in users_md
           and "| yes | no | no | never |" in users_md,
           "USERS.md's matrix row")
     # Sends nothing: the module imports only the standard library (and the
@@ -137292,7 +138423,7 @@ def test_ui2_users_audit_are_1_0s():
           'id="nav-user"' not in two,
           "2.0 has no 1.0 chip and no lockForSignIn")
     for r in ("users", "signin", "signout", "my-password", "role-matrix",
-              "audit-verify", "idle-signout", "last-show-signout"):
+              "audit-verify", "idle-signout"):
         check(f'"/api/remote/{r}"' in want,
               f"the Users pane posts 1.0's route {r}")
     # The nightly upload's two routes are in the card's own script, served
@@ -137350,7 +138481,7 @@ def test_ui2_users_audit_are_1_0s():
     for words in ("Settings", "Signed in", "your own password",
                   "Who may do what", "admins", "the show PC",
                   "Audit log", "Check the chain", "Send now",
-                  "Idle sign out", "after the last show",
+                  "Idle sign out",
                   "never shown"):
         check(words in para, f"OPERATOR.md, 2.0 Users, says {words!r}")
     _no_dashes(para, "OPERATOR.md, 2.0 Users")
@@ -137386,7 +138517,7 @@ _UI2_USERS_VIEW = {
     "upload": {"upload": {"enabled": True, "host": "audit.example",
                           "time": "03:30", "keep_days": 120,
                           "token_set": True, "pending_days": []}},
-    "idle_signout_min": 15, "signout_after_last_show_min": 10}
+    "idle_signout_min": 15}
 # The same screen for an admin (Andy): no upload, Jeff read only.
 _UI2_USERS_ADMIN_VIEW = dict(
     {k: v for k, v in _UI2_USERS_VIEW.items()
@@ -137403,8 +138534,8 @@ def test_ui2_users_audit_driven():
             "control posts 1.0's route and body (role, reset, clear, "
             "remove after 1.0's question, add, lockouts, own password, "
             "who may do what, check the chain, the audit settings with "
-            "idle and last show sign out, Send now, Sign out); a bad "
-            "last show time posts nothing; typed secrets are cleared; a "
+            "idle sign out, Send now, Sign out); no sign out after the "
+            "last show any more; typed secrets are cleared; a "
             "screen off the show PC gets 1.0's limits; 56 px targets, "
             "nothing off the side, rows stacked on a phone")
     chrome = _find_chromium()
@@ -137450,7 +138581,7 @@ out.open = {tab:document.body.dataset.tab, hash:location.hash, shown:!g("t-users
   rows:[...g("u-list").querySelectorAll("tr")].map(r => r.cells[0].textContent + "|" + r.cells[2].textContent),
   fixed:[...g("u-matrix").querySelectorAll("input[disabled]")].map(c => c.dataset.c + "/" + c.dataset.p),
   tok:[g("au-tok").type, g("au-tok").value, g("au-tok").placeholder, g("au-url").value],
-  idle:g("au-idle").value, last:g("au-lastshow").value, save:!g("um-save").hidden};
+  idle:g("au-idle").value, last:!!g("au-lastshow"), save:!g("um-save").hidden};
 out.small = [...document.querySelectorAll("#t-users button, #t-users input, #t-users select")]
   .filter(e => vis(e) && e.getBoundingClientRect().height < 55.5).map(e => e.id || e.textContent.trim());
 out.xs = document.scrollingElement.scrollWidth - innerWidth;
@@ -137498,10 +138629,7 @@ g("u-matrix").querySelector('input[data-c="operator"][data-p="arm"]').checked = 
 out.matrix = await press(g("um-save"));
 out.verify = await press(g("au-verify"));
 out.vmsg = g("au-msg").textContent;
-g("au-lastshow").value = "abc";
-out.bad = await press(g("au-save"));
-out.badMsg = g("au-msg").textContent;
-g("au-lastshow").value = "20"; g("au-idle").value = "5";
+g("au-idle").value = "5";
 out.saved = await press(g("au-save"), 500);
 g("au-tok").value = "tok"; g("au-pw").value = "jeff-pw-1";
 out.upSaved = await press(g("au-upsave"), 500);
@@ -137562,9 +138690,9 @@ out.viewer = {admin:!g("u-admin").hidden, audit:!g("u-audit").hidden, upload:!!g
               f"{where}: a SuperUser on the show PC: 1.0's users, their "
               f"passwords' state and the fixed rows locked: {o}")
         check(o["tok"] == ["password", "", "saved (type to replace)", ""]
-              and o["idle"] == "15" and o["last"] == "10",
-              f"{where}: the token and address are not shown; idle and "
-              f"last show sign out filled: {o}")
+              and o["idle"] == "15" and o["last"] is False,
+              f"{where}: the token and address are not shown; idle sign "
+              f"out filled; no last show field: {o}")
         check(not r["small"] and r["xs"] <= 0,
               f"{where}: 56 px targets, nothing off the side: "
               f"{r['small']} {r['xs']}")
@@ -137620,14 +138748,10 @@ out.viewer = {admin:!g("u-admin").hidden, audit:!g("u-audit").hidden, upload:!!g
         check(r["verify"] == [["audit-verify", {}]] and
               r["vmsg"] == "The chain holds.",
               f"{where}: Check the chain now: {r['verify']} {r['vmsg']!r}")
-        check(r["bad"] == [] and r["badMsg"].startswith(
-                  "Sign out after the last show has to be a whole number"),
-              f"{where}: a bad last show time posts nothing: {r['bad']}")
-        check(r["saved"] == [
-                  ["idle-signout", {"minutes": 5}],
-                  ["last-show-signout", {"minutes": 20}]],
-              f"{where}: the audit card's Save posts the two sign out "
-              f"settings, never the upload: {r['saved']}")
+        check(r["saved"] == [["idle-signout", {"minutes": 5}]],
+              f"{where}: the audit card's Save posts the idle sign out "
+              f"alone (no sign out after the last show any more), never "
+              f"the upload: {r['saved']}")
         check(r["upSaved"] == [
                   ["audit-settings", {"enabled": True, "time": "03:30",
                                       "keep_days": 120, "token": "tok",
@@ -138953,6 +140077,88 @@ def _sp_status():
     return st
 
 
+def test_phone_page_and_phones_sent_to_it():
+    section("the phone page (/phone): served to the network signed out; a "
+            "phone asking for the station page (/, /remote, /remote2) is "
+            "sent to /phone, never stored; an iPad, an Android tablet, a "
+            "computer and the rack screen itself get the station page; "
+            "every route the page posts or reads is one the engine "
+            "answers; nothing of the real rig is written in the page; no "
+            "dashes")
+    S = _sched()
+    if S is None:
+        return
+    from ltcplay import web as web_mod
+    iphone = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) "
+              "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 "
+              "Mobile/15E148 Safari/604.1")
+    droid = ("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
+             "(KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36")
+    ipad = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+            "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 "
+            "Safari/605.1.15")
+    old_ipad = ("Mozilla/5.0 (iPad; CPU OS 15_0 like Mac OS X) "
+                "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 "
+                "Mobile/15E148 Safari/604.1")
+    tablet = ("Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36")
+    check(web_mod.phone_agent(iphone) and web_mod.phone_agent(droid) and
+          not any(web_mod.phone_agent(a)
+                  for a in (ipad, old_ipad, tablet, "", None)),
+          "phone_agent: an iPhone and an Android phone, never an iPad, a "
+          "tablet or nothing")
+    R = _RemoteRig(S)
+    try:
+        st, h, out = R.ask("GET", "/phone", headers={"User-Agent": iphone})
+        check(st == 200 and "text/html" in (h.get("content-type") or [""])[0]
+              and "<title>" in str(out),
+              f"/phone is a page, signed out, from the network: {st}")
+        for path in ("/", "/remote", "/remote2"):
+            for name, agent in (("an iPhone", iphone),
+                                ("an Android phone", droid)):
+                st, h, _o = R.ask("GET", path,
+                                  headers={"User-Agent": agent})
+                check(st == 302 and h.get("location") == ["/phone"] and
+                      h.get("cache-control") == ["no-store"],
+                      f"{name} asking for {path} is sent to /phone, not "
+                      f"stored: {st} {h.get('location')}")
+            for name, agent in (("an iPad", ipad), ("an old iPad", old_ipad),
+                                ("an Android tablet", tablet),
+                                ("no agent", None)):
+                st, h, _o = R.ask("GET", path,
+                                  headers={"User-Agent": agent})
+                check(st == 200 and "location" not in h,
+                      f"{name} asking for {path} gets the station page: "
+                      f"{st}")
+        for path in ("/remote", "/remote2"):
+            st, h, _o = R.ask("GET", path, client=("127.0.0.1", 50000),
+                              headers={"User-Agent": iphone})
+            check(st == 200 and "location" not in h,
+                  f"the rack screen itself is never sent away from {path}, "
+                  f"whatever its browser says: {st}")
+    finally:
+        R.close()
+    here = os.path.dirname(os.path.abspath(__file__))
+    page = open(os.path.join(here, "ltcplay", "web", "phone.html"),
+                encoding="utf-8").read()
+    real = _su_all_routes()
+    used = set(re.findall(r'\bpost\("([a-z0-9-]+)"', page)) | {
+        r[len("/api/remote/"):]
+        for r in re.findall(r'"(/api/remote/[a-z0-9-]+)"', page)}
+    gone = sorted(u for u in used if "/api/remote/" + u not in real)
+    check(len(used) > 15 and not gone,
+          f"every route the page uses is the engine's: {len(used)} used, "
+          f"not answered {gone}")
+    low = page.lower()
+    rig = [w for w in ("cat-walk", "catwalk", "wave flamer", "front row",
+                       "test grid", "ignite the night", "andy", "dallen")
+           if w in low]
+    check(not rig, f"nothing of the real rig is written in the page: {rig}")
+    check("\u2014" not in page and "\u2013" not in page,
+          "the page has no em or en dash")
+    print("  ok")
+
+
 def test_special_dates_tab_in_a_browser():
     section("special dates on the Schedule tab, drawn and pressed in a "
             "real browser against the stub: every exception in the file "
@@ -139787,6 +140993,7 @@ if __name__ == "__main__":
         test_flame_link_aim_slots_skip_the_seek_guard,
         test_screen_arming_is_off_unless_switched_on,
         test_screen_arm_engine_rules,
+        test_confirm_arm_tap_then_confirm,
         test_screen_arm_deck_rules,
         test_screen_armed_group_survives_the_phone_going_away,
         test_screen_arm_on_a_slow_phone_link,
@@ -139903,6 +141110,8 @@ if __name__ == "__main__":
         test_morning_arrange_mode_arms_nothing,
         test_morning_arrange_disables_firing,
         test_purge_release_can_never_start_a_fire,
+        test_phone_master_disarm,
+        test_confirm_purge_tap_then_confirm,
         test_timed_purge_flame_link_hard_end,
         test_timed_purge_at_the_engine,
         test_timed_purge_every_end_cause,
@@ -140026,7 +141235,7 @@ if __name__ == "__main__":
         test_open_beyond_window_finder_and_front,
         test_calibrate_all_lasers_rules_and_order,
         test_calibrate_all_and_open_beyond_routes,
-        test_users_sign_out_after_the_last_show,
+        test_users_signed_out_by_end_of_night_and_the_4am_backstop,
         test_config_watch_names_the_file_and_who_is_behind,
         test_config_watch_reloads_only_what_is_safe_and_is_quick,
         test_config_watch_on_the_status_and_reload_engine,
@@ -140147,6 +141356,7 @@ if __name__ == "__main__":
         test_special_dates_example_ships_no_closure,
         test_special_dates_engine_round_trip_and_tonight_said,
         test_special_dates_tab_in_a_browser,
+        test_phone_page_and_phones_sent_to_it,
     ]
     _stopped = _run_tests(TESTS)
     for arg in (sys.argv[1:] if _stopped is None else []):

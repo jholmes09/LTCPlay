@@ -835,21 +835,92 @@ MUTATIONS = [
   "    return bool(me.get(\"ExitNodeOption\") or me.get(\"PrimaryRoutes\") or",
   "    return bool(me.get(\"PrimaryRoutes\") or"),
 
- ("tailscale: a Tailscale sign-in never signs out when idle",
-  "ltcplay/users.py",
-  "        self._drop_tailscale_idle(now)\n",
-  ""),
-
- ("tailscale: the admin's idle sign-out may lengthen Tailscale's",
-  "ltcplay/users.py",
-  "            min(TAILSCALE_IDLE_S, mins * 60)",
-  "            max(TAILSCALE_IDLE_S, mins * 60)"),
-
  ("tailscale: a status poll keeps a Tailscale sign-in alive",
   "ltcplay/web.py",
   "                    self._tailscale_session_check(ctx, users)\n",
   "                    self._tailscale_session_check(ctx, users)\n"
   "                    users.touch(tok)\n"),
+
+ ("sign out: the 4 AM backstop runs while a show is on Hold",
+  "ltcplay/remote.py",
+  "                    getattr(m, \"state\", None) in (\"SHOW\", \"PAUSED\",\n                                                  \"HOLD\") or \\",
+  "                    False or \\"),
+
+ ("sign out: the engine never tells the users of the 4 AM backstop",
+  "ltcplay/web.py",
+  "        r.users.backstop = r.signout_backstop",
+  "        pass"),
+
+ ("end of night: one tap is taken",
+  "ltcplay/remote.py",
+  "        if body.get(\"confirmed\") is not True:\n            return refuse(400, END_OF_NIGHT_CONFIRM)",
+  "        if False:\n            return refuse(400, END_OF_NIGHT_CONFIRM)"),
+
+ ("sign out: a dark day's 4 AM signs everyone out",
+  "ltcplay/remote.py",
+  "                if sch._night_span(rule, day - _dt.timedelta(days=1))[0] \\\n                        is not None:\n                    return at.timestamp()",
+  "                if True:\n                    return at.timestamp()"),
+
+ ("sign out: a 4 AM still to come signs everyone out",
+  "ltcplay/remote.py",
+  "                if at > now:\n                    continue",
+  "                if False:\n                    continue"),
+
+ ("sign out: the 4 AM backstop runs with a show still to come tonight",
+  "ltcplay/remote.py",
+  "            if m is not None and m.waiting():\n                return None\n            if self.rig_busy(armed=True):",
+  "            if False:\n                return None\n            if self.rig_busy(armed=True):"),
+
+ ("sign out: the 4 AM backstop runs while the show clock plays",
+  "ltcplay/remote.py",
+  "            if self.show_live_refusal() or \\\n                    getattr(m, \"state\", None) in (\"SHOW\", \"PAUSED\",",
+  "            if False or \\\n                    getattr(m, \"state\", None) in (\"SHOW\", \"PAUSED\","),
+
+ ("sign out: the 4 AM backstop never signs anyone out",
+  "ltcplay/users.py",
+  "                if now - s.get(\"at\", now) > ago]",
+  "                if False]"),
+
+ ("sign out: a PC clock set back lets a sign-in escape the 4 AM backstop",
+  "ltcplay/users.py",
+  "                if now - s.get(\"at\", now) > ago]",
+  "                if s.get(\"wall_at\", 0.0) < at]"),
+
+ ("end of night: taken from a screen with nobody signed in",
+  "ltcplay/remote.py",
+  "        if users_on and not getattr(ctx, \"session\", None):\n            return refuse(403, END_OF_NIGHT_SIGN_IN)",
+  "        if False:\n            return refuse(403, END_OF_NIGHT_SIGN_IN)"),
+
+ ("end of night: taken while a show is live",
+  "ltcplay/remote.py",
+  "            if self.show_live_refusal():\n                return END_OF_NIGHT_LIVE",
+  "            if False:\n                return END_OF_NIGHT_LIVE"),
+
+ ("end of night: taken with a show still to come tonight",
+  "ltcplay/remote.py",
+  "            if m is not None and m.waiting():\n                return END_OF_NIGHT_TO_COME",
+  "            if False:\n                return END_OF_NIGHT_TO_COME"),
+
+ ("end of night: it signs nobody out",
+  "ltcplay/remote.py",
+  "            gone = self.users.end_all(why)",
+  "            gone = []"),
+
+ ("end of night: a hold to arm outlives it",
+  "ltcplay/remote.py",
+  "        for cut in ([lambda: self.cancel_holds(why)] + [",
+  "        for cut in ([lambda: None] + ["),
+
+ ("tailscale: access taken away ends no Tailscale sign-in",
+  "ltcplay/users.py",
+  "                if not b or (keep is not None and\n",
+  "                if True or not b or (keep is not None and\n"),
+
+ ("tailscale: the SuperUser's 15 idle minutes skip a Tailscale sign-in",
+  "ltcplay/users.py",
+  "                and now - s[\"seen\"] > SUPERUSER_IDLE_S]",
+  "                and now - s[\"seen\"] > SUPERUSER_IDLE_S\n"
+  "                and not s.get(\"tailscale\")]"),
 
  ("tailscale: a session is not bound at sign-in", "ltcplay/remote.py",
   "                u.bind_tailscale(token, ctx.login, ctx.ip)",
@@ -1179,18 +1250,20 @@ MUTATIONS = [
   "            return load_settings(self.folder)[\"screen_arming\"] is True",
   "            return True"),
 
- ("arm: a stale page can hold to arm", "ltcplay/remote.py",
-  "        if seen is None or \\\n"
-  "                abs(self.wall() - seen / 1000.0) > ARM_PAGE_FRESH_S:",
-  "        if seen is None:"),
+ ('arm: a stale page can hold to arm',
+  'ltcplay/remote.py',
+  '        if seen is None or \\\n                abs(self.wall() - seen / 1000.0) > ARM_PAGE_FRESH_S:\n            return refuse(409, f"The page\'s status is more than "',
+  '        if seen is None:\n            return refuse(409, f"The page\'s status is more than "'),
 
- ("arm: a stale flamesafe status can arm", "ltcplay/remote.py",
-  "        if not fl or fl[\"stale\"] or fl[\"age_ms\"] is None or \\\n"
-  "                fl[\"age_ms\"] > ARM_FRESH_S * 1000:",
-  "        if not fl:"),
+ ('arm: a stale flamesafe status can arm',
+  'ltcplay/remote.py',
+  '        if not fl or fl["stale"] or fl["age_ms"] is None or \\\n                fl["age_ms"] > ARM_FRESH_S * 1000:\n            return refuse(409, "flamesafe has not reported in the last "',
+  '        if not fl:\n            return refuse(409, "flamesafe has not reported in the last "'),
 
- ("arm: an armed group can be held again", "ltcplay/remote.py",
-  "        if g[\"armed\"] == \"armed\" or g[\"wanted\"]:", "        if False:"),
+ ('arm: an armed group can be held again',
+  'ltcplay/remote.py',
+  '        if g["armed"] == "armed" or g["wanted"]:\n            if body.get("hold_id") is not None:',
+  '        if False:\n            if body.get("hold_id") is not None:'),
 
  ("arm: a second browser can hold the same group", "ltcplay/remote.py",
   "            if self.hold_live(h, now) and \\\n"
@@ -12061,6 +12134,186 @@ def build():
   '        if not self.arming_enabled():\n            # First, before anything else',
   '        if False:\n            # First, before anything else'),
 
+ ('confirm arm: a Confirm with the Arm tap itself arms',
+  'ltcplay/confirmarm.py',
+  '        if age < CONFIRM_MIN_S:\n            return refuse(TOO_SOON)',
+  '        if False:\n            return refuse(TOO_SOON)'),
+
+ ("confirm arm: a Confirm after the ticket's 5 s arms",
+  'ltcplay/confirmarm.py',
+  '        if age > TICKET_S:\n            return refuse(TOO_LATE)',
+  '        if False:\n            return refuse(TOO_LATE)'),
+
+ ("confirm arm: another device's Confirm is taken",
+  'ltcplay/confirmarm.py',
+  '                    t["token"] == token and t["who"] == who and',
+  '                    True and t["who"] == who and'),
+
+ ("confirm arm: another person's Confirm is taken",
+  'ltcplay/confirmarm.py',
+  '                    t["token"] == token and t["who"] == who and',
+  '                    t["token"] == token and True and'),
+
+ ('confirm arm: a ticket can be used twice',
+  'ltcplay/confirmarm.py',
+  '                # take the Arm tap away from the one who made it.\n                del self._tickets[i]',
+  '                # take the Arm tap away from the one who made it.\n                pass'),
+
+ ('confirm arm: a Stop after the Arm tap does not refuse the Confirm',
+  'ltcplay/remote.py',
+  '            cut = any(c is not None and c[0] >= since for c in cuts)',
+  '            cut = False'),
+
+ ('confirm arm: the engine holds the key past 3 s',
+  'ltcplay/confirmarm.py',
+  '        if now > r["deadline"]:',
+  '        if False:'),
+
+ ("confirm arm: the taps are not the arm row's",
+  'ltcplay/users.py',
+  '    "arm-request": "arm", "arm-confirm": "arm",',
+  '    "arm-request": "safety", "arm-confirm": "safety",'),
+
+ ('confirm arm: any ticket is taken',
+  'ltcplay/confirmarm.py',
+  '                    hmac.compare_digest(t["ticket"].encode("utf-8"),\n                                        ticket.encode("utf-8")) and',
+  '                    True and'),
+
+ ('confirm arm: a ticket outlives a sign out and back in',
+  'ltcplay/confirmarm.py',
+  '                    t["session"] == str(getattr(ctx, "token", "") or ""))',
+  '                    True)'),
+
+ ("confirm arm: a cut since the Confirm does not end the engine's hold",
+  'ltcplay/confirmarm.py',
+  '        if self._cut_since(r["group"], r["start"]):',
+  '        if False:'),
+
+ ("confirm arm: a sign out does not end the engine's hold",
+  'ltcplay/confirmarm.py',
+  '        if not self._session_live(r["ctx"]):',
+  '        if False:'),
+
+ ("confirm arm: 'nothing was armed' is said over a group that is",
+  'ltcplay/confirmarm.py',
+  '            if asked:\n                text = ARMED_ANYWAY',
+  '            if False:\n                text = ARMED_ANYWAY'),
+
+ ("confirm arm: an arm the deck did not credit is called this press's",
+  'ltcplay/confirmarm.py',
+  '            if out.get("taken") is True:',
+  '            if True:'),
+
+ ('confirm purge: a Confirm with the Purge tap itself selects',
+  'ltcplay/confirmpurge.py',
+  '        if age < CONFIRM_MIN_S:\n            return refuse(TOO_SOON)',
+  '        if False:\n            return refuse(TOO_SOON)'),
+
+ ('confirm purge: any ticket is taken',
+  'ltcplay/confirmpurge.py',
+  '                    hmac.compare_digest(t["ticket"].encode("utf-8"),\n                                        ticket.encode("utf-8",\n                                                      "surrogatepass")) and',
+  '                    True and'),
+
+ ('confirm purge: a Confirm after a Stop, a Hold or a Disarm still selects',
+  'ltcplay/confirmpurge.py',
+  '        if self._mark() != t["cut"]:\n            return refuse(CUT)',
+  '        if False:\n            return refuse(CUT)'),
+
+ ("confirm purge: one group's Disarm does not end a purge waiting to arm",
+  "ltcplay/confirmpurge.py",
+  "        if self._mark() != r[\"cut\"]:\n            # A Stop, a Hold or a Disarm since the Purge tap, of any",
+  "        if False:\n            # A Stop, a Hold or a Disarm since the Purge tap, of any"),
+
+ ("confirm purge: a group disarmed on the Stream Deck's own key is not a cut",
+  "ltcplay/remote.py",
+  "                self.offs += sum(1 for i, w in enumerate(was)",
+  "                self.offs += 0 * sum(1 for i, w in enumerate(was)"),
+
+ ("confirm purge: the show PC page's Stop does not void a Purge tap",
+  "ltcplay/web.py",
+  "        for name, args in ((\"purge_cut_now\", ()),\n                           (\"timed_purge_cut\", (reason, who, screen))):",
+  "        for name, args in ((\"timed_purge_cut\", (reason, who, screen)),):"),
+
+ ("confirm purge: an operator's Clear does not void a Purge tap",
+  "ltcplay/remote.py",
+  "        if name == \"purge-clear\":\n            # An operator's Clear voids",
+  "        if False:\n            # An operator's Clear voids"),
+
+ ("confirm purge: a cut inside the pass that starts the purge lets it run",
+  "ltcplay/confirmpurge.py",
+  "            if self._mark() != r[\"cut\"]:\n                # A cut that landed inside this very pass",
+  "            if False:\n                # A cut that landed inside this very pass"),
+
+ ('confirm purge: a ticket is taken twice',
+  'ltcplay/confirmpurge.py',
+  '                self._ticket = None\n                self._publish()\n            live =',
+  '                self._publish()\n            live ='),
+
+ ('confirm purge: the engine waits past 5 s for a group to arm',
+  'ltcplay/confirmpurge.py',
+  '                if now > r["arm_by"]:',
+  '                if False:'),
+
+ ('confirm purge: Stop purge before the flame is ignored',
+  'ltcplay/confirmpurge.py',
+  '            if live:\n                self._end(r, "stopped", str(why), now, clear=True,',
+  '            if False:\n                self._end(r, "stopped", str(why), now, clear=True,'),
+
+ ('confirm purge: a machine added after the Confirm is fired too',
+  'ltcplay/remote.py',
+  '                        set(ids) == set(m.purge.selected)',
+  '                        set(ids) <= set(m.purge.selected)'),
+
+ ("confirm purge: its clear forgets the purge's groups like an operator's Clear",
+  'ltcplay/remote.py',
+  '                if mine:\n                    m.purge.clear(why)',
+  '                if mine:\n                    m.purge.clear(why, device=device)'),
+
+ ('master disarm: a setting that cannot be read covers less than everything',
+  'ltcplay/remote.py',
+  '            except Exception:                        # noqa: BLE001\n                v = dict(PHONE_MASTER_DEFAULT)',
+  '            except Exception:                        # noqa: BLE001\n                v = {"hazers": False, "lasers": False, "stop": False}'),
+
+ ('master disarm: the flames wait on the setting being read',
+  'ltcplay/remote.py',
+  '        step("disarm-all", {}, "Flames")\n        try:\n            mode = self.master_mode()\n        except Exception:                            # noqa: BLE001\n            mode = dict(PHONE_MASTER_DEFAULT)\n',
+  '        mode = self.master_mode()\n        step("disarm-all", {}, "Flames")\n'),
+
+ ('master disarm: a step that failed is said to be done',
+  'ltcplay/remote.py',
+  '            if 200 <= code < 300 and not out.get("error"):\n                done.append(what)',
+  '            if True:\n                done.append(what)'),
+
+ ('master disarm: its meaning changes with something armed',
+  'ltcplay/remote.py',
+  '            if m is not None and m.laser_arm.armed_ids():\n                return "A laser is armed."',
+  '            if False:\n                return "A laser is armed."'),
+
+ ("master disarm: a change that could not be put back is said as done",
+  "ltcplay/remote.py",
+  "                    if got == old:\n                        return 409, {\"error\": f\"{why} {locked}\"}\n                    # Not put back",
+  "                    if True:\n                        return 409, {\"error\": f\"{why} {locked}\"}\n                    # Not put back"),
+
+ ("master disarm: a press that arrives late still stops the show",
+  "ltcplay/remote.py",
+  "            if age > MASTER_STOP_FRESH_S:",
+  "            if False:"),
+
+ ("master disarm: time in flight does not count toward a press's age",
+  "ltcplay/remote.py",
+  "                best = max(best, self.wall() - sn / 1000.0)",
+  "                pass"),
+
+ ('master disarm: a failed step stops the steps after it',
+  'ltcplay/remote.py',
+  '        if mode["lasers"]:\n            step("laser-arm", {"all": True, "on": False}, "Lasers")',
+  '        if mode["lasers"] and not failed:\n            step("laser-arm", {"all": True, "on": False}, "Lasers")'),
+
+ ('master disarm: with no users any device on the network changes what it does',
+  'ltcplay/remote.py',
+  '        if not self.users_active() and not getattr(ctx, "local", False):\n            return 403, {"error": "With no users set up, the master DISARM',
+  '        if False:\n            return 403, {"error": "With no users set up, the master DISARM'),
+
  ("review43: a screen's per-group Disarm is 'sent' with arming off",
   'ltcplay/remote.py',
   '        if not self.arming_enabled():\n            # The Stream Deck reads',
@@ -13172,6 +13425,11 @@ def build():
   '            ("Announcements", False,',
   '            ("Announcements", True,'),
 
+ ("rig check: the Booth speaker is required again",
+  "ltcplay/web.py",
+  '            ("Booth speaker", False,',
+  '            ("Booth speaker", True,'),
+
  ("no PA: an advisory check reads FAILED in the rig check's line",
   "ltcplay/preroll.py",
   '    if not it.get("required", True):\n'
@@ -14024,12 +14282,6 @@ def build():
 
  # End of night (Jeff, 2026-11-14): the schedule's after_last_show "idle"
  # holds the idle look after the last show until End of night.
- ("end of night: one tap ends the held idle look", "ltcplay/remote.py",
-  """        if body.get("confirmed") is not True:
-            self._journal(who, screen, "end of night", "refused",""",
-  """        if False:
-            self._journal(who, screen, "end of night", "refused","""),
-
  ("end of night: signed out may not press it", "ltcplay/users.py",
   """    "end-of-night": "safety",""",
   """    "end-of-night": "show","""),
@@ -19030,34 +19282,6 @@ def build():
   "        r.users.start()\n",
   "        pass\n"),
 
- ("last show sign out: the beat checks nothing (P2-6)",
-  "ltcplay/users.py",
-  "            while not self._beat_stop.wait(every_s):\n"
-  "                self.after_last_show_tick()",
-  "            while not self._beat_stop.wait(every_s):\n"
-  "                pass"),
-
- ("last show sign out: a blank minutes box is saved as off (P2-7)",
-  "ltcplay/web/remote_rules.js",
-  "  if(!/^[0-9]{1,4}$/.test(t)) return null;",
-  "  if(!/^[0-9]{1,4}$/.test(t)) return 0;"),
-
- ("last show sign out: a night closed at its reset loses its sign-out (P2-8)",
-  "ltcplay/remote.py",
-  "            if seen is not None and seen[\"night\"] != str(m.date):",
-  "            if False:"),
-
- ("last show sign out: a Start now on an unscheduled night counts (P2-8)",
-  "ltcplay/remote.py",
-  "            if ends and scheduled:",
-  "            if ends:"),
-
- ("last show sign out: a restart's assumed end counts as a show (P2-8)",
-  "ltcplay/remote.py",
-  "            ends = [s.ended_at for s in slots\n"
-  "                    if getattr(s, \"ended_at\", None) is not None]",
-  "            ends = [m.last_end] if m.last_end is not None else []"),
-
  ("open beyond: ltc serve never hands on BEYOND's host (P2-9)",
   "ltcplay/web.py",
   "        httpd.remote.beyond_host = getattr(_bey_cfg, \"host\", None)",
@@ -19125,66 +19349,6 @@ def build():
 
  # Sign everyone out after the last show (users.py, remote.py; Jeff,
  # 2026-10-26).
- ("last show sign out: off by default",
-  "ltcplay/users.py",
-  "LAST_SHOW_SIGNOUT_DEFAULT_MIN = 10",
-  "LAST_SHOW_SIGNOUT_DEFAULT_MIN = 0"),
-
- ("last show sign out: no grace after the last show",
-  "ltcplay/users.py",
-  "            due = float(info[\"ended\"]) + mins * 60",
-  "            due = float(info[\"ended\"])"),
-
- ("last show sign out: a later sign-in is signed out again that night",
-  "ltcplay/users.py",
-  "        if night == self._last_show_done or self._wall() < due:",
-  "        if self._wall() < due:"),
-
- ("last show sign out: a sign-in after the show ended is signed out (P2-5)",
-  "ltcplay/users.py",
-  "                if s.get(\"wall_at\", 0.0) < ended]",
-  "                if s.get(\"wall_at\", 0.0) < due]"),
-
- ("last show sign out: a sign-in after it is signed out after a restart",
-  "ltcplay/users.py",
-  "                if s.get(\"wall_at\", 0.0) < ended]",
-  "                ]"),
-
- ("last show sign out: never signs anyone out",
-  "ltcplay/users.py",
-  "            del self._sessions[t]\n            self._note(\"sign-out\", s[\"name\"],\n                       reason=f\"after the last show",
-  "            pass\n            self._note(\"sign-out\", s[\"name\"],\n                       reason=f\"after the last show"),
-
- ("last show sign out: 0 does not turn it off",
-  "ltcplay/users.py",
-  "        if not mins or fn is None:\n            return\n        try:\n            info = fn()",
-  "        if fn is None:\n            return\n        try:\n            info = fn()"),
-
- ("last show sign out: the deck's user is not checked",
-  "ltcplay/users.py",
-  "            self._drop_idle(now)\n            self._drop_after_last_show()\n            best = None",
-  "            self._drop_idle(now)\n            best = None"),
-
- ("last show sign out: runs while a show is on Hold",
-  "ltcplay/remote.py",
-  "            if getattr(m, \"state\", None) in (\"SHOW\", \"PAUSED\", \"HOLD\") or \\",
-  "            if getattr(m, \"state\", None) in (\"SHOW\", \"PAUSED\") or \\"),
-
- ("last show sign out: runs while a show is still to come",
-  "ltcplay/remote.py",
-  "                if not m.waiting():\n                    return dict(self._last_show_seen)",
-  "                if True:\n                    return dict(self._last_show_seen)"),
-
- ("last show sign out: runs while an Abort stands",
-  "ltcplay/remote.py",
-  "            if self.show_live_refusal():\n                return None\n            cond = getattr(svc, \"conductor\", None)",
-  "            if False:\n                return None\n            cond = getattr(svc, \"conductor\", None)"),
-
- ("last show sign out: the engine never tells the users",
-  "ltcplay/web.py",
-  "        r.users.last_show = r.last_show_over\n",
-  "        pass\n"),
-
  # Third review of #126 (deck-followup).
  ("morning: an undeclared multi-safety group is purged again (third review of #126, P2-1)",
   "ltcplay/morning.py",
@@ -26158,11 +26322,6 @@ def build():
   "ltcplay/web/remote2.html",
   "  renderUser();\n  loadUsers();\n});",
   "  loadUsers();\n});"),
-
- ("ui 2.0 Users: a bad last show time is saved anyway",
-  "ltcplay/web/remote2.html",
-  "  if(lastShow === null){\n    uMsg(\"au-msg\", \"Sign out after the last show",
-  "  if(false){\n    uMsg(\"au-msg\", \"Sign out after the last show"),
 
  ("ui 2.0 Users: the pane's buttons are smaller than 56 px",
   "ltcplay/web/remote2.html",

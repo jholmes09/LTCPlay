@@ -45,8 +45,20 @@ PAGE = os.path.join(HERE, "web", "index.html")
 # nothing. /remote-logic.js is its pure rules (web/remote_rules.js), also
 # written into the page as it is served.
 REMOTE2_PAGE = os.path.join(HERE, "web", "remote2.html")
+PHONE_PAGE = os.path.join(HERE, "web", "phone.html")
 REMOTE_RULES = os.path.join(HERE, "web", "remote_rules.js")
 UI_ROUTES = ("/remote2", "/remote-logic.js", "/remote1", "/ui")
+
+
+def phone_agent(agent):
+    """A browser's User-Agent names a phone: an iPhone or iPod, an Android
+    phone ("Mobile"; an Android tablet leaves it out) or a Windows Phone.
+    An iPad (it says iPad or Macintosh), a tablet and a computer are not:
+    they get the station page. Phones get the phone page (Jeff,
+    2026-11-28)."""
+    a = str(agent or "")
+    return ("iPhone" in a or "iPod" in a or "Windows Phone" in a or
+            ("Android" in a and "Mobile" in a))
 OLD_SCREEN_ROUTES = ("/remote1", "/ui")
 LOGIC_OPEN = '<script id="remote-logic">'
 LOGIC_TAG = '<script src="/remote-logic.js"></script>'
@@ -240,7 +252,7 @@ def network_may_reach(route):
     operator, the Stream Deck's journal lines) are the machine's own, and
     a network session reaching them bypassed every rule /api/remote/*
     keeps (who pressed, no scrubbing during a show). Loopback is unchanged."""
-    return (route in ("/", "/index.html", "/remote", "/api/brand")
+    return (route in ("/", "/index.html", "/remote", "/phone", "/api/brand")
             or route in UI_ROUTES
             or route.startswith("/brand/") or route in ICONS
             or route == "/api/remote" or route.startswith("/api/remote/"))
@@ -1152,6 +1164,24 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:                        # noqa: BLE001
             who, screen = "", "Rack screen"
         reason = f"{who or 'Someone'} pressed Stop on the {screen}"
+        # This Stop too voids a Purge tap waiting for its Confirm, ends a
+        # confirmed purge that has not fired, and cuts a timed purge that
+        # is firing, its selection with it (third review of #310, A-P0-1:
+        # it did none of them).
+        for name, args in (("purge_cut_now", ()),
+                           ("timed_purge_cut", (reason, who, screen))):
+            fn = getattr(rm, name, None)
+            if fn is not None:
+                try:
+                    fn(*args)
+                except Exception:                # noqa: BLE001
+                    pass
+        try:
+            purge = getattr(getattr(rm, "morning", None), "purge", None)
+            if purge is not None:
+                purge.clear(reason)
+        except Exception:                        # noqa: BLE001
+            pass
         for name in ("live_flame_cut",):
             fn = getattr(rm, name, None)
             if fn is not None:
@@ -1657,10 +1687,24 @@ class Handler(BaseHTTPRequestHandler):
                                   headers={"Location": "/remote"})
             if route == "/remote-logic.js":
                 return self._remote_logic()
+            if route == "/phone":
+                # The phone page: one file, no rules injected.
+                with open(PHONE_PAGE, "rb") as fh:
+                    return self._send(200, fh.read(),
+                                      "text/html; charset=utf-8")
             if route in ("/remote", "/remote2") or (
                     route in ("/", "/index.html") and not self._local()):
                 # The screen, to the show network and this machine alike
                 # (/remote2 is the same page, for old bookmarks).
+                # A phone, never this machine itself, is sent to the phone
+                # page instead; not stored, so a tablet on the same address
+                # is never sent after it.
+                if not self._local() and phone_agent(
+                        self.headers.get("User-Agent")):
+                    return self._send(302, b"", "text/plain",
+                                      headers={"Location": "/phone",
+                                               "Cache-Control": "no-store",
+                                               "Vary": "User-Agent"})
                 return self._send(200, remote2_page(),
                                   "text/html; charset=utf-8")
             if route == "/api/remote" or route.startswith("/api/remote/"):
@@ -1775,8 +1819,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": why})
         # Remote access over Tailscale: a press that needs a role needs a
         # sign-in there, users set up or not (Jeff, 2026-11-13). Every
-        # press or beat keeps a Tailscale sign-in from its idle sign-out;
-        # the page's status polls never do.
+        # press or beat counts against the admin's idle sign out and the
+        # SuperUser's 15 minutes; the page's status polls never do.
         try:
             _c = self._ctx()
             if _c.tailscale and _c.session and _c.token:
@@ -2088,8 +2132,8 @@ def _attach_accounts(httpd, users_seed=None, transport=None):
         r.users = users_mod.Users(r.folder, audit=_note)
         # The SuperUsers changed outside this program: an alert.
         r.users.on_alert = r.superuser_alert
-        # Sign everyone out after the night's last show (Jeff, 2026-10-26).
-        r.users.last_show = r.last_show_over
+        # The 4 AM sign-out after a night with shows (Jeff, 2026-11-28).
+        r.users.backstop = r.signout_backstop
         r.users.start()
         r.users.seed(users_mod.SEED_USERS if users_seed is None
                      else users_seed)
@@ -2362,7 +2406,12 @@ def _attach_preroll(httpd, fire_ice, fstatus):
             # for the operator's own buttons, never a failed check.
             ("Announcements", False,
              lambda p: P.check_announcements(p, httpd.announce)),
-            ("Booth speaker", True,
+            # Advisory (Jeff, 2026-11-27: "Booth check should be advisory.
+            # It's not critical at all."): the show PC has no output to
+            # spare for it, so a booth speaker that is named but not
+            # attached is a warning line, never a failed check or a held
+            # show.
+            ("Booth speaker", False,
              lambda p: P.check_booth(p, remote.alerts.booth, booth_resolve)),
             ("Timecode", True, lambda p: P.check_timecode(
                 p, getattr(clk(), "out", None),

@@ -2201,13 +2201,18 @@ the Schedule tab's editor (the schedule file's `after_last_show`):
   until the hand over), but the pixels stay on the idle look. A red
   **End of night** button then shows in the next-step bar at the top of
   every tab. Tap it twice (like Stop show) and the pixels go black: the
-  night is closed exactly as Close for the night closes it. Anyone may
-  press it, signed in or not; the journal and the audit log say who, or
-  "signed out".
+  night is closed exactly as Close for the night closes it. Only a
+  signed-in person can press it (Jeff, 2026-11-28), and it signs
+  everyone out on every screen; the journal and the audit log say who.
+
+End of night is there for a signed-in person on every night, whether or
+not the idle look is kept, once the night's last show is over (never
+while a show is playing or still to come): on a night that went dark it
+only signs everyone out.
 
 | While the idle look is held | What happens |
 | --- | --- |
-| End of night, tapped twice | the pixels go black; the night is closed for good (a restart or a schedule save never holds it again) |
+| End of night, tapped twice | the pixels go black; the night is closed for good (a restart or a schedule save never holds it again); everyone is signed out on every screen |
 | One tap only | nothing is sent; after 3 s the message line says "End of night not sent: tap twice" |
 | Stop | a complete halt as always, and the held look ends: the pixels go black, the night is closed for good |
 | Show control off | everything a Stop does but the Hold, so the same: black, closed for good |
@@ -2215,7 +2220,6 @@ the Schedule tab's editor (the schedule file's `after_last_show`):
 | Start now | an extra show starts; when it ends by itself the idle look is held again, with End of night |
 | The hand over to the next night (2 AM, or earlier for an early next night) | the held look ends, the pixels go black, the journal says so, and the next night starts as it always does |
 | ltcplay restarts | the look is held again (and End of night shows) only if it was held before the restart; a night that was black stays black |
-| Everyone is signed out 10 minutes after the last show | the look stays; End of night still works signed out |
 | The schedule is saved with "Go dark" | the held look ends: the pixels go black |
 
 The setting only changes what the pixels do. Nothing is armed or lit
@@ -2318,7 +2322,7 @@ Continue anyway then leaves video, lasers and flames off.
 |---|---|---|
 | Audio | the show audio interface open and taking audio (a new buffer within 1 s), the show's audio loaded | yes |
 | Announcements | the announcement output attached and the Delayed recording playable, for the announcement buttons. Advisory (Jeff, 2026-10-30: nothing plays on the PA by itself): a problem shows as "Announcements WARNING: ..." in the checklist and never fails the check, holds a show or needs Continue anyway | no, a warning only |
-| Booth speaker | its output attached (only when one is set up) | yes, when set up |
+| Booth speaker | its output attached (only when one is set up). Advisory (Jeff, 2026-11-27): a booth speaker that is named but not attached shows as "Booth speaker WARNING: ..." in the checklist and never fails the check, holds a show or needs Continue anyway | no, a warning only |
 | Timecode | Art-Net timecode (30 frames a second) going out with no receiver refusing it; BEYOND's black zone stream flowing | yes |
 | Video | MadMapper running; the screens taken to black first; the show bank selected; a test timecode from 00:00:00:00 sent to MadMapper ALONE; its heartbeat (/float-1) answering AND moving at about real time; MadMapper then parked on frame 0 | yes |
 | MadMapper output | MadMapper's video output on: a full-screen MadMapper window with no title bar filling the projector's display, read from Windows' window list (nothing is sent to MadMapper). With `madmapper_output_monitor` 0 (the default) any display but the rack screen's counts; n: only display n. One display only (the projector not detected), a setting past the displays this PC has, or a list that cannot be read: fails. Not checked when MadMapper is on another PC or `madmapper_output_check` is false | yes |
@@ -2709,16 +2713,10 @@ can still Stop, Hold, Acknowledge and disarm. Anything on the show
 Wi-Fi that can reach that address can see the page, so keep the show Wi-Fi
 to the crew.
 
-After the last show of the night, everyone is signed out on their own:
-10 minutes after the last show ends, every screen that was signed in
-before it ended is signed out, once. It waits while a show is live or on
-Hold, and while anything is armed or going on at the rig (a
-hold to arm, a purge, a laser test, an armed laser or flame group), and
-goes as soon as that is clear. Anyone who signs in after the last show
-ended stays signed in for the rest of the night. It only happens on a
-night with a show on the schedule. An admin
-can change the minutes, or turn it off with 0, on the Users screen
-(USERS.md).
+Nobody is signed out because a show ended. **End of night** (a
+signed-in person taps it twice) signs everyone out on every screen. At
+4 AM after a night that had shows, everyone still signed in is signed
+out; a dark day's 4 AM signs nobody out (USERS.md).
 
 On the iPad, on the show Wi-Fi, open `http://<that address>:7878/`. It goes
 straight to the show screen. Everything you need during a show is on that
@@ -2999,13 +2997,16 @@ Only for the people the SuperUser has let in (SUPERUSER.md).
 
 - Sign in to do anything that needs a role.
 - Signed out: view, Stop, Hold, Acknowledge, disarm.
-- Signed out by itself after 30 minutes idle.
+- Stays signed in until you sign out (Jeff, 2026-11-28: it used to sign
+  out by itself after 30 minutes idle). The admin's idle sign out, when
+  one is set, End of night and the 4 AM sign out after a show night
+  still apply.
 
 Tailscale follows the iPad's settings: the role matrix (USERS.md), the
 "Arming from a screen" switch and every rule an iPad has. The one
 difference: from Tailscale every press that needs a role needs a sign-in.
-The 30 minutes stop a forgotten phone staying signed in; they do not
-change what a signed-in person may do. Every press and every refusal is in
+A forgotten phone stays signed in: sign out on it, or lock the phone.
+Every press and every refusal is in
 the audit log as "Tailscale at <address> (<login>)".
 
 ## What it will not do
@@ -3319,8 +3320,7 @@ tab, and the hardware e-stop always works.
   that row is read only. Who may do what: everyone can read it; admins on
   the show PC change it and press Save who may do what. Stop, Hold and
   every disarm always work, for everyone. Audit log (show PC only): its
-  state, Check the chain now, Idle sign out, sign out after the last show,
-  and Save. Nightly upload of the audit log and the night journal (a
+  state, Check the chain now, Idle sign out, and Save. Nightly upload of the audit log and the night journal (a
   SuperUser signed in on the show PC only; for anyone else it is not
   there): server, shared token, time, days kept, Save and Send now; they
   go only to Jeff's own server, nothing else is read or sent, never a
