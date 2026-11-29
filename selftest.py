@@ -109556,6 +109556,17 @@ def test_preroll_continue_anyway_needs_a_signed_in_hold():
           f"refusal ends with it: {starting_seen}")
     st, out = go({"phase": "done", "token": "t4"})
     check(st == 409 and len(said) == 1, "a hold is used once")
+    # From an iPad or a phone: the screen is the screen list's name for
+    # it, which the scheduler takes, never the device's own.
+    pad = types.SimpleNamespace(user="Andy", local=False, screen="iPad",
+                                device="iPad at 10.20.0.44")
+    pr.continued = None
+    go({"phase": "begin", "token": "t5"}, pad)
+    time.sleep(P.CONTINUE_HOLD_S + 0.05)
+    st, out = go({"phase": "done", "token": "t5"}, pad)
+    check(st == 200 and said[-1] == ("Andy", "iPad"),
+          f"from an iPad: continued, named as the screen list names it: "
+          f"{st} {out} {said}")
     # What a Continue leaves off, from the failed checks.
     off = P.outputs_off([
         {"name": "Video", "ok": False}, {"name": "Audio", "ok": False},
