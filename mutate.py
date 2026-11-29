@@ -27058,6 +27058,11 @@ def build():
   '                live_check=httpd.remote.morning_test_refusal,\n',
   '                live_check=httpd.remote.morning_live_refusal,\n'),
 
+ ("hazer presets: a preset the engine does not have sets the page's own numbers",
+  'ltcplay/remote.py',
+  '                if pre is None:\n                    return 400, {"error": "That is not a hazer preset "\n',
+  '                if False:\n                    return 400, {"error": "That is not a hazer preset "\n'),
+
  ('hazer test: a show starting leaves it on',
   'ltcplay/remote.py',
   '            if st == "playing":\n                return "a show is playing, and the show drives the hazers"\n',

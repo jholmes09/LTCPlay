@@ -4274,6 +4274,7 @@
 "lasers: an error asking Programming lets a new arm through": "test_programming_lasers_engine_refusal_and_blockers",
 "mid-show Hold: live flame programming does not stop the tests": "test_hold_and_no_schedule_allow_tests_not_a_live_show",
 "mid-show Hold: web.serve gives the Morning page the old live check": "test_laser_arm_through_web_serve",
+"hazer presets: a preset the engine does not have sets the page's own numbers": "test_hazers_at_the_engine",
 "hazer test: a show starting leaves it on": "test_hazer_test_at_the_engine",
 "hazer test: show control on leaves it on": "test_hazer_test_at_the_engine",
 "hazer test: ON skips the checks arming a hazer has": "test_hazer_test_at_the_engine",

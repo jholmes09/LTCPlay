@@ -75011,6 +75011,61 @@ def test_hazers_at_the_engine():
                                 for n, _s in _HZ) and
               hz.levels.levels["Hazer 1"][0] == 102,
               f"same for all hazers: every fan, haze kept: {out}")
+        # Presets (Jeff, 2026-11-29): Low, Med and High set a hazer's
+        # Haze and Fan together, from the engine's own numbers; the
+        # status says the three and which one each hazer is on.
+        st, _h, sv = R.ask("GET", "/api/remote/status", client=loop)
+        hvp = sv["hazers"]
+        check([(p_["id"], p_["name"], p_["haze"], p_["fan"])
+               for p_ in hvp["presets"]] ==
+              [("low", "LOW", 25, 50), ("med", "MED", 50, 75),
+               ("high", "HIGH", 100, 100)] and
+              all(h["preset"] is None for h in hvp["hazers"]),
+              f"the status carries the three presets; no hazer is on one "
+              f"yet: {hvp.get('presets')}")
+        keep = dict(hz.levels.levels)
+        st, _h, out = level("Hazer 2", preset="med")
+        st2, _h, sv = R.ask("GET", "/api/remote/status", client=loop)
+        by = {h["name"]: h for h in sv["hazers"]["hazers"]}
+        check(st == 200 and hz.levels.levels["Hazer 2"] == (128, 191) and
+              by["Hazer 2"]["preset"] == "med" and
+              by["Hazer 1"]["preset"] is None and
+              hz.levels.levels["Hazer 1"] == keep["Hazer 1"],
+              f"a preset sets that hazer's haze and fan together, and the "
+              f"status names it: {out} {hz.levels.levels}")
+        st, _h, out = level("all", preset="high")
+        check(st == 200 and all(hz.levels.levels[n] == (255, 255)
+                                for n, _s in _HZ),
+              f"a preset for every hazer: {out}")
+        for bad in ("loud", "", None, 3, ["low"]):
+            st, _h, out = level("Hazer 1", preset=bad, haze=10, fan=10)
+            check(st == 400 and "not a hazer preset" in out["error"] and
+                  hz.levels.levels["Hazer 1"] == (255, 255),
+                  f"a preset the engine does not have is refused, and the "
+                  f"numbers beside it are not used: {bad!r} {out}")
+        with open(os.path.join(R.work, RM.SETTINGS_FILE)) as fh:
+            doc_ = _j.load(fh)
+        RM.save_settings(R.work, hazer_presets={
+            "low": {"haze": 10, "fan": 20}, "med": {"haze": 40, "fan": 50},
+            "high": {"haze": 90, "fan": 100}})
+        st, _h, out = level("Hazer 3", preset="low")
+        check(st == 200 and hz.levels.levels["Hazer 3"] ==
+              (HZ.pct_to_value(10), HZ.pct_to_value(20)),
+              f"the settings file's own numbers are used: {out}")
+        for badp in ({"low": {"haze": 0, "fan": 0}}, "high",
+                     {"low": {"haze": 10, "fan": 20},
+                      "med": {"haze": 40, "fan": 50},
+                      "high": {"haze": 90, "fan": 101}}):
+            try:
+                RM.settings_from_doc({"hazer_presets": badp}, "x.json")
+                check(False, f"bad presets were read: {badp}")
+            except ValueError:
+                pass
+        RM.save_settings(R.work, hazer_presets=doc_.get(
+            "hazer_presets", RM.HAZER_PRESETS_DEFAULT))
+        for n, (h_, f_) in keep.items():
+            hz.levels.set(n, haze=h_, fan=f_)
+        hz.push_levels()
         st, _h, out = tap("Hazer 1", True)
         check(st == 200 and link.hazers_on == {"Hazer 1"} and
               out["text"] == "Hazer 1 is ARMED.",

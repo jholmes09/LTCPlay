@@ -886,6 +886,40 @@ def check_show_address(text):
     return str(ip)
 
 
+# Hazer presets (Jeff, 2026-11-29: "High/Med/Low presets so it jumps to
+# pre-determined settings rather than being a specific number that we
+# click up and down", on the phone and the rack screen). One press sets a
+# hazer's Haze and Fan together. The numbers are this file's
+# "hazer_presets" (percent), these when it says nothing.
+HAZER_PRESET_IDS = ("low", "med", "high")
+HAZER_PRESET_NAMES = {"low": "LOW", "med": "MED", "high": "HIGH"}
+HAZER_PRESETS_DEFAULT = {"low": {"haze": 25, "fan": 50},
+                         "med": {"haze": 50, "fan": 75},
+                         "high": {"haze": 100, "fan": 100}}
+
+
+def check_hazer_presets(v, path):
+    """ "hazer_presets" as it must be: low, med and high, each a Haze from
+    1 to 100 and a Fan from 0 to 100, whole percent. Else ValueError."""
+    if not isinstance(v, dict) or sorted(v) != sorted(HAZER_PRESET_IDS):
+        raise ValueError(f"{path}: hazer_presets must have exactly low, "
+                         f"med and high.")
+    out = {}
+    for k in HAZER_PRESET_IDS:
+        d = v[k]
+        if not isinstance(d, dict) or sorted(d) != ["fan", "haze"]:
+            raise ValueError(f"{path}: hazer_presets {k} must have a haze "
+                             f"and a fan.")
+        for f, lo in (("haze", 1), ("fan", 0)):
+            n = d[f]
+            if isinstance(n, bool) or not isinstance(n, int) or \
+                    not lo <= n <= 100:
+                raise ValueError(f"{path}: hazer_presets {k} {f} must be a "
+                                 f"whole number from {lo} to 100.")
+        out[k] = {"haze": d["haze"], "fan": d["fan"]}
+    return out
+
+
 def load_settings(folder=None):
     """{"show_network_address": str or None, "flamesafe_config": str or
     None}. A missing file is all None; a broken one raises ValueError."""
@@ -915,6 +949,8 @@ def load_settings(folder=None):
            "purge_timed_max_s": TIMED_MAX_DEFAULT_S,
            "purge_timed_s": TIMED_DEFAULT_S,
            "pump_max_s": PUMP_MAX_DEFAULT_S,
+           "hazer_presets": {k: dict(d) for k, d in
+                             HAZER_PRESETS_DEFAULT.items()},
            "path": path}
     if not os.path.exists(path):
         return out
@@ -940,6 +976,11 @@ def settings_from_doc(doc, path, out=None):
                "purge_timed_s": TIMED_DEFAULT_S,
                "pump_max_s": PUMP_MAX_DEFAULT_S,
                "path": path}
+    out.setdefault("hazer_presets",
+                   {k: dict(d) for k, d in HAZER_PRESETS_DEFAULT.items()})
+    if isinstance(doc, dict) and "hazer_presets" in doc:
+        out["hazer_presets"] = check_hazer_presets(doc["hazer_presets"],
+                                                   path)
     if not isinstance(doc, dict):
         raise ValueError(f"{path} is not a settings object.")
     if doc.get("show_network_address"):
@@ -7730,8 +7771,19 @@ class Remote:
                           f"{device} was refused. {why}")
             return 403, {"error": why}
         if name == "hazer-level":
-            ok, text = hz.set_levels(hname, body.get("haze"),
-                                     body.get("fan"), who=who, screen=device)
+            haze, fan = body.get("haze"), body.get("fan")
+            if "preset" in body:
+                # A preset is the engine's own pair of numbers, never the
+                # page's: Haze and Fan together.
+                pre = self.hazer_presets().get(body.get("preset")) \
+                    if isinstance(body.get("preset"), str) else None
+                if pre is None:
+                    return 400, {"error": "That is not a hazer preset "
+                                          "(low, med or high). Nothing "
+                                          "was changed."}
+                haze, fan = pre["haze"], pre["fan"]
+            ok, text = hz.set_levels(hname, haze, fan, who=who,
+                                     screen=device)
             if not ok:
                 return 400, {"error": text}
             return 200, {"ok": True, "text": text}
@@ -8651,6 +8703,15 @@ class Remote:
         return 200, {"ok": True, "text": text, "entry": entry,
                      "warning": warn}
 
+    def hazer_presets(self):
+        """The hazer presets, {"low" | "med" | "high": {"haze", "fan"}} in
+        percent: the settings file's, or the defaults when it cannot be
+        read. Never raises."""
+        try:
+            return dict(load_settings(self.folder)["hazer_presets"])
+        except Exception:                        # noqa: BLE001
+            return {k: dict(d) for k, d in HAZER_PRESETS_DEFAULT.items()}
+
     def hazers_view(self, fl):
         """The status's "hazers": hazers.Hazers.view, and the display only
         "hazers" alert while flamesafe's list and this engine's differ.
@@ -8663,6 +8724,20 @@ class Remote:
         except Exception as e:                   # noqa: BLE001
             return {"available": False, "hazers": [],
                     "down": f"{type(e).__name__}: {e}"}
+        try:
+            # The presets and which one each hazer is on now (its Haze and
+            # Fan both equal to a preset's), for the pages' three buttons.
+            pre = self.hazer_presets()
+            v["presets"] = [{"id": k, "name": HAZER_PRESET_NAMES[k],
+                             "haze": pre[k]["haze"], "fan": pre[k]["fan"]}
+                            for k in HAZER_PRESET_IDS]
+            for h in v.get("hazers") or []:
+                h["preset"] = next(
+                    (k for k in HAZER_PRESET_IDS
+                     if h.get("haze_pct") == pre[k]["haze"] and
+                     h.get("fan_pct") == pre[k]["fan"]), None)
+        except Exception:                        # noqa: BLE001
+            v["presets"] = []
         try:
             mine = sorted((n, list(sl)) for n, sl in hz.slots().items())
             theirs = hz.flamesafe_list(fl)
