@@ -306,6 +306,7 @@ GROUP_DISARM_STEP_S = 0.02
 # purge_off_before_start; #266 with #269, 2026-11-14): longer than the
 # Stream Deck's PURGE_STALE_GRACE_S (1 s) plus a status and the settle.
 PURGE_START_CONFIRM_S = 1.5
+_START_WAIT_LOCK = threading.Lock()   # Remote._start_wait_groups
 PURGE_STILL_ARMED = ("A purge group is still armed: press Clear, then try "
                      "again.")
 SCREEN_HOLD_S = 1.0    # beat-evidenced hold before the deck may fire
@@ -8880,19 +8881,23 @@ class Remote:
             names = sorted(m.purge.purge_groups()) if m is not None else []
         except Exception:                        # noqa: BLE001
             names = []
+        cleaned = sorted(getattr(self, "_start_wait_groups", ()) or ())
+        whose = "purge's groups" if names or not cleaned else \
+            "wave flamer cleaning's group"
+        names = sorted(set(names) | set(cleaned))
         why = self.purge_off_before_start(label, "", "engine")
         if why:
             try:
                 self.alerts.raise_(
                     "flames", f"{label}: flamesafe did not confirm the "
-                              f"purge's groups ({', '.join(names)}) off "
+                              f"{whose} ({', '.join(names)}) off "
                               f"before the show started; it started "
                               f"anyway. Check those flame groups now.")
             except Exception:                    # noqa: BLE001
                 pass
         return said
 
-    def purge_off_before_start(self, what, who="", screen="", seq0=None):
+    def purge_off_before_start(self, what, who="", screen="", seq0=None):  # noqa: C901
         """"" once every group the purge asked to arm (morning.Purge.
         purge_groups) is confirmed off, within PURGE_START_CONFIRM_S: by
         flamesafe (disarmed and not wanted, in a fresh status received
@@ -8927,6 +8932,16 @@ class Remote:
             groups = purge.purge_groups() if purge is not None else set()
         except Exception:                        # noqa: BLE001
             groups = set()
+        # The wave flamer cleaning a show start ended (tests_off_for_show)
+        # armed its group by a hold, not through the purge: it is waited
+        # for the same way, by flamesafe only (the Stream Deck's read of
+        # a cleared purge says nothing about it). Its name is kept until
+        # flamesafe reports it off, so a second press after a refusal
+        # waits again (second cold review of #328, P1), whichever press
+        # ended the cleaning.
+        with _START_WAIT_LOCK:
+            extra = set(getattr(self, "_start_wait_groups", ()) or ())
+        groups = set(groups) | extra
         if not groups:
             return ""
         fs = self.flame_status
@@ -8951,9 +8966,14 @@ class Remote:
                     if all((by.get(n) or {}).get("armed") == "disarmed" and
                            not (by.get(n) or {}).get("wanted")
                            for n in groups):
-                        purge.purge_groups_forget(groups)
+                        if purge is not None:
+                            purge.purge_groups_forget(groups)
+                        with _START_WAIT_LOCK:
+                            self._start_wait_groups = set(getattr(
+                                self, "_start_wait_groups", ())) - extra
                         return ""
-                if stale and getattr(self, "_deck_reads", 0) - reads0 >= 2:
+                if stale and not extra and \
+                        getattr(self, "_deck_reads", 0) - reads0 >= 2:
                     purge.purge_groups_forget(groups)
                     try:
                         self._journal(
@@ -8978,6 +8998,12 @@ class Remote:
         if halted():
             return refuse(stopped)
         names = ", ".join(sorted(groups))
+        if extra:
+            return refuse(f"The wave flamer cleaning was stopped, but "
+                          f"flamesafe has not reported {names} off. Disarm "
+                          f"the flame groups, then try again: the start "
+                          f"goes once flamesafe reports them off. The show "
+                          f"stays held.")
         if stale:
             return refuse(f"flamesafe is not answering and the Stream Deck "
                           f"is not reading this engine, so nothing can "
@@ -9036,6 +9062,27 @@ class Remote:
                 ended.append("the laser tests")
         except Exception:                        # noqa: BLE001
             pass
+        # The wave flamer cleaning (Jeff, 2026-11-29: it may run with show
+        # control on, so a show start ends it here): its Abort path, which
+        # never waits (the frame dropped at once, the stop and its disarm
+        # on a thread of their own).
+        cl = getattr(self, "cleaning", None)
+        try:
+            cl_on = cl is not None and bool(cl.active())
+        except Exception:                        # noqa: BLE001
+            cl_on = True
+        if cl_on:
+            # Its group is waited for like the purge's before the show
+            # goes (purge_off_before_start; cold review of #328, P1-1).
+            try:
+                name = cl.end_for_show(why)
+                if name:
+                    with _START_WAIT_LOCK:
+                        self._start_wait_groups = set(getattr(
+                            self, "_start_wait_groups", ())) | {name}
+                ended.append("the wave flamer cleaning")
+            except Exception:                    # noqa: BLE001
+                pass
         if not ended:
             return ""
         text = (f"Tests turned off for {what}: "

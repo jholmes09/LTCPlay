@@ -106262,13 +106262,39 @@ def test_fireball_at_the_engine():
             # The wave flamer cleaning (the same rules without
             # during_show) is still held off by Run pressed.
             cl_why = FB.engine_blockers(R.remote, link, cleaning=False)
+            R.remote.control.state = lambda: {"starting": True}
+            cl_start = FB.engine_blockers(R.remote, link, cleaning=False)
+
+            def _cs_boom():
+                raise RuntimeError("selftest")
+            R.remote.control.state = _cs_boom
+            cl_boom = FB.engine_blockers(R.remote, link, cleaning=False)
+            R.remote.control.state = real_state
+            real_sess = R.remote.control.session
+            R.remote.control.session = types.SimpleNamespace(running=True)
+            try:
+                cl_tc = FB.engine_blockers(R.remote, link, cleaning=False)
+                R.remote.control.session = types.SimpleNamespace(
+                    running=True,
+                    clock=types.SimpleNamespace(playing=False))
+                cl_on = FB.engine_blockers(R.remote, link, cleaning=False)
+            finally:
+                R.remote.control.session = real_sess
         finally:
             R.remote.control.state = real_state
         check(st == 200 and link.cur[54] == 255 and v["blocked"] == "",
               f"Run pressed: the Fireball page still works (Jeff: at any "
               f"time, during a show too): {out} {v['blocked']!r}")
-        check("Show control is on" in cl_why,
-              f"but the cleaning's rules still refuse Run pressed: {cl_why}")
+        check(cl_why == "" and cl_on == "",
+              f"and the cleaning's rules no longer refuse show control on "
+              f"(Jeff, 2026-11-29): {cl_why!r} {cl_on!r}")
+        check("a show file is starting" in cl_start,
+              f"the cleaning is refused while a show file starts: "
+              f"{cl_start!r}")
+        check("could not be read" in cl_boom,
+              f"and when show control's state cannot be read: {cl_boom!r}")
+        check("follows incoming timecode" in cl_tc,
+              f"and with a show file that follows timecode: {cl_tc!r}")
         st, out = beat(set(), "a9", 2)
         check(st == 200 and link.cur is None, "all off")
         # The lock state not trusted: nothing, said why.
@@ -113974,8 +114000,8 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
             "the operator tests anything: a timed purge, the hazer test, "
             "arming a laser (never lit there). Still refused: a show live "
             "(SHOW, or PAUSED mid show), the show clock playing a cue, "
-            "show control on (the timed purge; the hazer test only with "
-            "a show file that follows timecode), Stop under way, the "
+            "a show file starting, a show file that follows "
+            "timecode with show control on, Stop under way, the "
             "night closing")
     import types
     from ltcplay import remote as RM
@@ -114275,9 +114301,13 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
         def running(self):
             return {"Hazer 1"}
     armed = ["l1", "l2"]
+    cleaning_on = [True]
     f = NS(morning=NS(purge=_Purge(), lasers=_Tests(),
                       laser_arm=NS(armed_ids=lambda: list(armed))),
            hazer_test=_HT(),
+           cleaning=NS(active=lambda: cleaning_on[0],
+                       end_for_show=lambda why:
+                       calls.append(("cleaning cut", why)) or "wave flamer"),
            timed_purge_cut=lambda why, who, screen: calls.append(
                ("timed purge cut", why)) or True,
            hazer_test_cut=lambda why, who, screen: calls.append(
@@ -114285,10 +114315,12 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
            _journal=lambda *a, **k: lines.append(a))
     said = RM.Remote.tests_off_for_show(f, "Resume", "Andy", "Rack screen")
     check(said == "Tests turned off for Resume: the timed purge, the "
-                  "purge, the hazer test, the laser tests.",
+                  "purge, the hazer test, the laser tests, the wave "
+                  "flamer cleaning.",
           f"Resume: every test named in one line: {said!r}")
     check([c[0] for c in calls] == ["timed purge cut", "purge stop",
-                                    "hazer test cut", "laser tests off"]
+                                    "hazer test cut", "laser tests off",
+                                    "cleaning cut"]
           and all("Andy pressed Resume on the Rack screen" in c[1]
                   for c in calls),
           f"each test ended, with who and where: {calls}")
@@ -114296,9 +114328,86 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
           said in lines[0][4],
           f"journaled once: {lines}")
     check(armed == ["l1", "l2"], "armed lasers are left armed")
+    check(getattr(f, "_start_wait_groups", None) == {"wave flamer"},
+          f"the cleaning's group is left for the start to wait on: "
+          f"{getattr(f, '_start_wait_groups', None)}")
+    # ... and the start waits for flamesafe to report it off (cold review
+    # of #328, P1-1): refused while it is still armed, taken once off, and
+    # never on the Stream Deck's read alone.
+    t_ = [0.0]
+    grp_ = {"name": "wave flamer", "armed": "armed", "wanted": True}
+
+    class _FS:
+        last_at = 0.0
+
+        def clock(self):
+            return t_[0]
+
+        def view(self):
+            self.last_at = t_[0]
+            return {"stale": False, "groups": [dict(grp_)]}
+    w = NS(morning=NS(purge=NS(purge_groups=lambda: set(),
+                               purge_groups_forget=lambda names: None)),
+           flame_status=_FS(), _halt_seq=0, _deck_reads=0,
+           _start_wait_groups={"wave flamer"},
+           _journal=lambda *a, **k: None)
+
+    def _pause(dt):
+        t_[0] += dt
+        w._deck_reads += 5
+    w._pause = _pause
+    why = RM.Remote.purge_off_before_start(w, "Start now", "Andy", "Rack")
+    check("wave flamer cleaning was stopped" in why and
+          "wave flamer" in why and "show stays held" in why,
+          f"a start with the cleaning's group still armed is refused: "
+          f"{why!r}")
+    why2 = RM.Remote.purge_off_before_start(w, "Resume", "Andy", "Rack")
+    check(w._start_wait_groups == {"wave flamer"} and
+          "wave flamer cleaning was stopped" in why2,
+          f"and so is the next press, while it is still armed (the wait "
+          f"is kept until flamesafe reports it off): {why2!r}")
+    w._halt_seq = 1
+    why3 = RM.Remote.purge_off_before_start(w, "Resume", "Andy", "Rack",
+                                            seq0=0)
+    w._halt_seq = 0
+    check("Stop or Hold was pressed" in why3 and
+          w._start_wait_groups == {"wave flamer"},
+          f"a Stop or Hold during the wait refuses and keeps it: {why3!r}")
+    grp_.update(armed="disarmed", wanted=False)
+    check(RM.Remote.purge_off_before_start(w, "Start now", "Andy",
+                                           "Rack") == "" and
+          w._start_wait_groups == set(),
+          "once flamesafe reports it off the start goes, and the wait is "
+          "over")
+    check(RM.Remote.purge_off_before_start(w, "Start now", "Andy",
+                                           "Rack") == "",
+          "a later start waits for nothing")
+    stale_ = NS(clock=lambda: t_[0], last_at=0.0,
+                view=lambda: {"stale": True, "groups": []})
+    w.flame_status = stale_
+    w._start_wait_groups = {"wave flamer"}
+    why = RM.Remote.purge_off_before_start(w, "Start now", "Andy", "Rack")
+    check("wave flamer cleaning was stopped" in why,
+          f"with flamesafe not answering, the Stream Deck's reads alone "
+          f"never pass the cleaning's group as off: {why!r}")
+
+    class _CL:
+        def active(self):
+            raise RuntimeError("selftest")
+
+        def end_for_show(self, why):
+            calls.append(("cleaning cut", why))
+            return "wave flamer"
+    del calls[:]
+    g = NS(morning=None, hazer_test=None, cleaning=_CL(),
+           _journal=lambda *a, **k: None)
+    check("the wave flamer cleaning" in RM.Remote.tests_off_for_show(
+              g, "Resume", "Andy", "Rack") and calls,
+          "a cleaning whose state cannot be read is ended all the same")
     del calls[:], lines[:]
     f.morning.purge.timed_running = lambda: False
     f.hazer_test = NS(run=None, running=lambda: set())
+    cleaning_on[0] = False
     check(RM.Remote.tests_off_for_show(f, "Start now", "Andy", "Rack") ==
           "" and calls == [] and lines == [],
           f"nothing on: nothing said, nothing journaled: {calls} {lines}")

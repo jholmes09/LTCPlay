@@ -21058,10 +21058,40 @@ def build():
   "        if False:\n"
   "            why = (\"The page's status"),
 
- ("fireball: Run pressed does not hold it off",
+ ("cleaning: a show file starting does not hold it off",
   "ltcplay/fireball.py",
-  "        if cs.get(\"running\") or cs.get(\"starting\"):",
-  "        if False:"),
+  "            if starting:\n                return \"a show file is starting; wait for it.\"",
+  "            if False:\n                return \"a show file is starting; wait for it.\""),
+
+ ("cleaning: a show file that follows timecode does not hold it off",
+  "ltcplay/fireball.py",
+  "            if clock == \"unknown\":\n                return (\"show control is on with a show file that follows \"",
+  "            if False:\n                return (\"show control is on with a show file that follows \""),
+
+ ("tests off: a show start leaves the wave flamer cleaning running",
+  "ltcplay/remote.py",
+  "                name = cl.end_for_show(why)\n",
+  "                name = \"\"\n"),
+
+ ("tests off: a show start does not wait for the cleaning's group to disarm",
+  "ltcplay/remote.py",
+  "        groups = set(groups) | extra\n",
+  "        groups = set(groups)\n"),
+
+ ("tests off: a refused start forgets the cleaning's group (the next press starts)",
+  "ltcplay/remote.py",
+  "            extra = set(getattr(self, \"_start_wait_groups\", ()) or ())\n        groups = set(groups) | extra\n",
+  "            extra = set(getattr(self, \"_start_wait_groups\", ()) or ())\n            self._start_wait_groups = set()\n        groups = set(groups) | extra\n"),
+
+ ("tests off: the Stream Deck's read alone passes the cleaning's group as off",
+  "ltcplay/remote.py",
+  "                if stale and not extra and \\\n",
+  "                if stale and \\\n"),
+
+ ("cleaning: show control's state unreadable does not hold it off",
+  "ltcplay/fireball.py",
+  "                return (\"show control's state could not be read, so \"\n                        \"nothing fires from this page.\")\n",
+  "                starting = None\n"),
 
  ("fireball: a purge selection does not hold it off",
   "ltcplay/fireball.py",
