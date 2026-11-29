@@ -61,7 +61,7 @@ const G1 = tileOf("Group 1");
 const stOf = async (page, sel) => { const l = page.locator(sel + " .st").first(); return (await l.count()) ? (await l.textContent()).trim() : null; };
 // a Confirm or a line is up when the strip holds its elements; the resting count is plain text and does not count
 const barOn = (page) => page.evaluate(() => !!document.querySelector("#sheet .what, #sheet .ln, #sheet [data-act]"));
-const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#main .tile")].map((t) => { const r = t.getBoundingClientRect(); return [t.querySelector(".nm").textContent, r.x, r.y, r.width, r.height].map((v) => typeof v === "number" ? Math.round(v * 10) / 10 : v).join(","); }).join("|"));
+const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#main .tile")].map((t, i) => { const r = t.getBoundingClientRect(); return [i, r.x, r.y, r.width, r.height].map((v) => typeof v === "number" ? Math.round(v * 10) / 10 : v).join(","); }).join("|"));
 
 (async () => {
   const browser = await chromium.launch();
@@ -499,7 +499,7 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     const sts = await A.page.evaluate(() => [...document.querySelectorAll('#main .tile .st')].map((b) => b.textContent.trim()));
     check(sts.length === 6 && sts.every((t) => t === "UNKNOWN"), "P0-5 every group, hazer and the lasers read UNKNOWN: " + sts.join(","));
     check(!(await A.page.locator('#main [data-act="arm"], #main [data-act="arm-haze"], #main [data-act="arm-all-laser"]').count()), "P0-5 no tile can arm");
-    check(!(await A.page.locator('#main .tile[data-act="dis"]').first().isDisabled()) && !(await A.page.locator('#main .tile[data-act="dis-haze"]').first().isDisabled()) && !(await A.page.locator('#main .tile[data-act="dis-all-laser"]').first().isDisabled()), "P0-5 every tile's DISARM still live");
+    check(!(await A.page.locator('#main .tile[data-act="dis"]').first().isDisabled()) && !(await A.page.locator('#main .tile[data-act="dis-haze"]').first().isDisabled()) && !(await A.page.locator('#main .tile:not(.ab)[data-act="dis-all-laser"]').first().isDisabled()), "P0-5 every tile's DISARM still live");
     check(!/ARMED|SAFE|WAITING/.test(await A.page.textContent("#main")), "P0-5 nothing says ARMED, SAFE or WAITING");
     await A.close();
   }
@@ -805,36 +805,46 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
   const realRig = (o) => makeRig(Object.assign({groups: 4, machines: 3, hazers: 4, lasers: 4}, o || {}));
   const mixed = (rig) => { rig.groups[1].armed = "armed"; rig.groups[2].armed = "held"; rig.hazers[0].armed = true; rig.lasers[0].armed = true; rig.lasers[1].armed = true; };
 
-  // ---- 1. the ARM tab is three labeled bands: FLAMES, LASERS, HAZERS. 9 state tiles and 4 action buttons for the real rig
-  for (const sz of [[390, 664], [390, 844], [375, 548], [360, 740], [320, 568]]) {
+  // ---- 1. the ARM tab is three columns side by side: FLAMES, LASERS, HAZERS. 9 state tiles and 3 action buttons for the real rig
+  const colInfo = (page) => page.evaluate(() => [...document.querySelectorAll("#main .band")].map((b) => { const R = (e) => { const r = e.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height}; };
+    return {cap: b.querySelector(".bcap").textContent, capR: R(b.querySelector(".bcap")),
+      tiles: [...b.querySelectorAll(".tile:not(.ab)")].map((t) => Object.assign({n: t.querySelector(".nm").textContent, act: t.dataset.act, st: t.querySelector(".st") ? t.querySelector(".st").textContent : ""}, R(t))),
+      acts: [...b.querySelectorAll(".tile.ab")].map((t) => Object.assign({act: t.dataset.act, txt: t.textContent.trim(), dis: t.disabled}, R(t)))}; }));
+  const near = (a, b) => Math.abs(a - b) <= 1;
+  for (const sz of [[390, 664], [390, 844], [393, 760], [360, 740], [320, 568], [375, 548]]) {
     const rig = realRig(); mixed(rig);
     const A = await open(browser, sz, rig);
     await tab(A.page, "arm"); await sleep(400);
     const g = await A.page.evaluate(() => {
       const m = document.getElementById("main"), mw = m.getBoundingClientRect(), all = [...document.querySelectorAll("#main .tile")], tiles = all.filter((t) => !t.classList.contains("ab"));
-      return {sh: m.scrollHeight, ch: m.clientHeight, n: tiles.length, na: all.length - tiles.length,
+      return {sh: m.scrollHeight, ch: m.clientHeight, sw: m.scrollWidth, cw: m.clientWidth, n: tiles.length, na: all.length - tiles.length,
         out: all.filter((t) => { const r = t.getBoundingClientRect(); return r.top < mw.top - 0.5 || r.bottom > mw.bottom + 0.5 || r.left < -0.5 || r.right > innerWidth + 0.5; }).length,
-        small: Math.min(...all.map((t) => t.getBoundingClientRect().height)), names: tiles.map((t) => t.querySelector(".nm").textContent),
-        bands: [...document.querySelectorAll("#main .band")].map((b) => ({cap: b.querySelector(".bcap").textContent, y: b.getBoundingClientRect().y, tiles: [...b.querySelectorAll(".tile:not(.ab)")].map((t) => t.dataset.act), acts: [...b.querySelectorAll(".tile.ab")].map((t) => t.dataset.act + ":" + t.textContent)}))};
+        small: Math.min(...all.map((t) => t.getBoundingClientRect().height)), names: tiles.map((t) => t.querySelector(".nm").textContent)};
     });
     const tag = sz.join("x");
-    check(g.n === 9 && g.na === 4, `${tag} ARM: 9 state tiles and 4 action buttons for 4 groups, 4 lasers, 4 hazers: ${g.n}/${g.na}`);
-    const scrollFallback = sz[0] === 375 && sz[1] === 548;     // seven rows of 44 px and three captions cannot fit 253 px: this one size scrolls, whole
-    if (scrollFallback) check(g.sh > g.ch && g.small >= 44, `${tag} ARM: too short for three bands, the panel scrolls as the fallback (${g.sh} > ${g.ch}), smallest tappable ${g.small} px`);
-    else check(g.sh <= g.ch && g.out === 0 && g.small >= 44, `${tag} ARM: the panel does not scroll (${g.sh} <= ${g.ch}), everything is whole inside it, smallest ${g.small} px`);
-    if (sz[0] === 390) {
-      check(g.names.join("|") === "Group 1|Group 2|Group 3|Group 4|LASERS|Hazer 1|Hazer 2|Hazer 3|Hazer 4", "state tile order: groups, LASERS, hazers: " + g.names.join("|"));
-      check(g.bands.map((b) => b.cap).join("|") === "FLAMES|LASERS|HAZERS" && g.bands[0].y < g.bands[1].y && g.bands[1].y < g.bands[2].y, "three bands in order FLAMES, LASERS, HAZERS, each below the last: " + JSON.stringify(g.bands.map((b) => [b.cap, Math.round(b.y)])));
-      check(g.bands[0].acts.join("|") === "arm-all:ARM ALL|dis-all:DISARM" && g.bands[2].acts.join("|") === "arm-all-haze:ARM ALL|dis-all-haze:OFF" && g.bands[1].acts.length === 0, "action rows: FLAMES ARM ALL and DISARM, HAZERS ARM ALL and OFF, LASERS none: " + JSON.stringify(g.bands.map((b) => b.acts)));
-      check(g.bands[0].tiles.length === 4 && g.bands[1].tiles.length === 1 && g.bands[2].tiles.length === 4, "each band holds only its own state tiles");
+    check(g.n === 9 && g.na === 3, `${tag} ARM: 9 state tiles and 3 action buttons for 4 groups, 4 lasers, 4 hazers: ${g.n}/${g.na}`);
+    check(g.sh <= g.ch && g.sw <= g.cw && g.out === 0 && g.small >= 44, `${tag} ARM: the panel does not scroll (${g.sh} <= ${g.ch}), everything is whole inside it, smallest tappable ${g.small} px`);
+    const cols = await colInfo(A.page);
+    const ok = cols.length === 3 && cols.map((c) => c.cap).join("|") === "FLAMES|LASERS|HAZERS";
+    check(ok, `${tag} three columns in order FLAMES, LASERS, HAZERS`);
+    if (ok) {
+      check(cols[0].capR.x < cols[1].capR.x && cols[1].capR.x < cols[2].capR.x && cols.every((c) => near(c.capR.y, cols[0].capR.y)), `${tag} the columns stand side by side, captions on one line`);
+      check(cols.every((c) => near(c.tiles[0].w, cols[0].tiles[0].w)) && cols.every((c) => near(c.acts[0].w, cols[0].tiles[0].w)), `${tag} the three columns are one width, tiles and button fill their column: ${JSON.stringify(cols.map((c) => [Math.round(c.tiles[0].w), Math.round(c.acts[0].w)]))}`);
+      check(cols[0].tiles.map((t) => t.n).join("|") === "Group 1|Group 2|Group 3|Group 4" && cols[1].tiles.map((t) => t.n).join("|") === "LASERS" && cols[2].tiles.map((t) => t.n).join("|") === "Hazer 1|Hazer 2|Hazer 3|Hazer 4", `${tag} tiles stacked in the engine's order`);
+      check(cols.every((c) => c.tiles.every((t, i) => i === 0 || (near(t.x, c.tiles[0].x) && t.y >= c.tiles[i - 1].y + c.tiles[i - 1].h - 0.5))), `${tag} the tiles of a column are one above the other`);
+      check([1, 2, 3].every((i) => near(cols[0].tiles[i].y, cols[2].tiles[i].y)) && near(cols[0].tiles[0].y, cols[1].tiles[0].y) && near(cols[1].tiles[0].y, cols[2].tiles[0].y), `${tag} rows line up: the nth tile of each column has the same top`);
+      check(cols.every((c) => c.acts.length === 1 && c.acts[0].y >= c.tiles[c.tiles.length - 1].y + c.tiles[c.tiles.length - 1].h - 0.5) && cols.every((c) => near(c.acts[0].y, cols[0].acts[0].y) && near(c.acts[0].h, cols[0].acts[0].h)), `${tag} one action button per column, below every tile, all three on the same row line: ${JSON.stringify(cols.map((c) => c.acts.map((a) => [Math.round(a.y), Math.round(a.h)])))}`);
+      check(cols[0].acts[0].act + ":" + cols[0].acts[0].txt === "dis-all:DISARM FLAMES" && cols[1].acts[0].act + ":" + cols[1].acts[0].txt === "dis-all-laser:DISARM LASERS" && cols[2].acts[0].act + ":" + cols[2].acts[0].txt === "dis-all-haze:DISARM HAZE", `${tag} mixed: the button of each column reads DISARM FLAMES, DISARM LASERS, DISARM HAZE: ` + JSON.stringify(cols.map((c) => c.acts[0].txt)));
+      check(cols.every((c) => near(c.acts[0].y + c.acts[0].h, cols[0].acts[0].y + cols[0].acts[0].h) && c.tiles[c.tiles.length - 1].y + c.tiles[c.tiles.length - 1].h <= c.acts[0].y + 0.5), `${tag} the buttons are the last things in their columns`);
     }
     await geometry(A.page, `${tag} real rig ARM`);
-    const words = await A.page.evaluate(() => [...document.querySelectorAll("#main .tile")].filter((t) => t.querySelector(".st")).map((t) => t.querySelector(".nm").textContent + " " + t.querySelector(".st").textContent));
+    const words = await A.page.evaluate(() => [...document.querySelectorAll("#main .tile:not(.ab)")].map((t) => t.querySelector(".nm").textContent + " " + t.querySelector(".st").textContent));
     if (sz[0] === 390) check(words.join("|") === "Group 1 SAFE|Group 2 ARMED|Group 3 WAITING|Group 4 SAFE|LASERS 2/4|Hazer 1 ARMED|Hazer 2 SAFE|Hazer 3 SAFE|Hazer 4 SAFE", "tile words: name, then ARMED, SAFE, WAITING or n/N: " + words.join("|"));
     if (sz[0] === 390) await A.page.screenshot({path: path.join(SHOTS, `arm-grid-${sz.join("x")}.png`)});
+    console.log("fit", tag, `scrollHeight ${g.sh} clientHeight ${g.ch} smallest tappable ${g.small}`);
     await A.close();
   }
-  // action buttons are not state tiles: a pill 44 to 48 px high, ARM ALL outlined, DISARM and OFF filled with the one red; no DISARM cue on any tile
+  // action buttons are not state tiles: a pill 44 to 48 px high, ARM outlined, DISARM filled with the one red; no DISARM cue on any tile
   {
     const rig = realRig(); mixed(rig); const A = await open(browser, [390, 844], rig);
     await tab(A.page, "arm"); await sleep(400);
@@ -846,8 +856,23 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
         word: parseFloat(cs(st.querySelector(".st")).fontSize), name: parseFloat(cs(st.querySelector(".nm")).fontSize), cue: document.querySelectorAll("#main .cue").length};
     });
     check(g.h.every((h) => h >= 44 && h <= 48) && g.rad.every((r) => r >= 20) && g.stRad < 20, "action buttons are 44 to 48 px pills, state tiles stay rounded squares: " + JSON.stringify([g.h, g.rad, g.stRad]));
-    check(g.arm.every((c) => c === "rgba(0, 0, 0, 0)") && g.off.every((c) => c === g.red), "ARM ALL is outlined, DISARM and OFF are the master's red: " + JSON.stringify([g.arm, g.off, g.red]));
+    check(g.arm.every((c) => c === "rgba(0, 0, 0, 0)") && g.off.every((c) => c === g.red), "the DISARM buttons are the master's red: " + JSON.stringify([g.arm, g.off, g.red]));
+    check(g.off.length === 3, "mixed: all three column buttons are DISARM buttons");
     check(g.word > g.name && g.cue === 0, "the state word is the larger line and no tile carries a DISARM cue: " + JSON.stringify([g.word, g.name, g.cue]));
+    await A.close();
+  }
+  { // all safe: the three buttons read ARM FLAMES, ARM LASERS, ARM HAZE and are outlined, neutral pills
+    const rig = realRig(); const A = await open(browser, [393, 760], rig);
+    await tab(A.page, "arm"); await sleep(400);
+    const g = await A.page.evaluate(() => [...document.querySelectorAll("#main .tile.ab")].map((b) => [b.dataset.act, b.textContent.trim(), getComputedStyle(b).backgroundColor, b.disabled].join(":")));
+    check(g.join("|") === "arm-all:ARM FLAMES:rgba(0, 0, 0, 0):false|arm-all-laser:ARM LASERS:rgba(0, 0, 0, 0):false|arm-all-haze:ARM HAZE:rgba(0, 0, 0, 0):false", "all safe: ARM FLAMES, ARM LASERS and ARM HAZE, outlined and enabled: " + g.join("|"));
+    await A.close();
+  }
+  { // an empty kind has no column; the others share the width
+    const rig = makeRig({groups: 2, machines: 1, hazers: 0, lasers: 2}); const A = await open(browser, [390, 664], rig);
+    await tab(A.page, "arm"); await sleep(400);
+    const c = await colInfo(A.page);
+    check(c.map((x) => x.cap).join("|") === "FLAMES|LASERS" && near(c[0].tiles[0].w, c[1].tiles[0].w) && c[0].tiles[0].w > 150, "no hazers: two columns, FLAMES and LASERS, sharing the width: " + JSON.stringify(c.map((x) => Math.round(x.tiles[0].w))));
     await A.close();
   }
   // a rig with more tiles than 44 px rows can hold: the panel scrolls as the fallback, tiles stay 44 px or more and one size
@@ -939,7 +964,8 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
   { // a kind with an empty list is left out
     const rig = makeRig({groups: 2, machines: 1, hazers: 0, lasers: 0}); const A = await open(browser, [390, 664], rig);
     await tab(A.page, "arm"); await sleep(500);
-    check((await A.page.textContent("#sheet")) === "FLAMES 0/2" && (await A.page.locator("#main .band").count()) === 1, "no lasers, no hazers: only FLAMES in the strip and as a band: " + await A.page.textContent("#sheet"));
+    check((await A.page.textContent("#sheet")) === "FLAMES 0/2" && (await A.page.locator("#main .band").count()) === 1, "no lasers, no hazers: only FLAMES in the strip and as a column: " + await A.page.textContent("#sheet"));
+    { const c = await colInfo(A.page); check(c.length === 1 && c[0].tiles[0].w > 300, "one kind: its column takes the whole width: " + Math.round(c[0].tiles[0].w)); }
     await A.close();
   }
 
@@ -1019,7 +1045,7 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     // the hazer tile and the LASERS tile the same way
     rig.posts.length = 0;
     await ptr(tileOf("Hazer 1"), 22, "down"); await ptr(tileOf("Hazer 1"), 22, "up"); await sleep(500);
-    await ptr('#main .tile[data-act="dis-all-laser"]', 23, "down"); await ptr('#main .tile[data-act="dis-all-laser"]', 23, "up"); await sleep(600);
+    await ptr('#main .tile:not(.ab)[data-act="dis-all-laser"]', 23, "down"); await ptr('#main .tile:not(.ab)[data-act="dis-all-laser"]', 23, "up"); await sleep(600);
     check(rig.posts.some((p) => p.name === "hazer" && p.body.on === false) && rig.posts.some((p) => p.name === "laser-arm" && p.body.on === false), "an ARMED hazer tile and the LASERS tile disarm on touch-up too: " + rig.posts.map((p) => p.name));
     // a touch that goes down on an ARMED tile and comes up elsewhere does nothing
     rig.groups[3].armed = "armed"; await sleep(700); rig.posts.length = 0;
@@ -1040,7 +1066,7 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     await A.close();
   }
   // a repeat tap on an ARM tile never confirms; an ARM tile asks, the Confirm in the strip arms
-  for (const [tile, act, post] of [[G1, "arm", "arm-confirm"], [tileOf("Hazer 1"), "arm-haze", "hazer"], ['#main .tile[data-act="arm-all-laser"]', "arm-all-laser", "laser-arm"], ['#main .tile[data-act="arm-all"]', "arm-all", "arm-confirm"]]) {
+  for (const [tile, act, post] of [[G1, "arm", "arm-confirm"], [tileOf("Hazer 1"), "arm-haze", "hazer"], ['#main .tile:not(.ab)[data-act="arm-all-laser"]', "arm-all-laser", "laser-arm"], ['#main .tile[data-act="arm-all"]', "arm-all", "arm-confirm"]]) {
     const rig = realRig(); const A = await open(browser, [390, 664], rig);
     await tab(A.page, "arm"); await sleep(500);
     const b = await A.page.locator(tile).boundingBox(), pt = {x: b.x + b.width / 2, y: b.y + b.height / 2};
@@ -1086,13 +1112,13 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     const rig = realRig(); rig.lasers[0].armed = true; rig.lasers[1].armed = true;
     const A = await open(browser, [390, 664], rig);
     await tab(A.page, "arm"); await sleep(500);
-    const LT = '#main .tile[data-act="dis-all-laser"]';
+    const LT = '#main .tile:not(.ab)[data-act="dis-all-laser"]';
     check((await stOf(A.page, LT)) === "2/4", "LASERS reads n/N when some are armed: " + await stOf(A.page, LT));
     rig.posts.length = 0;
     await A.page.tap(LT); await sleep(700);
     check(rig.posts.some((p) => p.name === "laser-arm" && p.body.all === true && p.body.on === false) && !(await barOn(A.page)), "a partly armed LASERS tile disarms all, no Confirm");
     rig.lasers.forEach((l) => (l.locked = true)); await sleep(700);
-    check((await stOf(A.page, '#main .tile[data-act="arm-all-laser"]')) === "LOCKED" && await A.page.locator('#main .tile[data-act="arm-all-laser"]').isDisabled(), "all lasers locked: LASERS reads LOCKED and is disabled");
+    check((await stOf(A.page, '#main .tile:not(.ab)[data-act="arm-all-laser"]')) === "LOCKED" && await A.page.locator('#main .tile:not(.ab)[data-act="arm-all-laser"]').isDisabled(), "all lasers locked: LASERS reads LOCKED and is disabled");
     rig.lasers.forEach((l) => (l.locked = false)); rig.laserBad = true; await sleep(700);
     check((await stOf(A.page, LT)) === "UNKNOWN" && !(await A.page.locator(LT).isDisabled()), "a laser list in error: LASERS reads UNKNOWN and keeps a live disarm");
     await A.close();
@@ -1108,7 +1134,7 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     check(names.join("|") === "DELAYED|CANCELLATION|CANNOT CONTINUEMISSING|STOP SOUND", "ANNOUNCE: the engine's recordings by name, then STOP SOUND: " + names.join("|"));
     const fit = await A.page.evaluate(() => [...document.querySelectorAll("#main .anng button")].every((b) => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().height >= 44));
     check(fit, "ANNOUNCE: every button is 44 px or more and its words fit");
-    for (const sz of [[390, 664], [375, 548], [320, 568]]) {
+    for (const sz of [[390, 664], [393, 760], [375, 548], [320, 568]]) {
       await A.page.setViewportSize({width: sz[0], height: sz[1]}); await sleep(400);
       const f = await A.page.evaluate(() => { const m = document.getElementById("main"); return {sh: m.scrollHeight, ch: m.clientHeight, ok: [...document.querySelectorAll("#main .anng button")].every((b) => b.scrollWidth <= b.clientWidth + 1 && b.scrollHeight <= b.clientHeight + 1 && b.getBoundingClientRect().height >= 44)}; });
       check(f.ok, `${sz.join("x")} ANNOUNCE: the words fit their buttons`);
@@ -1161,13 +1187,14 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     check(rig.posts.some((p) => p.name === "group-disarm" && p.body.group === "Group 1"), "and a tap on it disarms that group");
     rig.armDelay = 300; rig.groups.forEach((g) => (g.armed = "disarmed")); rig.runs.length = 0; await sleep(4500);
     // CONFIRM straight above the tile that asked is taken (the strip never moves, so it is never the same spot)
-    const G2 = '#main .tile[data-n="Group 2"]';
+    // (the columns put a flame tile under CANCEL, so the tile under CONFIRM is a hazer's: the right-hand column)
+    const G2 = '#main .tile[data-n="Hazer 2"]';
     const bx = await A.page.locator(G2).boundingBox();
     rig.posts.length = 0;
     await A.page.touchscreen.tap(bx.x + bx.width / 2, bx.y + 4); await sleep(1100);
     const ok = await A.page.locator('#sheet [data-act="ok"]').boundingBox();
     await A.page.touchscreen.tap(bx.x + bx.width / 2, ok.y + ok.height - 3); await sleep(700);
-    check(rig.posts.some((p) => p.name === "arm-confirm" && p.body.group === "Group 2"), "CONFIRM tapped at its lower edge straight above the tile that asked is taken");
+    check(rig.posts.some((p) => p.name === "hazer" && p.body.hazer === "Hazer 2" && p.body.on === true), "CONFIRM tapped at its lower edge straight above the tile that asked is taken");
     await A.close();
   }
   {
@@ -1188,6 +1215,222 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
       check(whats[0].t !== whats[1].t && /NORTH$/.test(whats[0].t) && /SOUTH$/.test(whats[1].t) && whats[0].fit && whats[1].fit, `${w}: and in the Confirm's words, whole on one line: ${JSON.stringify(whats)}`);
       await A.close();
     }
+  }
+  // =====================================================================
+  // FIX 4: a tile that opened a Confirm reads CONFIRM until it is answered, expired or voided
+  // =====================================================================
+  const LT_TILE = '#main .tile:not(.ab)[data-act="arm-all-laser"]';
+  const wordsOf = (page) => page.evaluate(() => [...document.querySelectorAll("#main .tile:not(.ab)")].map((t) => t.querySelector(".nm").textContent + " " + t.querySelector(".st").textContent));
+  const stNow = (page, sel) => page.evaluate((q) => { const b = document.querySelector(q); return b ? {st: b.querySelector(".st").textContent, asking: b.classList.contains("asking")} : null; }, sel);
+  for (const [kind, sel, ownName] of [["flame group", G1, "Group 1"], ["hazer", tileOf("Hazer 1"), "Hazer 1"], ["LASERS", '#main .band[data-band="LASERS"] .tile:not(.ab)', "LASERS"]]) {
+    const rig = realRig(); const A = await open(browser, [393, 760], rig);
+    await tab(A.page, "arm"); await sleep(500);
+    const before = await wordsOf(A.page), r0 = await tileRects(A.page);
+    rig.posts.length = 0;
+    await A.page.tap(sel);
+    const seen = [], bars = [];
+    for (let i = 0; i < 9; i++) { seen.push(await stNow(A.page, sel)); bars.push(await barOn(A.page)); await sleep(i === 0 ? 50 : 230); }
+    check(seen.every((x) => x && x.st === "CONFIRM" && x.asking), `${kind}: the tile reads CONFIRM with the asking highlight in every sample across 2 s: ` + JSON.stringify(seen.map((x) => x && x.st)));
+    check(bars.slice(2).every(Boolean), `${kind}: the Confirm strip is up while the tile reads CONFIRM`);
+    const during = await wordsOf(A.page);
+    check(during.filter((w, i) => w !== before[i]).length === 1 && during.some((w) => w === ownName + " CONFIRM"), `${kind}: no other tile's words change: ` + JSON.stringify(during.filter((w, i) => w !== before[i])));
+    check((await tileRects(A.page)) === r0, `${kind}: the tile keeps its position and size while it reads CONFIRM`);
+    // a repeat tap on it never arms and never disarms
+    await A.page.tap(sel); await sleep(1100);
+    check(!rig.posts.some((p) => /arm-confirm|group-disarm|disarm-all|hazers-off/.test(p.name) || (p.name === "hazer") || (p.name === "laser-arm")) && (await stNow(A.page, sel)).st === "CONFIRM", `${kind}: a repeat tap on a CONFIRM tile neither arms nor disarms: ` + rig.posts.map((p) => p.name));
+    await A.page.tap('#sheet [data-act="no"]'); await sleep(300);
+    check((await stNow(A.page, sel)).st === "SAFE" && !(await stNow(A.page, sel)).asking && (await wordsOf(A.page)).join("|") === before.join("|"), `${kind}: after Cancel it reads SAFE at once`);
+    await A.page.tap(sel); await sleep(1100);
+    await A.page.evaluate(() => { BAR.endAt = 0; BAR.endW = 0; }); await sleep(1500);
+    check((await stNow(A.page, sel)).st === "SAFE" && !(await barOn(A.page)), `${kind}: after the Confirm expires it reads SAFE`);
+    await A.page.tap(sel); await sleep(1100);
+    await tab(A.page, "haze"); await sleep(900); await tab(A.page, "arm"); await sleep(600);
+    check((await stNow(A.page, sel)).st === "SAFE" && !(await barOn(A.page)), `${kind}: a void (another tab) puts it back to SAFE`);
+    await A.page.tap(sel); await sleep(1100);
+    const ok = await A.page.locator('#sheet [data-act="ok"]').boundingBox();
+    await A.page.touchscreen.tap(ok.x + ok.width / 2, ok.y + ok.height / 2); await sleep(150);
+    const pend = (await stNow(A.page, sel)).st;
+    await sleep(3500);
+    const fin = (await stNow(A.page, sel)).st;
+    check(pend === "PENDING" && fin === "ARMED", `${kind}: after CONFIRM it reads PENDING, then ARMED: ${pend} ${fin}`);
+    await A.close();
+  }
+  { // the ticket reply never lets a flame tile read SAFE or PENDING in between (a slow engine)
+    const rig = realRig(); const A = await open(browser, [393, 760], rig);
+    await tab(A.page, "arm"); await sleep(500);
+    rig.delay = {"arm-request": 900};
+    await A.page.tap(G1);
+    const seen = [];
+    for (let i = 0; i < 12; i++) { seen.push((await stNow(A.page, G1)).st); await sleep(150); }
+    check(seen.every((x) => x === "CONFIRM"), "a slow ticket reply: the tile reads CONFIRM from the tap on: " + seen.join(","));
+    await A.close();
+  }
+  { // the ARM pills keep their words and show the highlight while their Confirm is open
+    const rig = realRig(); const A = await open(browser, [393, 760], rig);
+    await tab(A.page, "arm"); await sleep(500);
+    for (const act of ["arm-all", "arm-all-laser", "arm-all-haze"]) {
+      await A.page.tap(`#main .tile.ab[data-act="${act}"]`); await sleep(1000);
+      const g = await A.page.evaluate((a) => { const b = document.querySelector(`#main .tile.ab[data-act="${a}"]`); return {t: b.textContent.trim(), asking: b.classList.contains("asking"), n: document.querySelectorAll("#main .tile.ab.asking").length}; }, act);
+      check(/^ARM /.test(g.t) && g.asking && g.n === 1, `${act}: the pill keeps its words and is highlighted while its Confirm is open: ` + JSON.stringify(g));
+      await A.page.tap('#sheet [data-act="no"]'); await sleep(300);
+    }
+    await A.close();
+  }
+  { // screenshot: a Confirm open for a flame group
+    const rig = realRig(); mixed(rig); const A = await open(browser, [393, 760], rig);
+    await tab(A.page, "arm"); await sleep(500);
+    await A.page.tap(G1); await sleep(1200);
+    await A.page.screenshot({path: path.join(SHOTS, "arm-393x760-confirm.png")});
+    await A.close();
+  }
+  { for (const sz of [[393, 760], [390, 664], [320, 568]]) {
+      const rig = realRig(); mixed(rig); const A = await open(browser, sz, rig);
+      await tab(A.page, "arm"); await sleep(500);
+      await A.page.screenshot({path: path.join(SHOTS, `arm-${sz.join("x")}-mixed.png`)});
+      await A.close();
+  } }
+
+  // =====================================================================
+  // FIX 5: one button at the foot of each column: ARM <kind> or DISARM <kind>
+  // =====================================================================
+  const BTN = {flame: '#main .band[data-band="FLAMES"] .tile.ab', laser: '#main .band[data-band="LASERS"] .tile.ab', haze: '#main .band[data-band="HAZERS"] .tile.ab'};
+  const btnInfo = (page, k) => page.evaluate((q) => { const b = document.querySelector(q); return b ? {act: b.dataset.act, t: b.textContent.trim(), dis: b.disabled} : null; }, BTN[k]);
+  const ARMPOSTS = (p) => /arm-request|arm-confirm|laser-arm|hazers-arm-all/.test(p.name) && !(p.name === "laser-arm" && p.body.on === false) || (p.name === "hazer" && p.body.on === true);
+  { // check 4: the switching rule, for each column
+    const rig = realRig(); const A = await open(browser, [393, 760], rig);
+    await tab(A.page, "arm"); await sleep(500);
+    const read = async () => (await Promise.all(["flame", "laser", "haze"].map((k) => btnInfo(A.page, k)))).map((x) => x.act + ":" + x.t + ":" + x.dis).join("|");
+    check((await read()) === "arm-all:ARM FLAMES:false|arm-all-laser:ARM LASERS:false|arm-all-haze:ARM HAZE:false", "all safe: ARM FLAMES, ARM LASERS, ARM HAZE: " + await read());
+    rig.groups[0].armed = "armed"; rig.lasers[0].armed = true; rig.hazers[0].armed = true; await sleep(900);
+    check((await read()) === "dis-all:DISARM FLAMES:false|dis-all-laser:DISARM LASERS:false|dis-all-haze:DISARM HAZE:false", "one of each armed: DISARM FLAMES, DISARM LASERS, DISARM HAZE: " + await read());
+    rig.posts.length = 0;
+    for (const k of ["flame", "laser", "haze"]) { await A.page.tap(BTN[k]); await sleep(700); check(!(await barOn(A.page)), `one tap on DISARM ${k} opens no Confirm`); }
+    const nm = rig.posts.map((p) => p.name);
+    check(nm.includes("disarm-all") && rig.posts.some((p) => p.name === "laser-arm" && p.body.all === true && p.body.on === false) && nm.includes("hazers-off") && !rig.posts.some(ARMPOSTS), "one tap each posts the flames, laser and haze disarm, nothing arms: " + nm);
+    await sleep(900);
+    check((await read()) === "arm-all:ARM FLAMES:false|arm-all-laser:ARM LASERS:false|arm-all-haze:ARM HAZE:false", "everything safe again: ARM buttons: " + await read());
+    rig.groups[1].armed = "held"; await sleep(900);
+    check((await btnInfo(A.page, "flame")).act === "dis-all", "a WAITING group makes the FLAMES button DISARM FLAMES");
+    rig.groups[1].armed = "disarmed"; await sleep(900);
+    rig.statusDead = true; await sleep(6800);
+    check((await read()) === "dis-all:DISARM FLAMES:false|dis-all-laser:DISARM LASERS:false|dis-all-haze:DISARM HAZE:false", "no contact: all three read DISARM and are not disabled: " + await read());
+    await A.close();
+  }
+  { // every group and every laser locked: ARM disabled
+    const rig = realRig(); rig.machines.forEach((m) => rig.locked.add(m.id)); rig.lasers.forEach((l) => (l.locked = true));
+    const A = await open(browser, [393, 760], rig);
+    await tab(A.page, "arm"); await sleep(600);
+    const f = await btnInfo(A.page, "flame"), l = await btnInfo(A.page, "laser");
+    check(f.act === "arm-all" && f.t === "ARM FLAMES" && f.dis && l.act === "arm-all-laser" && l.t === "ARM LASERS" && l.dis, "every group and laser locked: ARM FLAMES and ARM LASERS, disabled: " + JSON.stringify([f, l]));
+    await A.close();
+  }
+  { // an arm that is out turns the button into DISARM
+    const rig = realRig(); rig.armDelay = 6000; const A = await open(browser, [393, 760], rig);
+    await tab(A.page, "arm"); await sleep(500);
+    await A.page.tap(G1); await sleep(1100); await A.page.tap('#sheet [data-act="ok"]'); await sleep(700);
+    check((await btnInfo(A.page, "flame")).act === "dis-all", "an arm that is out on one group: the FLAMES button is DISARM FLAMES");
+    await A.close();
+  }
+  // checks 1 and 2: a touch across the change of meaning
+  for (const [k, armAct, disAct, flip, back] of [
+    ["flame", "arm-all", "dis-all", (r) => (r.groups[0].armed = "armed"), (r) => (r.groups[0].armed = "disarmed")],
+    ["laser", "arm-all-laser", "dis-all-laser", (r) => (r.lasers[0].armed = true), (r) => r.lasers.forEach((l) => (l.armed = false))],
+    ["haze", "arm-all-haze", "dis-all-haze", (r) => (r.hazers[0].armed = true), (r) => r.hazers.forEach((h) => (h.armed = false))]]) {
+    const rig = realRig(); const A = await open(browser, [393, 760], rig);
+    await tab(A.page, "arm"); await sleep(500);
+    const down = (id) => A.page.evaluate(([q, i]) => { const b = document.querySelector(q), r = b.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+      b.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, cancelable: true, clientX: x, clientY: y, pointerType: "touch", pointerId: i, button: 0})); return [x, y]; }, [BTN[k], id]);
+    const up = ([x, y], id) => A.page.evaluate(([x, y, i]) => { const e = document.elementFromPoint(x, y), o = {bubbles: true, cancelable: true, clientX: x, clientY: y, pointerType: "touch", pointerId: i, button: 0};
+      e.dispatchEvent(new PointerEvent("pointerup", o)); e.dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 1, clientX: x, clientY: y})); }, [x, y, id]);
+    // 1: down on ARM, the status turns it into DISARM, up
+    rig.posts.length = 0;
+    const p1 = await down(41); flip(rig); await sleep(1000);
+    check((await btnInfo(A.page, k)).act === disAct, `${k}: (set up: the button turned into DISARM under the finger)`);
+    await up(p1, 41); await sleep(800);
+    check(rig.posts.length === 0 && !(await barOn(A.page)), `${k}: a touch down on ARM and up after it became DISARM neither arms nor disarms: ` + rig.posts.map((p) => p.name));
+    // 2: down on DISARM, the status turns it back into ARM, up
+    const p2 = await down(42); back(rig); await sleep(1000);
+    const midAct = (await btnInfo(A.page, k)).act;
+    await up(p2, 42); await sleep(800);
+    const sent = rig.posts.map((p) => p.name);
+    check(!(await barOn(A.page)) && !rig.posts.some(ARMPOSTS), `${k}: a touch down on DISARM that is then turned back to ARM never opens a Confirm or arms (the button read ${midAct} when the finger lifted; posts: ${sent.join(",") || "none"})`);
+    console.log("note", k, "down on DISARM, state back to safe mid-touch: the button read", midAct, "at touch-up, posts:", sent.join(",") || "none");
+    await A.close();
+  }
+  // check 3: repeat taps on an ARM button never confirm; after CONFIRM it is DISARM, one tap sends the disarm
+  for (const [k, armAct, post, disCheck] of [["flame", "arm-all", "arm-confirm", (p) => p.name === "disarm-all"], ["laser", "arm-all-laser", "laser-arm", (p) => p.name === "laser-arm" && p.body.on === false], ["haze", "arm-all-haze", "hazers-arm-all", (p) => p.name === "hazers-off"]]) {
+    const rig = realRig(); const A = await open(browser, [393, 760], rig);
+    await tab(A.page, "arm"); await sleep(500);
+    const b = await A.page.locator(BTN[k]).boundingBox(), pt = {x: b.x + b.width / 2, y: b.y + b.height / 2};
+    rig.posts.length = 0;
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(60); await A.page.touchscreen.tap(pt.x, pt.y); await sleep(60); await A.page.touchscreen.tap(pt.x, pt.y); await sleep(1100);
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(1100);
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(1100);
+    check(!rig.posts.some((p) => p.name === post || disCheck(p)) && !rig.groups.some((g) => g.armed !== "disarmed") && !rig.hazers.some((h) => h.armed) && !rig.lasers.some((l) => l.armed), `${k}: double and triple taps on ARM never confirm and never disarm: ` + rig.posts.map((p) => p.name));
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(1100);
+    const ok = await A.page.locator('#sheet [data-act="ok"]').boundingBox();
+    await A.page.touchscreen.tap(ok.x + ok.width / 2, ok.y + ok.height / 2); await sleep(500);
+    const after = await btnInfo(A.page, k);
+    check(/^DISARM /.test(after.t) && !after.dis, `${k}: after CONFIRM the button reads DISARM: ` + JSON.stringify(after));
+    rig.posts.length = 0;
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(800);
+    check(rig.posts.some(disCheck) && !(await A.page.locator('#sheet [data-act="ok"]').count()), `${k}: one tap on it sends the disarm, no Confirm: ` + rig.posts.map((p) => p.name));
+    await A.close();
+  }
+  { // check 5: the buttons' boxes through arming, a link drop and its return
+    const rig = realRig(); const A = await open(browser, [393, 760], rig);
+    await tab(A.page, "arm"); await sleep(500);
+    const box = () => A.page.evaluate((qs) => qs.map((q) => { const r = document.querySelector(q).getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 10) / 10).join(","); }).join("|"), Object.values(BTN));
+    const b0 = await box();
+    rig.groups[0].armed = "armed"; rig.hazers[0].armed = true; rig.lasers[0].armed = true; await sleep(900);
+    const b1 = await box(); const a1 = (await btnInfo(A.page, "flame")).act;
+    rig.statusDead = true; await sleep(6800);
+    const b2 = await box();
+    rig.statusDead = false; rig.groups.forEach((g) => (g.armed = "disarmed")); rig.hazers.forEach((h) => (h.armed = false)); rig.lasers.forEach((l) => (l.armed = false)); await sleep(2800);
+    const b3 = await box(); const a3 = (await btnInfo(A.page, "flame")).act;
+    check(a1 === "dis-all" && a3 === "arm-all" && b0 === b1 && b1 === b2 && b2 === b3, `each button's box is identical as it changes meaning, across a link drop and return: ${b0} / ${b1} / ${b2} / ${b3}`);
+    await A.close();
+  }
+
+  // =====================================================================
+  // FIX 2: ANNOUNCE as a section caption; the playing recording reads clearly ON
+  // =====================================================================
+  {
+    const rig = realRig(); rig.announce = {playing: null, items: [{id: "delayed", name: "Delayed", available: true, missing: false}, {id: "cancellation", name: "Cancellation", available: true, missing: false}, {id: "cannot_continue", name: "Cannot continue", available: true, missing: false}]};
+    const A = await open(browser, [393, 760], rig);
+    await sleep(800);
+    const lay = await A.page.evaluate(() => { const R = (e) => e.getBoundingClientRect(), h = document.querySelector(".ann > h2"), g = document.querySelector(".anng"), bs = [...g.querySelectorAll('[data-act="ann"]')], st = g.querySelector('[data-act="ann-stop"]'), m = document.getElementById("main");
+      return {h: h && h.textContent, hy: h && R(h).bottom, hx: h && R(h).x, gx: R(g).x, by: R(bs[0]).y, rowY: bs.map((b) => Math.round(R(b).y)), sy: R(st).y, sw: R(st).width, gw: R(g).width, rule: h && getComputedStyle(h, "::after").height, sh: m.scrollHeight, ch: m.clientHeight}; });
+    check(lay.h === "ANNOUNCE" && lay.hy <= lay.by && Math.abs(lay.hx - lay.gx) <= 1 && lay.rule === "1px", "ANNOUNCE is a heading with its rule above the buttons, left aligned: " + JSON.stringify([lay.h, lay.hy, lay.by, lay.hx, lay.gx, lay.rule]));
+    check(new Set(lay.rowY).size === 1 && lay.sy > lay.by && Math.abs(lay.sw - lay.gw) <= 1, "three recordings in one row, STOP SOUND full width under them: " + JSON.stringify(lay));
+    check(lay.sh <= lay.ch, `393x760 SHOW with ANNOUNCE between shows: no scrolling (${lay.sh} <= ${lay.ch})`);
+    rig.announce.playing = "delayed"; await sleep(1100);
+    const D = '#main [data-act="ann"][data-id="delayed"]';
+    const c = await A.page.evaluate(() => { const g = (id) => document.querySelector(`#main [data-act="ann"][data-id="${id}"]`), cs = (e) => getComputedStyle(e);
+      const t = document.createElement("i"); t.style.background = "var(--green)"; document.body.appendChild(t); const green = cs(t).backgroundColor; t.remove();
+      return {po: cs(g("delayed")).opacity, pbg: cs(g("delayed")).backgroundColor, green, so: cs(g("cancellation")).opacity, txt: g("delayed").textContent, dis: g("delayed").disabled}; });
+    check(c.po === "1" && c.pbg === c.green && parseFloat(c.so) < 1 && c.txt.includes("PLAYING") && c.dis, "the playing recording is full strength green with PLAYING while a sibling is dimmed: " + JSON.stringify(c));
+    rig.posts.length = 0;
+    await A.page.tap(D, {force: true}); await sleep(300); await A.page.tap(D, {force: true}); await sleep(1200);
+    check(rig.posts.length === 0 && !(await barOn(A.page)), "tapping the playing recording posts nothing and opens nothing");
+    await A.page.screenshot({path: path.join(SHOTS, "show-393x760-announce-playing.png")});
+    await A.close();
+  }
+
+  // =====================================================================
+  // FIX 3: the top of the page as a home screen web app (inset is 0 here, so nothing may move)
+  // =====================================================================
+  {
+    check(src.includes('name="apple-mobile-web-app-status-bar-style" content="black-translucent"') && src.includes('name="theme-color" content="#15110d"') && src.includes("viewport-fit=cover"), "head: black-translucent status bar, theme-color is the header's panel colour, viewport-fit=cover");
+    check(src.includes("padding:max(8px, env(safe-area-inset-top, 0px)) var(--gr) 8px var(--gl)"), "#top pads its top by the larger of 8px and the safe area");
+    const rig = realRig(); const A = await open(browser, [390, 664], rig);
+    const g = await A.page.evaluate(() => { const t = document.getElementById("top"), r = t.getBoundingClientRect(), cs = getComputedStyle;
+      return {y: r.y, h: r.height, pt: cs(t).paddingTop, panel: cs(document.documentElement).getPropertyValue("--panel").trim(), topBg: cs(t).backgroundColor, htmlBg: cs(document.documentElement).backgroundColor, bodyBg: cs(document.body).backgroundColor,
+        theme: document.querySelector('meta[name="theme-color"]').content, fixed: [...document.querySelectorAll("body *")].filter((e) => cs(e).position === "fixed").map((e) => e.id)}; });
+    check(g.y === 0 && g.h === 60 && g.pt === "8px", "at inset 0 the header is exactly as before: 60 px high, 8 px top padding: " + JSON.stringify([g.y, g.h, g.pt]));
+    check(g.htmlBg === g.topBg && g.bodyBg === "rgb(7, 6, 5)" && g.theme.toLowerCase() === g.panel.toLowerCase(), "the page's top edge is the panel colour, the body stays black: " + JSON.stringify([g.htmlBg, g.topBg, g.bodyBg, g.theme, g.panel]));
+    check(g.fixed.join(",") === "" || g.fixed.join(",") === "cfg", "the only fixed layer is the settings panel, which pads its own top by the inset once: " + g.fixed.join(","));
+    await A.close();
   }
   await browser.close();
   console.log(`phone_test: ${pass} passed, ${fail} failed`);
