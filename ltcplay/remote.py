@@ -7566,6 +7566,17 @@ class Remote:
         a cut. Never raises."""
         try:
             with self._risk_lock:
+                # The PC's clock was set (it moved against the clock that
+                # never steps): `seen` and a cut can no longer be put in
+                # order, so everything pressed before now is cut once.
+                try:
+                    off = self.wall() - self.clock()
+                    was_off = self._risk_prev.get("clock")
+                    if was_off is not None and abs(off - was_off) > 0.05:
+                        self._risk_cut("all")
+                    self._risk_prev["clock"] = off
+                except Exception:                # noqa: BLE001
+                    self._risk_cut("all")
                 now = {}
                 try:
                     m = self.morning
@@ -9543,6 +9554,8 @@ class Remote:
         this thread: no lock taken, nothing journaled, no disk touched.
         ok is None when no flame link is connected in this engine."""
         fn = self._disarm_fn()
+        # the flame link's disarm takes every hazer off too
+        self._risk_cut("hazers")
         if fn is None:
             return None, ("No flame link is connected in this engine, so no "
                           "disarm could be sent from here. Disarm from the "

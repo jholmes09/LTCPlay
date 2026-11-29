@@ -12339,6 +12339,21 @@ def build():
   "                    if cur is None or was - cur:",
   "                    if True:"),
 
+ ("arm after cut: a Hold with nothing armed is no cut to a laser arm",
+  "ltcplay/remote.py",
+  "        m = self.morning\n        self._risk_cut(\"lasers\")\n        fn = getattr(m, \"lasers_disarm_now\", None)",
+  "        m = self.morning\n        fn = getattr(m, \"lasers_disarm_now\", None)"),
+
+ ("arm after cut: the PC's clock set back in flight lets an arm land after a disarm",
+  "ltcplay/remote.py",
+  "                    if was_off is not None and abs(off - was_off) > 0.05:",
+  "                    if False:"),
+
+ ("arm after cut: the show PC page's Stop is no cut",
+  "ltcplay/web.py",
+  "            rm._risk_cut(\"all\")",
+  "            pass"),
+
  ('master disarm: a failed step stops the steps after it',
   'ltcplay/remote.py',
   '        if mode["lasers"]:\n            step("laser-arm", {"all": True, "on": False}, "Lasers")',

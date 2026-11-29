@@ -140276,6 +140276,42 @@ def test_arm_after_a_disarm_is_refused():
               f"Deck's `seen` is its own press time): {st} {out}")
         # A status served while lasers were still armed, then a Stop: the
         # Stop is a cut to everything.
+        # A Hold with nothing armed is still a cut to a laser arm pressed
+        # before it, and so is the show PC page's own Stop (/api/stop).
+        for what, press in (
+                ("a Hold", lambda: R.ask("POST", "/api/remote/hold",
+                                         {"seen": R.seen()})),
+                ("the show PC page's Stop", lambda: R.ask(
+                    "POST", "/api/stop", {}, client=loop))):
+            R.m.laser_arm.disarm_all("the test", defer=False)
+            R.m.laser_arm.run_pending()
+            tick()
+            old = status()
+            tick()
+            press()
+            tick(3)
+            st, _h, out = arm(old)
+            check(st == 409 and out.get("error") == RM.ARM_AFTER_CUT and
+                  armed() == [],
+                  f"{what} with nothing armed still refuses the laser arm "
+                  f"pressed before it: {st} {out}")
+            tick(5)
+        # The PC's clock set back 2 s while an arm is in flight for 7 s,
+        # with a disarm in between: refused (the clock moving is a cut).
+        old = setup()
+        R.ask("POST", "/api/remote/laser-arm", {"all": True, "on": False})
+        R.m.laser_arm.run_pending()
+        R.wall[0] -= 2
+        tick(5)
+        st, _h, out = arm(old)
+        check(st == 409 and armed() == [],
+              f"the clock set back while an arm was in flight: refused: "
+              f"{st} {out}")
+        fresh = status()
+        tick(0.3)
+        st, _h, out = arm(fresh)
+        check(st == 200, f"and the next press, on a status from after it, "
+                         f"arms: {st} {out}")
         # Gone off by itself (the watch), then armed again by a press on
         # the show PC, with no status in between: that press is a look,
         # so the going off is still a cut.
