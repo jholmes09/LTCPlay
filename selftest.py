@@ -74555,6 +74555,7 @@ class _FakeLaserOutput:
         self.fault = None
         self.ok = True
         self.osc = object()
+        self.levels = []
 
     @property
     def output_fault(self):
@@ -74574,6 +74575,19 @@ class _FakeLaserOutput:
     def blank(self, show=None):
         self.calls.append("blank")
         return self.ok
+
+    # The calibration test level (beyondtc.Blanking.test_level and
+    # test_level_end), kept in `levels`, apart from `calls`.
+    def test_level(self, permitted, still_wanted=None):
+        if permitted() is not True:
+            self.levels.append("refused")
+            return "refused"
+        self.levels.append("up")
+        return "sent"
+
+    def test_level_end(self):
+        self.levels.append("down")
+        return "sent"
 
 
 def _morning_rig(S, config=None, link=None):
@@ -79963,6 +79977,222 @@ def test_calibrate_all_lasers_rules_and_order():
     print("  ok")
 
 
+def test_laser_test_brightness_level():
+    """The calibration test level (Jeff, 2026-11-29): BEYOND's brightness
+    is 10% while a laser test is on, 0 again after the last one, never
+    sent in a show or under an Abort, and any blank wins over it."""
+    section("Laser tests: brightness 10% while a test is on, 0 after the "
+            "last; a blank ends every test and wins; never in a show")
+    from ltcplay import beyond as B, beyondtc as BT, lasertest as LT
+    from ltcplay import madmapper as MM
+
+    # The allow-list: 10.0 only from the test path, and nothing else there.
+    check(B.TEST_VALUE == 10.0 and B.TEST_VALUE not in B.ALLOWED_VALUES
+          and B.ALLOWED_VALUES == (0.0, 100.0),
+          "10.0 is the test value and not one of the two plain values")
+    check(B._allowed(B.BRIGHTNESS_ADDR, 10.0, test=True) and
+          not B._allowed(B.BRIGHTNESS_ADDR, 10.0) and
+          not B._allowed(B.BRIGHTNESS_ADDR, 10.0, test=1),
+          "10.0 passes only with test=True, the real bool")
+    for v in (0.0, 100.0, 9.0, 10.5, 50.0, float("nan"), "10.0", True):
+        check(not B._allowed(B.BRIGHTNESS_ADDR, v, test=True),
+              f"the test path may send 10.0 and nothing else, not {v!r}")
+    for a in B.FORBIDDEN_ADDRESSES | {"/beyond/general/StartCue"}:
+        check(not B._allowed(a, 10.0, test=True),
+              f"the test path reaches no other address: {a}")
+    link, socks, _steps = _beyond_link()
+    for send in (link._send, link._osc.send):
+        try:
+            send(B.BRIGHTNESS_ADDR, 10.0)
+            check(False, "a 10 outside the test path must be refused")
+        except B.BeyondConfigError:
+            pass
+    check(socks == [], "and nothing refused opens a socket")
+    try:
+        link.test_brightness()
+        check(False, "test_brightness() needs permitted")
+    except TypeError:
+        pass
+
+    def rig(permitted=lambda: "", stall=None, fail=False, mode="osc"):
+        log, lines = [], []
+
+        class Sock:
+            def sendto(self, pkt, addr):
+                f = MM.decode_float(pkt)
+                a = MM._read_osc_string(pkt, 0)[0]
+                v = f[1] if f else a.rsplit("/", 1)[-1]
+                if fail and f:
+                    raise OSError("no route")
+                if stall is not None:
+                    stall(a, v)
+                log.append(v)
+
+            def close(self):
+                pass
+        bey = B.Beyond(B.BeyondConfig.parse({}), socket_factory=Sock,
+                       sleep=lambda s: None)
+        bl = BT.Blanking(mode, osc=bey)
+
+        def osc(i):
+            return {"id": f"l{i}", "name": f"Laser {i}", "mechanism": "osc",
+                    "host": "127.0.0.2", "port": 8100,
+                    "on": [[f"/beyond/general/on{i}", 1]],
+                    "off": [[f"/beyond/general/off{i}", 1]]}
+        lt = LT.LaserTests(LT.parse_lasers([osc(1), osc(2), osc(3)], "x"),
+                           journal=lambda t, **f: lines.append((t, f)),
+                           socket_factory=Sock, sleep=lambda s: None,
+                           armed=lambda lid: True, level=lambda: bl,
+                           permitted=permitted)
+        return lt, bl, bey, log, lines
+
+    # ON: the grid's cue, then 10. The last OFF: 0.
+    lt, bl, bey, log, lines = rig()
+    ok, text = lt.set("l1", True, who="Andy")
+    check(ok and log == ["on1"] * 3 + [10.0] * 3,
+          f"ON sends the cue, then brightness 10 three times: {log} {text}")
+    check(any(t == "Lasers at test brightness (10%) for the calibration "
+              "test." for t, _f in lines) and
+          lt.level_view() == "Lasers at 10% for calibration",
+          f"journaled, and the screens are told: {lines}")
+    lt.set("l2", True)
+    del log[:]
+    ok, _t = lt.set("l1", False)
+    check(ok and log == ["off1"] * 3 and lt.level_view(),
+          f"one test off, another still on: the brightness stays: {log}")
+    del log[:]
+    ok, _t = lt.set("l2", False)
+    check(ok and log == ["off2"] * 3 + [0.0] * 3 and
+          lt.level_view() is None and
+          any(f.get("outcome") == "test_level_off" for _t2, f in lines),
+          f"the last test off: brightness 0, journaled: {log}")
+    del log[:]
+    lt.set_all(False)
+    check(0.0 not in log and 10.0 not in log,
+          f"an off with no test level up sends no brightness: {log}")
+
+    # Calibrate all: one 10 for all of them, after the last grid.
+    del log[:]
+    ok, _t = lt.set_all(True)
+    check(ok and log == ["on1"] * 3 + ["on2"] * 3 + ["on3"] * 3 +
+          [10.0] * 3, f"Calibrate all sends one test level, last: {log}")
+    del log[:]
+    ok, _t = lt.set_all(False)
+    check(ok and log.count(0.0) == 3 and log[-3:] == [0.0] * 3,
+          f"Calibration off sends one blank, last: {log}")
+
+    # A blank while tests are on: every test off, brightness left at 0.
+    lt.set_all(True)
+    del log[:], lines[:]
+    check(bl.blank() and not lt.on and lt.level_view() is None,
+          "a blank ends every test")
+    check(sorted(v for v in log if v != 0.0) ==
+          ["off1"] * 3 + ["off2"] * 3 + ["off3"] * 3 and 10.0 not in log
+          and log.count(0.0) == 3,
+          f"each grid's off went out, and only the blank's 0: {log}")
+    check(any("Calibration ended by the laser blank" in t
+              for t, _f in lines), f"and it is journaled: {lines}")
+    del log[:]
+    lt.set_all(False)
+    check(0.0 not in log, f"the blank's 0 stands; no second one: {log}")
+
+    # A blank that lands while the grid's cue goes out: no 10 follows it.
+    hit = []
+
+    def blank_in_cue(a, v):
+        if v == "on1" and not hit:
+            hit.append(1)
+            bl.blank()
+    lt, bl, bey, log, lines = rig(stall=blank_in_cue)
+    ok, text = lt.set("l1", True)
+    bri = [v for v in log if isinstance(v, float)]
+    check(not ok and not lt.on and 10.0 not in log and bri == [0.0] * 3
+          and log[-1] == "off1",
+          f"blanked while going on: no 10, the grid off again: {log}")
+
+    # A blank that lands while the 10 is on its way out: it does not wait,
+    # no further 10 starts, and 0 is BEYOND's last word.
+    stuck, release = threading.Event(), threading.Event()
+
+    def stall_10(a, v):
+        if v == 10.0:
+            stuck.set()
+            release.wait(2.0)
+    lt, bl, bey, log, lines = rig(stall=stall_10)
+    got = {}
+    t = threading.Thread(target=lambda: got.setdefault(
+        "r", lt.set("l1", True)))
+    t.start()
+    check(stuck.wait(2.0), "the 10 is on its way out")
+    t0 = time.perf_counter()
+    blanked = bl.blank()
+    took = time.perf_counter() - t0
+    check(blanked and took < 1.0,
+          f"the blank did not wait for the stuck 10 ({took * 1000:.0f} ms)")
+    release.set()
+    t.join(2)
+    bri = [v for v in log if isinstance(v, float)]
+    check(bri.count(10.0) == 1 and bri[-1] == 0.0 and not lt.on and
+          got.get("r", (True,))[0] is False and bey.test_result == "cut",
+          f"one 10 at most, a 0 after it, the test off: {bri} {got}")
+
+    # Never in a show, never under an Abort: the engine's check is asked
+    # before every packet.
+    lt, bl, bey, log, lines = rig(
+        permitted=lambda: "a scheduled show is live (SHOW)")
+    ok, text = lt.set("l1", True)
+    check(not ok and 10.0 not in log and "not sent" in text,
+          f"no 10 while the engine says a show is live: {log} {text}")
+    asks = []
+
+    def goes_live():
+        asks.append(1)
+        return "" if len(asks) < 2 else "Abort stands"
+    lt, bl, bey, log, lines = rig(permitted=goes_live)
+    lt.set("l1", True)
+    check(log.count(10.0) == 1,
+          f"a show going live part way stops the next 10: {log}")
+    # And at BEYOND itself: after the show's unblank no 10 goes, and the
+    # last test off does not undo the 100.
+    lt, bl, bey, log, lines = rig()
+    lt.set("l1", True)
+    check(bey.unblank(in_show=True), "setup: the show level")
+    del log[:]
+    check(bey.test_brightness(permitted=lambda: True) is False and
+          bey.test_result == "refused" and
+          bl.test_level(lambda: True) == "refused" and log == [],
+          f"no 10 while the show level stands: {log}")
+    lt.set("l1", False)
+    check(0.0 not in log and bey.end_test_brightness() is None,
+          f"the last test off never blanks a show: {log}")
+    bey.blank()
+    del log[:]
+    check(bey.test_brightness(permitted=lambda: True) and
+          log == [10.0] * 3, "after a blank a test may be lit again")
+
+    # The send fails: said in the result, and a fault in the journal.
+    lt, bl, bey, log, lines = rig(fail=True)
+    ok, text = lt.set("l1", True)
+    check(not ok and "did NOT get out" in text and
+          any(f.get("fault") and "test brightness" in t
+              for t, f in lines), f"a failed 10 is said: {text} {lines}")
+    # Lasers kept dark by timecode alone: the brightness is left alone.
+    lt, bl, bey, log, lines = rig(mode="timecode")
+    ok, _t = lt.set("l1", True)
+    lt.set("l1", False)
+    check(ok and not [v for v in log if isinstance(v, float)],
+          f"beyond_blank timecode: no brightness is sent: {log}")
+    # The rack screen shows the engine's own sentence.
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "ltcplay", "web", "remote2.html"),
+              encoding="utf-8") as fh:
+        page = fh.read()
+    check('id="mo-lvl"' in page and "mo.laser_test_level" in page and
+          LT.TEST_LEVEL_NOTE == "Lasers at 10% for calibration",
+          "the lasers panel shows Lasers at 10% for calibration")
+    print("  ok")
+
+
 def test_calibrate_all_and_open_beyond_routes():
     """The Startup page's Calibrate all lasers, Calibration off and Open
     BEYOND through the engine's routes: every rule of a laser test ON
@@ -80007,6 +80237,13 @@ def test_calibrate_all_and_open_beyond_routes():
               '"laser-1"' in out["text"] and R.osc,
               f"armed Laser 3 goes on; locked Laser 4 and unarmed Laser 2 "
               f"skipped; undecided Laser 1 says what to set: {out}")
+        # The test brightness (Jeff, 2026-11-29): the engine hands the
+        # laser tests the conductor's BEYOND and its own "is a show live".
+        check(R.laser_out.levels == ["up"] and
+              R.m.full_view("Rack screen").get("laser_test_level") ==
+              "Lasers at 10% for calibration",
+              f"one test level for Calibrate all, and the page is told: "
+              f"{R.laser_out.levels} {R.m.full_view('Rack screen').get('laser_test_level')}")
         RM.save_settings(R.work, screen_arming=False)
         st, _h, out = R.ask("POST", "/api/remote/laser-test",
                             {"all": True, "on": True}, client=ipad)
@@ -80016,6 +80253,10 @@ def test_calibrate_all_and_open_beyond_routes():
                             {"all": True, "on": False}, client=ipad)
         check(st == 200 and not R.m.lasers.on,
               f"Calibration off goes from anywhere: {out}")
+        check(R.laser_out.levels == ["up", "down"] and
+              R.m.full_view("Rack screen").get("laser_test_level") is None,
+              f"the last test off takes the test level down: "
+              f"{R.laser_out.levels}")
         RM.save_settings(R.work, screen_arming=True)
         R.m.open_beat("Rack screen", arranging=True, inst="c", seq=1)
         st, _h, out = R.ask("POST", "/api/remote/laser-test",
@@ -141558,6 +141799,7 @@ if __name__ == "__main__":
         test_waver_head_settle_may_be_zero,
         test_open_beyond_window_finder_and_front,
         test_calibrate_all_lasers_rules_and_order,
+        test_laser_test_brightness_level,
         test_calibrate_all_and_open_beyond_routes,
         test_users_signed_out_by_end_of_night_and_the_4am_backstop,
         test_config_watch_names_the_file_and_who_is_behind,

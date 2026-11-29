@@ -33,6 +33,18 @@ mechanism "none", sends nothing. When Andy fills them in, `arm` goes out
 only for an armed laser that is not locked out, and `disarm` on every
 disarm of that laser. They never loosen the global rule laserarm.py
 keeps: BEYOND's own EnableLaserOutput only with every laser armed.
+
+The test brightness (Jeff, 2026-11-29). Between shows BEYOND's master
+brightness is 0 (beyond.py's blank), and a grid cue started at 0 runs but
+draws nothing: found on the show PC that day. So while any test is on the
+brightness is 10%, and the last test off puts it back to 0. This module
+still never sends the brightness address itself (GLOBAL_ADDRESSES): it
+asks `level`, a callable() -> the conductor's BEYOND (beyondtc.Blanking)
+or None, whose test_level() and test_level_end() go through beyond.py's
+own guards. `permitted` is the engine's "why not" (a show live, an Abort
+standing): "" while a test may be lit. Any blank ends every test
+(blanked(), which Blanking.blank calls before its first packet) and
+leaves the brightness at 0.
 """
 import math
 import socket
@@ -304,6 +316,11 @@ SETUP_NEEDED = ("calibration cue not set up yet (a placeholder). Needed: "
                 "the laser calibration cue.")
 
 
+# The journal line and the screens' note while the test level is up.
+TEST_LEVEL_LINE = "Lasers at test brightness (10%) for the calibration test."
+TEST_LEVEL_NOTE = "Lasers at 10% for calibration"
+
+
 class LaserTests:
     """The four (or however many) laser test toggles. `locked` is a
     callable(laser_id) -> bool, the engine's lockout; `armed` a
@@ -313,7 +330,8 @@ class LaserTests:
 
     def __init__(self, lasers, locked=lambda lid: False, journal=None,
                  socket_factory=None, clock=time.monotonic,
-                 sleep=time.sleep, armed=None):
+                 sleep=time.sleep, armed=None, level=None, permitted=None,
+                 threaded=False):
         self.lasers = {l.id: l for l in lasers}
         self.order = [l.id for l in lasers]
         self._locked = locked
@@ -323,6 +341,14 @@ class LaserTests:
         self._sleep = sleep
         self._osc = _Socket(socket_factory)
         self._lock = threading.Lock()
+        self._level = level
+        self._permitted = permitted
+        self._threaded = threaded
+        # Held across a test level going up or coming down, so the two
+        # never cross (an ON and the last OFF on two screens). A blank
+        # never takes it.
+        self._level_lock = threading.Lock()
+        self.level_on = False   # the 10% is up, as far as this engine knows
         self.on = {}            # laser id -> {"since", "who"}
         self.last_result = {}   # laser id -> "sent" | "failed" | "refused"
 
@@ -348,6 +374,152 @@ class LaserTests:
             ok = ok and got
         return ok
 
+    # -- the test brightness (Jeff, 2026-11-29) ---------------------------
+    def _level_obj(self):
+        fn = self._level
+        if fn is None:
+            return None
+        try:
+            return fn()
+        except Exception:
+            return None
+
+    def _hook_blank(self, out=None):
+        """Every blank from here on ends the tests (blanked()): asked of
+        the conductor's BEYOND before a test is recorded on, and again
+        before any test level. True when it is in place, or there is no
+        BEYOND brightness here at all."""
+        out = self._level_obj() if out is None else out
+        if out is None:
+            return True
+        try:
+            if getattr(out, "on_blank", None) != self.blanked:
+                out.on_blank = self.blanked
+            return True
+        except Exception:                        # noqa: BLE001
+            return False
+
+    def _may_light(self):
+        """True only while the engine says a test may be lit. No check
+        given (the bare selftest object): True."""
+        fn = self._permitted
+        if fn is None:
+            return True
+        try:
+            return not fn()
+        except Exception:
+            return False
+
+    def _level_up(self):
+        """BEYOND's brightness to 10% for the tests that are on. Returns
+        "" when it went (or there is no BEYOND brightness to set), else
+        the sentence for the operator."""
+        out = self._level_obj()
+        if out is None:
+            return ""
+        if not self._hook_blank(out):
+            return ("The test brightness (10%) was not sent: this engine "
+                    "could not make sure a blank would end the test.")
+        with self._level_lock:
+            with self._lock:
+                any_on = bool(self.on)
+            if not any_on:
+                return ""
+            try:
+                r = out.test_level(self._may_light,
+                                   still_wanted=lambda: bool(self.on))
+            except Exception as e:               # noqa: BLE001
+                r = f"failed ({type(e).__name__})"
+            if r == "skipped":
+                return ""
+            if r == "sent":
+                self.level_on = True
+                self._note(TEST_LEVEL_LINE, action="laser-test",
+                           outcome="test_level")
+                return ""
+        if r == "cut":
+            return ("The test brightness (10%) was cut short: the lasers "
+                    "were blanked, or a show is starting.")
+        if r == "refused":
+            return ("The test brightness (10%) was not sent: a show is "
+                    "live or an Abort stands.")
+        self._note("The test brightness (10%) did NOT get out to BEYOND, so "
+                   "the calibration grids stay dark.", action="laser-test",
+                   outcome="failed", fault=True)
+        return ("The test brightness (10%) did NOT get out to BEYOND, so "
+                "the grid stays dark.")
+
+    def _level_down(self):
+        """The last test went off: BEYOND's brightness back to 0. Returns
+        "" or the sentence when the 0 did not get out."""
+        out = self._level_obj()
+        if out is None:
+            return ""
+        with self._level_lock:
+            with self._lock:
+                any_on = bool(self.on)
+            if any_on:
+                return ""
+            try:
+                r = out.test_level_end()
+            except Exception as e:               # noqa: BLE001
+                r = f"failed ({type(e).__name__})"
+            if r == "sent":
+                self.level_on = False
+                self._note("Lasers blanked again (brightness 0): the last "
+                           "calibration test is off.", action="laser-test",
+                           outcome="test_level_off")
+                return ""
+            if r == "nothing":
+                self.level_on = False
+                return ""
+        self._note("The blank after the calibration test did NOT get out "
+                   "to BEYOND: the lasers may still be at test brightness "
+                   "(10%). Blank them at BEYOND.", action="laser-test",
+                   outcome="failed", fault=True)
+        return ("The blank (brightness 0) did NOT get out to BEYOND: the "
+                "lasers may still be at 10%. Blank them at BEYOND.")
+
+    def blanked(self):
+        """The lasers are being blanked (Hold, Stop, Abort, a disarm, the
+        night ending): every calibration test ends, and the brightness is
+        left at the blank's 0. Called by the conductor's BEYOND before the
+        blank's first packet, so it only marks the tests off here (a test
+        level on its way out asks `on` before every packet) and sends each
+        grid's off messages after, on a thread of its own in a real
+        engine: a blank never waits for a test."""
+        with self._lock:
+            ids = [lid for lid in self.order if lid in self.on]
+            self.on.clear()
+            self.level_on = False
+        if not ids:
+            return []
+
+        def finish():
+            names = []
+            for lid in ids:
+                laser = self.lasers[lid]
+                names.append(laser.name)
+                try:
+                    with self._lock:
+                        back = lid in self.on
+                    if back:
+                        continue         # turned on again since: leave it
+                    if laser.mechanism != "none":
+                        ok = self._send_list(laser, laser.off)
+                        self.last_result[lid] = "sent" if ok else "failed"
+                except Exception:                # noqa: BLE001
+                    pass
+            self._note(f"Calibration ended by the laser blank: "
+                       f"{', '.join(names)} test off, brightness left at "
+                       f"0.", action="laser-test", outcome="blanked")
+        if self._threaded:
+            threading.Thread(target=finish, name="laser-tests-blanked",
+                             daemon=True).start()
+        else:
+            finish()
+        return ids
+
     def is_armed(self, laser_id):
         """True only for a real True from the laser arm. No arm wired, an
         error or anything else: not armed (fail toward dark)."""
@@ -359,7 +531,7 @@ class LaserTests:
         except Exception:
             return False
 
-    def set(self, laser_id, on, who="", device=""):
+    def set(self, laser_id, on, who="", device="", _level=True):
         """Turn one laser's test on or off. (ok, sentence). An ON is
         refused for a locked laser and for a laser whose mechanism is not
         decided; an OFF always tries (it only darkens)."""
@@ -390,6 +562,7 @@ class LaserTests:
             # sees the test and turns it off; and asked again after it, so
             # a disarm that came first is never outlived by the grid
             # (review of PR #87, P3-5).
+            self._hook_blank()
             with self._lock:
                 self.on[laser.id] = {"since": self._clock(), "who": label}
             ok = self._send_list(laser, laser.on)
@@ -404,15 +577,42 @@ class LaserTests:
                            f"on.", action="laser-test", outcome="refused")
                 return False, (f"{laser.name} was disarmed while its test "
                                f"went on, so it was turned off again.")
+            with self._lock:
+                still = laser.id in self.on
+            if not still:
+                # A blank (or an off from another screen) landed while the
+                # grid went up: its off messages after it, so the grid's
+                # last word is off, and no test level follows.
+                if laser.mechanism != "none":
+                    self._send_list(laser, laser.off)
+                self.last_result[laser.id] = "refused"
+                self._note(f"The {laser.name} test was turned straight off "
+                           f"again: the lasers were blanked, or it was "
+                           f"switched off, while it went on.",
+                           action="laser-test", outcome="refused")
+                return False, (f"{laser.name} test was ended while it went "
+                               f"on: the lasers were blanked or it was "
+                               f"switched off.")
             self.last_result[laser.id] = "sent" if ok else "failed"
             self._note(f"{label} turned the {laser.name} calibration test "
                        f"ON{'' if ok else ' (the OSC send FAILED)'}.",
                        action="laser-test", outcome="on" if ok else "failed",
                        fault=not ok)
+            if not ok:
+                return ok, (f"{laser.name} test: the OSC message did NOT "
+                            f"get out ({self._osc.last_error}).")
+            # The grid is up; now the brightness it needs to be seen
+            # (set_all sends one for all of them, after the last grid).
+            dim = self._level_up() if _level else ""
+            with self._lock:
+                still = laser.id in self.on
+            if dim and not still:
+                return False, f"{laser.name} test was ended. {dim}"
+            if dim:
+                return False, (f"{laser.name} test on, but its grid cannot "
+                               f"be seen. {dim}")
             return ok, (f"{laser.name} test on: alignment grid at low power "
-                        f"until switched off." if ok else
-                        f"{laser.name} test: the OSC message did NOT get out "
-                        f"({self._osc.last_error}).")
+                        f"until switched off.")
         with self._lock:
             was = self.on.pop(laser.id, None)
         ok = self._send_list(laser, laser.off) if laser.mechanism != "none" \
@@ -423,6 +623,13 @@ class LaserTests:
                        f"OFF{'' if ok else ' (the OSC send FAILED)'}.",
                        action="laser-test", outcome="off" if ok else "failed",
                        fault=not ok)
+        # The last test off: the brightness back to the between-show 0.
+        # Asked on every off, a test that was not on included (Calibration
+        # off is how an operator retries a 0 that did not get out);
+        # nothing is sent unless a test level stands.
+        dark = self._level_down() if _level else ""
+        if dark:
+            return False, f"{laser.name} test off. {dark}"
         return ok, (f"{laser.name} test off." if ok else
                     f"{laser.name} test off was sent but did NOT get out "
                     f"({self._osc.last_error}).")
@@ -446,9 +653,11 @@ class LaserTests:
         if not on:
             bad = []
             for lid in self.order:
-                ok, _t = self.set(lid, False, who=who, device=device)
+                ok, _t = self.set(lid, False, who=who, device=device,
+                                  _level=False)
                 if not ok:
                     bad.append(self.lasers[lid].name)
+            dark = self._level_down()
             self._note(f"{label} pressed Calibration off: every laser test "
                        f"off{'' if not bad else ' (NOT sent for ' + ', '.join(bad) + ')'}.",
                        action="laser-test", outcome="all_off" if not bad
@@ -457,6 +666,8 @@ class LaserTests:
                 return False, (f"Calibration off: the off message did NOT "
                                f"get out for {', '.join(bad)} "
                                f"({self._osc.last_error}).")
+            if dark:
+                return False, f"Calibration off: every grid is off. {dark}"
             return True, "Calibration off: every laser test is off."
         went, skipped, refused, failed = [], [], [], []
         stopped = ""
@@ -480,7 +691,8 @@ class LaserTests:
             if not self.is_armed(lid):
                 skipped.append(f"{laser.name} (not armed)")
                 continue
-            ok, text = self.set(lid, True, who=who, device=device)
+            ok, text = self.set(lid, True, who=who, device=device,
+                                _level=False)
             if ok:
                 went.append(laser.name)
             elif laser.mechanism == "none" or not laser.on:
@@ -488,9 +700,14 @@ class LaserTests:
             else:
                 failed.append(text)
         parts = []
+        # One test level for all of them, after the last grid is up: the
+        # brightness is BEYOND's master, not one laser's.
+        dim = self._level_up() if went else ""
         if went:
             parts.append(f"Calibration on for {', '.join(went)}: alignment "
                          f"grid at low power until Calibration off.")
+        if dim:
+            parts.append(dim)
         else:
             parts.append("No laser test went on.")
         if skipped:
@@ -501,8 +718,9 @@ class LaserTests:
             parts.append(f"Stopped there: {stopped}")
         self._note(f"{label} pressed Calibrate all lasers: "
                    f"{' '.join(parts)}", action="laser-test",
-                   outcome="all_on" if went else "refused")
-        return bool(went), " ".join(parts)
+                   outcome="all_on" if went and not dim else
+                   ("failed" if went else "refused"))
+        return bool(went) and not dim, " ".join(parts)
 
     def all_off(self, why):
         """Every test that is on, off: a show starting, an Abort, the engine
@@ -569,6 +787,11 @@ class LaserTests:
                    action="laser-arm", outcome=which if ok else "failed",
                    fault=not ok)
         return ok
+
+    def level_view(self):
+        """What the screens say while a test is on, or None."""
+        with self._lock:
+            return TEST_LEVEL_NOTE if self.on and self.level_on else None
 
     def view(self):
         out = []

@@ -307,7 +307,14 @@ class Blanking:
     start, before the unblank. An arm_check that raises or answers
     anything but None keeps the lasers dark. output_enable() and
     output_disable() are BEYOND's global laser output switch (beyond.py),
-    for laserarm.py; both need an OSC target, whatever the blank mode."""
+    for laserarm.py; both need an OSC target, whatever the blank mode.
+
+    The calibration test level (Jeff, 2026-11-29; beyond.py's
+    test_brightness): test_level() and test_level_end(), for
+    lasertest.LaserTests, and only where OSC brightness is how the lasers
+    are kept dark. `on_blank`, when set (morning.py), is called at the top
+    of every blank(), before its first packet: any blank ends every
+    calibration test and wins over the test level."""
 
     def __init__(self, mode, gate=None, osc=None, journal=None):
         self.mode = mode
@@ -317,6 +324,7 @@ class Blanking:
         self.last_result = None
         self.cfg = getattr(osc, "cfg", None)
         self.arm_check = None
+        self.on_blank = None
 
     @property
     def fault(self):
@@ -418,7 +426,56 @@ class Blanking:
     def _uses(self, kind):
         return self.mode in (kind, "both")
 
+    def test_level(self, permitted, still_wanted=None):
+        """BEYOND's brightness to the calibration test level (10%).
+        Returns "sent", "failed", "cut" (a blank or a show start came
+        first), "refused" (a show is live, an Abort stands) or "skipped":
+        this rig is not kept dark by OSC brightness (beyond_blank
+        "timecode"), so the brightness is left alone."""
+        if not self._uses("osc"):
+            return "skipped"
+        if self.fault is not None:
+            return "failed"
+        try:
+            ok = self.osc.test_brightness(permitted=permitted,
+                                          still_wanted=still_wanted)
+        except Exception as e:
+            self._note(f"The OSC test brightness to BEYOND failed "
+                       f"({type(e).__name__}: {e}).", fault=True,
+                       outcome="send_failed")
+            return "failed"
+        if ok is True:
+            return "sent"
+        r = getattr(self.osc, "test_result", None)
+        return r if r in ("cut", "refused") else "failed"
+
+    def test_level_end(self):
+        """The last calibration test went off: brightness back to 0.
+        "sent", "failed", or "nothing" when no test level stands (a blank
+        or a show start has already replaced it) or the mode has no OSC
+        brightness."""
+        if not self._uses("osc") or self.fault is not None:
+            return "nothing"
+        try:
+            r = self.osc.end_test_brightness()
+        except Exception as e:
+            self._note(f"The OSC blank after the calibration test failed "
+                       f"({type(e).__name__}: {e}).", fault=True,
+                       outcome="send_failed")
+            return "failed"
+        return "nothing" if r is None else ("sent" if r is True else
+                                            "failed")
+
     def blank(self, show=None):
+        # Every calibration test ends first, before the first packet, so
+        # a test level still on its way out sees it (beyond.py,
+        # test_brightness). Never allowed to stop or slow the blank.
+        hook = self.on_blank
+        if hook is not None:
+            try:
+                hook()
+            except Exception:
+                pass
         ok = True
         parts = []
         if self._uses("timecode"):
