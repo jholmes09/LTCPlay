@@ -221,6 +221,10 @@ push those off a small screen), with Stop announcement beside them; on the Strea
 
 - One press plays. There is no double tap and no hold. Only one plays at
   a time; a second press while one plays is refused.
+- **On a phone** (Jeff, 2026-11-29) they are on the SHOW tab under
+  ANNOUNCE: tap a recording, then Confirm. STOP SOUND is one tap. Playing
+  one needs the Show permission, signed in; anyone can stop the sound.
+  The iPad's station page does not have them.
 - **An announcement always plays, whatever the schedule is doing**
   (Jeff, 2026-10-28: the schedule and the announcements are
   independent). Before the night starts, after the night is over, with

@@ -531,7 +531,10 @@ LOCAL_ONLY = LOCAL_ONLY | frozenset(HAZE_FLUID_POST_ROUTES)
 # Operator announcements (announce.py; Jeff, 2026-10-26): the rack screen's
 # three buttons and its Stop, and the Stream Deck's page 2 keys, which post
 # here from this machine. One press plays (no double tap). From the show
-# machine only: a public announcement is not an iPad press. Between shows
+# network too (Jeff, 2026-11-29, for the phone page's SHOW tab: before
+# that, the show machine only): a Play there is a show press like Start
+# now (users.py: the Show permission, signed in), tapped and then
+# confirmed on the phone. Between shows
 # a Play Holds the schedule first; during a show it plays over the show and
 # Holds, pauses and stops nothing. Stop ends the announcement's audio only.
 ANNOUNCE_ROUTES = ("announce-play", "announce-stop")
@@ -4621,16 +4624,13 @@ class Remote:
     def announce_post(self, name, body, ctx):
         """POST announce-play {"id"} and announce-stop: one press each, from
         the show machine (the rack screen, or the Stream Deck process, which
-        names itself and its chosen operator). Who is the signed-in person,
+        names itself and its chosen operator) or, since 2026-11-29, a
+        signed-in device on the show network (the phone page; the role
+        matrix's show row gates a Play before this is reached). Who is the signed-in person,
         the deck's operator, or the surface itself. Every refusal is a
         sentence; nothing here ever disarms, stops or latches anything, and
         Stop ends only the announcement's audio (the schedule's Hold, if it
         held one, stays until Resume)."""
-        if not ctx.local:
-            return 403, {"error": "Announcements are played from the show "
-                                  "machine itself (the rack screen or the "
-                                  "Stream Deck), not from here. Nothing was "
-                                  "changed."}
         ann = self.announce
         if ann is None:
             return 409, {"error": self.ANNOUNCE_OFF + " Nothing was "
@@ -12600,6 +12600,10 @@ class Remote:
             # Operator announcements: the rack screen's block (announce.py).
             out["announce"] = self.announce_view()
             out["preshow_audio"] = self.preshow_audio_view()
+        else:
+            # The phone page's SHOW tab (Jeff, 2026-11-29), under its own
+            # key so the station page on an iPad draws nothing new.
+            out["announce_net"] = self.announce_view()
         # The lock banner and the purge, on every screen (morning.py).
         m = self.morning
         if m is not None:

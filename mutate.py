@@ -13636,13 +13636,6 @@ def build():
   "                        self._note_held_failed(ann_id, _clean(str(e)),\n"),
 
  # The rack screen's announcement routes (remote.announce_post).
- ("announcements: an iPad can play one",
-  "ltcplay/remote.py",
-  "        if not ctx.local:\n"
-  '            return 403, {"error": "Announcements are played from the show "',
-  "        if False:\n"
-  '            return 403, {"error": "Announcements are played from the show "'),
-
  ("announcements: a stale page's Play is taken",
   "ltcplay/remote.py",
   '        if name == "announce-play":\n'

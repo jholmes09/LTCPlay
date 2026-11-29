@@ -395,7 +395,6 @@
 "announcements: a stale page's Play is taken": "test_announce_remote_routes_rack_screen",
 "announcements: a stale snapshot still reads as fact": "test_announce_view_stale_snapshot_is_not_fact",
 "announcements: a status that raised is not marked stale": "test_announce_view_stale_snapshot_is_not_fact",
-"announcements: an iPad can play one": "test_announce_remote_routes_rack_screen",
 "announcements: held-then-failed is cleared by state, not its own Hold": "test_announce_held_then_failed_says_so",
 "announcements: the Hold's safety cuts are made outside the scheduler's lock": "test_announce_hold_does_the_operator_holds_safety_cuts",
 "announcements: the rack status asks the service on the request path": "test_announce_view_never_on_the_status_path",

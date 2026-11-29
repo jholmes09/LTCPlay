@@ -19745,7 +19745,8 @@ def test_announce_remote_routes_rack_screen():
     section("announcements on the rack screen (remote.py): the status "
             "carries the block on the show machine only; one press plays; "
             "a recording missing is a plain refusal; Stop stops only the "
-            "sound; never from the network, never on a stale page")
+            "sound; from the show network too (the phone page), never on "
+            "a stale page")
     S = _sched()
     if S is None:
         return
@@ -19781,11 +19782,27 @@ def test_announce_remote_routes_rack_screen():
               by[A.DELAYED]["available"] is True,
               f"the block: device there, Cannot continue missing: {an}")
         st, _h, out = R.ask("GET", "/api/remote/status")
-        check("announce" not in out, "an iPad's status has no block")
+        check("announce" not in out and
+              (out.get("announce_net") or {}).get("configured") is True,
+              "a network status carries the block under announce_net only "
+              "(the station page on an iPad draws nothing new)")
+        # From the show network (Jeff, 2026-11-29, the phone page): a
+        # stale page's Play is refused, a fresh one plays, Stop stops it.
+        st, _h, out = R.ask("POST", "/api/remote/announce-play",
+                            {"id": A.DELAYED, "seen": R.seen() - 60_000})
+        check(st == 409 and out.get("stale") and ann.playing is None,
+              f"from the network, a stale page's Play is refused: {st} "
+              f"{out}")
         st, _h, out = R.ask("POST", "/api/remote/announce-play",
                             {"id": A.DELAYED, "seen": R.seen()})
-        check(st == 403 and ann.playing is None,
-              f"never from the network: {st} {out}")
+        check(st == 200 and ann.playing == A.DELAYED,
+              f"from the network a Play plays: {st} {out}")
+        st, _h, out = R.ask("POST", "/api/remote/announce-stop", {})
+        check(st == 200 and ann.playing is None,
+              f"and Stop from the network stops the sound: {st} {out}")
+        if sv.machine.state == "HOLD":
+            R.ask("POST", "/api/remote/resume", {"seen": R.seen()},
+                  client=loop)
         st, _h, out = _ask(R.httpd, "POST", "/api/remote/announce-play",
                            {"id": A.DELAYED, "seen": R.seen() - 60_000},
                            client=loop)

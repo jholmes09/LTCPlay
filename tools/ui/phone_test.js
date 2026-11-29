@@ -1043,6 +1043,47 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     check((await stOf(A.page, LT)) === "UNKNOWN" && !(await A.page.locator(LT).isDisabled()), "a laser list in error: LASERS reads UNKNOWN and keeps a live disarm");
     await A.close();
   }
+  // ANNOUNCE on the SHOW tab (Jeff, 2026-11-29): the engine's recordings; a tap, then Confirm; STOP SOUND is one tap
+  {
+    const rig = realRig();
+    const A = await open(browser, [390, 664], rig);
+    check((await A.page.locator("#main .ann").count()) === 0, "no announcements from the engine: no ANNOUNCE section");
+    rig.announce = {playing: null, items: [{id: "delayed", name: "Delayed", available: true, missing: false}, {id: "cancellation", name: "Cancellation", available: true, missing: false}, {id: "cannot_continue", name: "Cannot continue", available: false, missing: true}]};
+    await sleep(700);
+    const names = await A.page.evaluate(() => [...document.querySelectorAll("#main .anng button")].map((b) => b.textContent.trim()));
+    check(names.join("|") === "DELAYED|CANCELLATION|CANNOT CONTINUEMISSING|STOP SOUND", "ANNOUNCE: the engine's recordings by name, then STOP SOUND: " + names.join("|"));
+    const fit = await A.page.evaluate(() => [...document.querySelectorAll("#main .anng button")].every((b) => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().height >= 44));
+    check(fit, "ANNOUNCE: every button is 44 px or more and its words fit");
+    for (const sz of [[390, 664], [375, 548], [320, 568]]) {
+      await A.page.setViewportSize({width: sz[0], height: sz[1]}); await sleep(400);
+      const f = await A.page.evaluate(() => { const m = document.getElementById("main"); return {sh: m.scrollHeight, ch: m.clientHeight, ok: [...document.querySelectorAll("#main .anng button")].every((b) => b.scrollWidth <= b.clientWidth + 1 && b.scrollHeight <= b.clientHeight + 1 && b.getBoundingClientRect().height >= 44)}; });
+      check(f.ok, `${sz.join("x")} ANNOUNCE: the words fit their buttons`);
+      if (sz[1] >= 664) check(f.sh <= f.ch, `${sz.join("x")} SHOW with ANNOUNCE, between shows: no scrolling (${f.sh} <= ${f.ch})`);
+    }
+    await A.page.setViewportSize({width: 390, height: 664}); await sleep(300);
+    await A.page.screenshot({path: path.join(SHOTS, "show-announce.png")});
+    const D = '#main [data-act="ann"][data-id="delayed"]';
+    check(await A.page.locator('#main [data-act="ann"][data-id="cannot_continue"]').isDisabled(), "a missing recording cannot be tapped");
+    rig.posts.length = 0;
+    await A.page.tap(D); await sleep(60); await A.page.tap(D); await sleep(900);
+    check(!rig.posts.some((p) => p.name === "announce-play"), "two taps on a recording never play it");
+    await A.page.tap(D); await sleep(1100);
+    check((await btnText(A.page, "#sheet")).includes("PLAY DELAYED") && !rig.posts.some((p) => p.name === "announce-play"), "a tap asks PLAY DELAYED and sends nothing");
+    await A.page.tap('#sheet [data-act="ok"]'); await sleep(900);
+    const pp = rig.posts.filter((p) => p.name === "announce-play");
+    check(pp.length === 1 && pp[0].body.id === "delayed" && typeof pp[0].body.seen === "number", "the Confirm plays that recording, once, with the page's age");
+    check((await btnText(A.page, D)).includes("PLAYING") && await A.page.locator('#main [data-act="ann"][data-id="cancellation"]').isDisabled(), "it reads PLAYING and no other can start");
+    await A.page.tap('#main [data-act="ann-stop"]'); await sleep(900);
+    check(rig.posts.filter((p) => p.name === "announce-stop").length === 1 && rig.announce.playing === null && !(await barOn(A.page)), "STOP SOUND is one tap, no Confirm");
+    rig.may = {show: false, arm: true, unlock: true}; await sleep(700);
+    check(await A.page.locator(D).isDisabled() && !(await A.page.locator('#main [data-act="ann-stop"]').isDisabled()), "without the Show permission a recording cannot be played; STOP SOUND stays live");
+    await tab(A.page, "arm"); await sleep(200);
+    check((await A.page.locator("#main .ann").count()) === 0, "ANNOUNCE is on the SHOW tab only");
+    check(A.errs.length === 0, "ANNOUNCE: no page errors: " + A.errs.join("; "));
+    await tab(A.page, "show"); await sleep(300);
+    await A.page.screenshot({path: path.join(SHOTS, "show-announce.png")});
+    await A.close();
+  }
   // cold review of #324: a DISARM tile is never dead, a Confirm above a top tile is taken, long names keep both ends
   {
     const rig = realRig(); rig.groups[0].armed = "armed"; rig.stuck = true;
