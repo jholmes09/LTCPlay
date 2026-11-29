@@ -113883,19 +113883,34 @@ def test_show_control_refusals_say_turn_it_off():
     import types
     from ltcplay import remote as RM
     from ltcplay import display as DP
-    want = "turn show control off first (End rehearsal in a rehearsal)"
     run = types.SimpleNamespace(running=True)
-    for how, ctl in (
+    # The timed purge (Jeff, 2026-11-29): show control being on refuses
+    # nothing; a show file starting says wait; a show file that follows
+    # timecode says turn show control off; never "End rehearsal".
+    for how, ctl, want in (
             ("the session running",
-             types.SimpleNamespace(session=run, state=lambda: {})),
+             types.SimpleNamespace(
+                 session=types.SimpleNamespace(
+                     running=True,
+                     clock=types.SimpleNamespace(playing=False)),
+                 state=lambda: {}), ""),
+            ("a show file that follows timecode",
+             types.SimpleNamespace(session=run, state=lambda: {}),
+             "Show control is on with a show file that follows incoming "
+             "timecode, so a show can play at any moment; turn show "
+             "control off first."),
             ("the engine's state starting",
              types.SimpleNamespace(session=None,
-                                   state=lambda: {"starting": True}))):
+                                   state=lambda: {"starting": True}),
+             "A show file is starting; wait for it.")):
         fake = types.SimpleNamespace(schedule=None, control=ctl,
+                                     morning=None,
                                      _on_hold_for_tests=lambda: False,
-                                     start_underway=lambda: "")
+                                     start_underway=lambda: "",
+                                     users_active=lambda: False)
+        fake._ht_clock = RM.Remote._ht_clock.__get__(fake)
         why = RM.Remote.timed_purge_blockers(fake, None)
-        check(why.startswith("Show control is on") and want in why and
+        check(why == want and "rehearsal" not in why and
               "press Stop" not in why,
               f"a timed purge with {how}: {why!r}")
     fake = types.SimpleNamespace(
@@ -114036,10 +114051,13 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
         if "starting" in str(kw):
             fs_ += [fake("HOLD", **kw), fake("PAUSED", look="HELD", **kw)]
         for f in fs_:
-            check("show control is on" in
-                  RM.Remote.timed_purge_blockers(f, None).lower(),
-                  f"show control on ({label}): a timed purge refused: "
-                  f"{RM.Remote.timed_purge_blockers(f, None)!r}")
+            tp_ = RM.Remote.timed_purge_blockers(f, None)
+            check(("show file is starting" in tp_ and
+                   "rehearsal" not in tp_)
+                  if "starting" in str(kw) else tp_ == "",
+                  f"show control on ({label}): the timed purge is refused "
+                  f"only while a show file starts (Jeff, 2026-11-29): "
+                  f"{tp_!r}")
             # The hazer test (Jeff, 2026-11-29): show control being on
             # refuses nothing; a show file starting does.
             got_ = RM.Remote.hazer_test_show_busy(f)
@@ -114069,7 +114087,7 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
                   f"{RM.Remote.hazer_test_show_busy(f)!r}")
             f = fake(st_, look="HELD", playing=True, **kw)
             check(f._on_hold_for_tests() is False and
-                  "show control is on" in
+                  "a show is playing" in
                   RM.Remote.timed_purge_blockers(f, None).lower() and
                   "a show is playing" in
                   RM.Remote.hazer_test_show_busy(f) and
@@ -114077,10 +114095,12 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
                   f"{st_} with the show clock playing ({label}): refused")
         for st_ in ("SHOW", "IDLE", "STANDBY"):
             f = fake(st_, look="PLAYING", **kw)
+            tp_ = RM.Remote.timed_purge_blockers(f, None)
             check(f._on_hold_for_tests() is False and
-                  RM.Remote.timed_purge_blockers(f, None) != "",
+                  (("A show is playing" in tp_) if st_ == "SHOW" else
+                   tp_ == ""),
                   f"{st_} with show control on ({label}): the timed purge "
-                  f"still refused")
+                  f"is refused only while the show plays: {tp_!r}")
             # The hazer test: refused only while the show plays (SHOW);
             # between shows show control being on refuses nothing.
             busy_ = RM.Remote.hazer_test_show_busy(f)
@@ -114095,8 +114115,8 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
           "held mid show, Stop under way: the timed purge refused")
     for st_ in ("PAUSED", "HOLD"):
         f = fake(st_, look="HELD", cs={"starting": True})
-        check("show control is on" in
-              RM.Remote.timed_purge_blockers(f, None).lower() and
+        check("show file is starting" in
+              RM.Remote.timed_purge_blockers(f, None) and
               "show file is starting" in RM.Remote.hazer_test_show_busy(f),
               f"{st_}, a show file starting: the timed purge and the hazer "
               f"test refused: {RM.Remote.hazer_test_show_busy(f)!r}")
@@ -114112,10 +114132,13 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
             f._ht_clock = RM.Remote._ht_clock.__get__(f)
             busy_ = RM.Remote.hazer_test_show_busy(f)
             gate_ = RM.Remote.hazer_test_gate(f)
-            check((busy_ == "" and gate_ is True) if ok_ else
-                  ("follows incoming timecode" in busy_ and gate_ is False),
-                  f"{st_}, a show file following timecode ({clk_!r}): "
-                  f"refused off a Hold: {busy_!r} {gate_!r}")
+            tp_ = RM.Remote.timed_purge_blockers(f, None)
+            check((busy_ == "" and gate_ is True and tp_ == "") if ok_ else
+                  ("follows incoming timecode" in busy_ and gate_ is False
+                   and "follows incoming timecode" in tp_),
+                  f"{st_}, a show file following timecode ({clk_!r}): the "
+                  f"hazer test and the timed purge refused off a Hold: "
+                  f"{busy_!r} {gate_!r} {tp_!r}")
             f.control.session.running = False
             check(RM.Remote.hazer_test_show_busy(f) == "" and
                   RM.Remote.hazer_test_gate(f) is True,
@@ -114125,6 +114148,9 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
     def _boom():
         raise RuntimeError("selftest")
     f.control.state = _boom
+    check("could not be read" in RM.Remote.timed_purge_blockers(f, None),
+          f"on Hold, show control's state unreadable: the timed purge "
+          f"refused: {RM.Remote.timed_purge_blockers(f, None)!r}")
     check("could not be read" in RM.Remote.hazer_test_show_busy(f),
           f"on Hold, show control's state unreadable: the hazer test "
           f"refused: {RM.Remote.hazer_test_show_busy(f)!r}")
@@ -114141,10 +114167,10 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
     f.schedule = NS(machine=_Raises(), conductor=NS(_look=None),
                     halting=lambda: False)
     check(f._on_hold_for_tests() is False and
-          "show control is on" in
-          RM.Remote.timed_purge_blockers(f, None).lower(),
-          f"a state read that raises is not a Hold (fail closed): the show "
-          f"control rule refuses the timed purge: "
+          "could not be read" in
+          RM.Remote.timed_purge_blockers(f, None),
+          f"a state read that raises is not a Hold (fail closed): the "
+          f"timed purge is refused: "
           f"{RM.Remote.timed_purge_blockers(f, None)!r}")
     # Stop under way refuses every test, mid show too (cold review of
     # #266, 2): before the PR PAUSED was live and refused everything.

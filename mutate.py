@@ -26929,10 +26929,30 @@ def build():
   '        if clk is not None and getattr(clk, "playing", False):\n            return ("the show clock is playing a cue; nothing fires from "\n',
   '        if False:\n            return ("the show clock is playing a cue; nothing fires from "\n'),
 
- ('mid-show Hold: show control on refuses the timed purge',
+ ('timed purge: a show playing lets it through',
   'ltcplay/remote.py',
-  '            held = self._on_hold_for_tests()\n',
-  '            held = False\n'),
+  '                    "SHOW":\n                return ("A show is playing, and the show file owns the "\n                        "flame channels.")\n',
+  '                    "SHOW":\n                pass\n'),
+
+ ('timed purge: the show clock playing a cue lets it through',
+  'ltcplay/remote.py',
+  '            if clock == "playing":\n                return ("A show is playing (the show clock is playing a "\n',
+  '            if False:\n                return ("A show is playing (the show clock is playing a "\n'),
+
+ ('timed purge: a show file that follows timecode lets it through',
+  'ltcplay/remote.py',
+  '            if clock == "unknown":\n                return ("Show control is on with a show file that follows "\n',
+  '            if False:\n                return ("Show control is on with a show file that follows "\n'),
+
+ ('timed purge: a show file starting lets it through',
+  'ltcplay/remote.py',
+  '            if starting:\n                return "A show file is starting; wait for it."\n',
+  '            if False:\n                return "A show file is starting; wait for it."\n'),
+
+ ("timed purge: show control's state unreadable is read as not starting",
+  'ltcplay/remote.py',
+  '                return ("Show control\'s state could not be read, so the "\n                        "timed purge is refused.")\n',
+  '                starting = None\n'),
 
  ('mid-show Hold: show control on does not refuse while the show clock plays',
   'ltcplay/remote.py',
@@ -26948,11 +26968,6 @@ def build():
   'ltcplay/remote.py',
   '            if getattr(m, "state", None) not in ("HOLD", "PAUSED"):\n                return False\n',
   '            if False:\n                return False\n'),
-
- ('mid-show Hold: a show file starting lets the timed purge through',
-  'ltcplay/remote.py',
-  '            if cs.get("starting") or (cs.get("running") and not held):\n',
-  '            if cs.get("running") and not held:\n'),
 
  ('tests off: the show start step leaves the tests on',
   'ltcplay/schedule_service.py',
@@ -27270,11 +27285,6 @@ def build():
 
  # Cold review of #240 (Jeff, 2026-11-11): Stop leaves show control on, so
  # a refusal while it is on says turn it off, never press Stop.
- ('show control: the timed purge refusal says press Stop again',
-  'ltcplay/remote.py',
-  '                                    "running", False):\n                return ("Show control is on (a show file is running), so "\n                        "the show file owns the flame channels; turn show "\n                        "control off first (End rehearsal in a rehearsal).")\n            try:\n                cs = self.control.state() or {}',
-  '                                    "running", False):\n                return ("Run is pressed (a show file is running), so the "\n                        "show file owns the flame channels; press Stop first.")\n            try:\n                cs = self.control.state() or {}'),
-
  ('show control: a new show file refusal says press Stop again',
   'ltcplay/remote.py',
   '            return 409, ("A show file is running. Turn show control off "\n                         "first (End rehearsal in a rehearsal), then make "',

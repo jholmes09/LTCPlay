@@ -9392,8 +9392,9 @@ class Remote:
 
     def timed_purge_blockers(self, t):
         """morning.Purge's engine checks for a timed purge, at its start
-        (`t` None) and on every send while it runs: Stop under way, Run
-        pressed or starting, the flame link not sending or alarmed, and
+        (`t` None) and on every send while it runs: Stop under way, a
+        show playing or starting (never show control merely being on),
+        the flame link not sending or alarmed, and
         (running) the starter's sign-in gone. "" or why. A show live is
         the Morning page's own check (show_live_refusal). Plain reads;
         fails closed."""
@@ -9406,22 +9407,32 @@ class Remote:
                 return "Stop is under way."
             if self.start_underway():
                 return "a show is starting (Resume or Start now is under way)."
-            # On Hold show control stays on in a real night; it does not
-            # refuse the timed purge then (Jeff, 2026-11-14).
-            held = self._on_hold_for_tests()
-            if not held and getattr(getattr(self.control, "session", None),
-                                    "running", False):
-                return ("Show control is on (a show file is running), so "
-                        "the show file owns the flame channels; turn show "
-                        "control off first (End rehearsal in a rehearsal).")
+            # Show control being on refuses nothing (Jeff, 2026-11-29:
+            # "Everything that can be tested or purged needs to work when
+            # show control is on. The only refusal is if a show is
+            # actually running"): only a show playing does. That is the
+            # scheduled show (SHOW), the show clock playing a cue, a show
+            # file starting, and a running show file that cannot say
+            # whether it plays (it follows incoming timecode: _ht_clock).
+            if getattr(getattr(svc, "machine", None), "state", None) == \
+                    "SHOW":
+                return ("A show is playing, and the show file owns the "
+                        "flame channels.")
+            clock = self._ht_clock()
+            if clock == "playing":
+                return ("A show is playing (the show clock is playing a "
+                        "cue), and the show file owns the flame channels.")
+            if clock == "unknown":
+                return ("Show control is on with a show file that follows "
+                        "incoming timecode, so a show can play at any "
+                        "moment; turn show control off first.")
             try:
-                cs = self.control.state() or {}
+                starting = (self.control.state() or {}).get("starting")
             except Exception:                    # noqa: BLE001
-                cs = {}
-            if cs.get("starting") or (cs.get("running") and not held):
-                return ("Show control is on (a show file is running), so "
-                        "the show file owns the flame channels; turn show "
-                        "control off first (End rehearsal in a rehearsal).")
+                return ("Show control's state could not be read, so the "
+                        "timed purge is refused.")
+            if starting:
+                return "A show file is starting; wait for it."
             m = self.morning
             link = m._link_get() if m is not None else None
             if link is not None:
