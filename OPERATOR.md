@@ -2017,7 +2017,9 @@ stop:
   again. On the Stop's Hold, before Resume, you may test anything, as on
   any Hold, also one pressed during a show (Jeff, 2026-11-14): fire a
   flame test, run a timed purge or the hazer test (show control may stay
-  on during any Hold), arm a laser and run its test. A laser armed on Hold stays dark
+  on during any Hold), arm a laser and run its test. The hazer test is
+  refused only while a show is playing: between shows it runs with show
+  control on or off, and a show starting ends it. A laser armed on Hold stays dark
   while held. Resume does not disarm it (Jeff's ruling): it lights with
   no fresh arm when the show plays again (at once after a Hold during a
   show, else at the next show start). Armed is not safe: disarm it
