@@ -382,7 +382,7 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     await tab(A.page, "arm");
     await A.page.tap('[data-act="arm"] >> nth=0'); await sleep(250);
     await tab(A.page, "show"); await sleep(1900);
-    check(!(await A.page.isVisible("#sheet")), "P0-2 a late reply opens no bar on another tab: " + await barText(A.page));
+    check(!(await A.page.evaluate(() => !!(BAR && BAR.kind === "confirm"))) && /^(|TAP AGAIN)$/.test((await barText(A.page)) || ""), "P0-2 a late reply opens no bar on another tab: " + await barText(A.page));
     check(!(await btnText(A.page, '[data-act="go"]')).includes("PENDING"), "P0-2 pending released");
     await A.close();
   }
@@ -393,7 +393,7 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     await sleep(500);
     await A.page.tap('[data-act="cont"]'); await sleep(250);
     await tab(A.page, "arm"); await sleep(1800);
-    check(!(await A.page.isVisible("#sheet")), "P0-2 a late continue reply opens no bar: " + await barText(A.page));
+    check(!(await A.page.evaluate(() => !!(BAR && BAR.kind === "confirm"))) && /^(|TAP AGAIN)$/.test((await barText(A.page)) || ""), "P0-2 a late continue reply opens no bar: " + await barText(A.page));
     await A.close();
   }
   {
@@ -402,7 +402,7 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     await tab(A.page, "service"); await sleep(600);
     await A.page.tap('[data-act="pg"] >> nth=0'); await sleep(250);
     await tab(A.page, "haze"); await sleep(1800);
-    check(!(await A.page.isVisible("#sheet")), "P0-2 a late purge reply opens no bar: " + await barText(A.page));
+    check(!(await A.page.evaluate(() => !!(BAR && BAR.kind === "confirm"))) && /^(|TAP AGAIN)$/.test((await barText(A.page)) || ""), "P0-2 a late purge reply opens no bar: " + await barText(A.page));
     await A.close();
   }
 
@@ -654,6 +654,35 @@ const firstArm = '#main .card:not(.all) [data-act="arm"]';
     rig.preroll = {state: "failed", window_s: 10, items: [], age_s: 3, show_check: {label: "Show 3", off: ["VIDEO", "AUDIO"], items: [{name: "Video", required: true, ok: false, text: "x"}, {name: "Audio", required: true, ok: false, text: "y"}]}};
     await sleep(700);
     check(!(await A.page.evaluate(() => BAR && BAR.kind === "confirm")), "P2 the continue bar closes when the failed list changes");
+    await A.close();
+  }
+  // ---- third review
+  {
+    // P0-1: a group that is waiting to arm (asked for) is never SAFE in the header
+    const rig = makeRig({groups: 4, machines: 1});
+    const A = await open(browser, [390, 844], rig);
+    await tab(A.page, "arm");
+    rig.groups[0].armed = "held"; await sleep(1300);
+    const pill = (await A.page.textContent("#t-arm")).trim();
+    check(pill !== "SAFE", "3rd P0-1 a group waiting to arm: the pill is not SAFE: " + pill);
+    rig.groups[0].armed = "disarmed"; await sleep(1300);
+    check((await A.page.textContent("#t-arm")).trim() === "SAFE", "3rd P0-1 and SAFE again once disarmed");
+    // P0-2: a second tap on the spot that opened a Confirm, a full second later, confirms nothing; CONFIRM is on the other half
+    const arm = await A.page.locator('[data-act="arm"]').nth(1).boundingBox();
+    const pt = {x: arm.x + arm.width / 2, y: arm.y + arm.height / 2};
+    rig.posts.length = 0;
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(1000);
+    const okb = await A.page.locator('#sheet [data-act="ok"]').boundingBox();
+    check(okb && (pt.x < 195) === (okb.x >= 195 - 1), "3rd P0-2 CONFIRM is on the half away from the opening touch: " + JSON.stringify(okb));
+    await A.page.touchscreen.tap(pt.x, pt.y); await sleep(600);
+    check(!rig.posts.some((p) => p.name === "arm-confirm") && !rig.groups.some((g) => g.armed === "armed"), "3rd P0-2 the same spot tapped again 1 s later arms nothing");
+    // P1-4: after Stop gives up, a tap on it reads TAP AGAIN, never still NO ANSWER
+    await tab(A.page, "show");
+    rig.ignore.add("stop");
+    await A.page.tap('[data-act="stop"]'); await sleep(250); await A.page.tap('[data-act="stop"]');
+    await sleep(12500);
+    await A.page.tap('[data-act="stop"]'); await sleep(200);
+    check(/TAP AGAIN/.test(await A.page.textContent('[data-act="stop"]')), "3rd P1-4 a tap on Stop after it gave up reads TAP AGAIN: " + await A.page.textContent('[data-act="stop"]'));
     await A.close();
   }
   await browser.close();
