@@ -1097,8 +1097,9 @@ channel, and is either ARMED or DISARMED.
   announcements page's key 5 is always BACK.
 - **Levels.** Levels on the show screen (Hazers on the narrow tile): each
   hazer has **Low**, **Med** and **High**. One press sets that hazer's
-  Haze and Fan together, and the Haze and Fan percent it is on show beside
-  the buttons. **Same for all hazers** sets every hazer at once. The
+  Haze and Fan together. Minus and plus step Haze or Fan by 10 from where
+  it is, and a level that matches no preset lights none of the three.
+  **Same for all hazers** sets every hazer at once. The
   numbers behind the three are `hazer_presets` in ltcplay_remote.json.
   They take effect at once, during a show too, and are kept on the show
   PC (ltcplay_hazers.json in the settings folder) for the next night. They

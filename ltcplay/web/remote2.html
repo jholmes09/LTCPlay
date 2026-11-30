@@ -308,7 +308,13 @@ main > #mini{padding:var(--gap) var(--pad) 0}
 .hzl .pre{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .hzl .pre .b{min-width:84px;min-height:56px;padding:0 14px}
 .hzl .pre .b.on{border-color:var(--gold);background:#3a2c10}
-.hzl .pre .lvs{margin-left:auto;display:flex;gap:14px;font-weight:800;white-space:nowrap}
+.hzl .stp{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hzl .stp .lv{display:flex;align-items:center;gap:8px}
+.hzl .stp .lv b{min-width:3.4em}
+.hzl .stp .lv span{min-width:3.4em;text-align:center;font-weight:800}
+.hzl .stp .lv .b{min-width:56px;min-height:56px;padding:0 10px}
+#sheet .box:has(#hz-sheet){overflow:hidden}
+#sheet .box:has(#hz-sheet) #sh-body{overflow:auto;min-height:0;flex:1 1 auto}
 .hzrow .b{min-height:56px;height:100%;padding:2px 6px;gap:0;justify-content:center;flex-direction:column;line-height:1.1}
 /* Each line box holds the fallback fonts' full height (Segoe UI on Windows
    is about 1.33 em), so neither the name's overflow:hidden nor the button
@@ -7409,7 +7415,7 @@ function openHazerSheet(){
     const b = e.target.closest("button");
     if(!b || b.disabled) return;
     if(b.dataset.hza !== undefined) hazerTap(Number(b.dataset.hza));
-    if(b.dataset.hzl !== undefined) hazerLevel(Number(b.dataset.hzl), b.dataset.preset);
+    if(b.dataset.hzl !== undefined) hazerLevel(Number(b.dataset.hzl), b.dataset.preset, b.dataset.role, Number(b.dataset.d));
   });
   const same = [...$("sh-row").querySelectorAll("button")].find(b => /Same for all/.test(b.textContent));
   if(same) setText(same, "Same for all: " + (HZ_SAME ? "on" : "off"));
@@ -7431,7 +7437,8 @@ function renderHazerSheet(s){
     box.innerHTML = hs.map((h, i) => `<div class="hzl" data-hzp="${i}"><div><b>${esc(h.name)}</b><div class="dim" data-hzline></div></div>` +
       `<button class="b" data-hza="${i}"></button>` +
       `<div class="pre">` + pre.map(p => `<button class="b" data-hzl="${i}" data-preset="${esc(p.id)}" aria-pressed="false">${esc(p.name.charAt(0).toUpperCase() + p.name.slice(1).toLowerCase())}</button>`).join("") +
-      `<span class="lvs"><span data-hzv="haze"></span><span data-hzv="fan"></span></span></div>` +
+      `</div><div class="stp">` +
+      ["haze", "fan"].map(r => `<span class="lv"><b>${r === "haze" ? "Haze" : "Fan"}</b><button class="b" data-hzl="${i}" data-role="${r}" data-d="-10" aria-label="${esc(h.name)} ${r} down 10">&minus;</button><span data-hzv="${r}"></span><button class="b" data-hzl="${i}" data-role="${r}" data-d="10" aria-label="${esc(h.name)} ${r} up 10">+</button></span>`).join("") + `</div>` +
       `</div>`).join("");
   }
   hs.forEach((h, i) => {
@@ -7442,21 +7449,26 @@ function renderHazerSheet(s){
     a.className = "b " + (look.armed ? "green" : "");
     setText(a, look.state);
     a.disabled = !look.armed && !mayArm;
-    setText(r.querySelector("[data-hzline]"), look.line);
-    setText(r.querySelector('[data-hzv="haze"]'), "Haze " + (h.haze_pct || 0) + "%");
-    setText(r.querySelector('[data-hzv="fan"]'), "Fan " + (h.fan_pct || 0) + "%");
+    // The levels are shown once, by the steppers: the line keeps the state only.
+    setText(r.querySelector("[data-hzline]"), look.line.replace(/\s*Haze \d+%, fan \d+%$/, "").replace(/\.$/, ""));
+    setText(r.querySelector('[data-hzv="haze"]'), (h.haze_pct || 0) + "%");
+    setText(r.querySelector('[data-hzv="fan"]'), (h.fan_pct || 0) + "%");
     r.querySelectorAll("[data-hzl]").forEach(b => {
-      const on = h.preset === b.dataset.preset;
       b.disabled = !mayArm;
+      if(b.dataset.preset === undefined) return;
+      const on = h.preset === b.dataset.preset;
       b.classList.toggle("on", on);
       b.setAttribute("aria-pressed", on ? "true" : "false");
     });
   });
 }
-async function hazerLevel(i, preset){
+async function hazerLevel(i, preset, role, d){
   const h = ((ST && ST.hazers && ST.hazers.hazers) || [])[i];
-  if(!h || !preset) return;
-  const body = {hazer: HZ_SAME ? "all" : h.name, preset};
+  if(!h) return;
+  const body = {hazer: HZ_SAME ? "all" : h.name};
+  if(preset) body.preset = preset;
+  else if(role === "haze" || role === "fan") body[role] = hazerStep(h[role + "_pct"], d);
+  else return;
   try{ const j = await post("/api/remote/hazer-level", actor(body)); say(short8(j.text, "Set."), j.text, "ok"); }
   catch(e){ say(armShort(e.message), e.message, "bad"); }
 }
