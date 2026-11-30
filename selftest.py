@@ -78435,7 +78435,8 @@ def test_streamdeck_hazers_page():
 def test_hazers_on_the_rack_screens():
     section("hazers on the rack screens (1.0 and 2.0): three tiles named "
             "from the config, ARMED or DISARMED in words, Hazers off and "
-            "Levels; a plain tap; levels by Low, Med and High presets; arming and "
+            "Levels; a plain tap; levels by Low, Med and High presets and by "
+            "minus and plus steppers of 10; arming and "
             "levels greyed for a role that may not arm; drawn at every rack "
             "size beside the flame groups with nothing squeezed, covered or "
             "under Abort")
@@ -78453,16 +78454,23 @@ def test_hazers_on_the_rack_screens():
                p.find("async function hazerTap")]
         check("v.presets" in sh and "preset" in sh and
               'data-preset="${esc(p.id)}"' in sh and
-              "async function hazerLevel(i, preset)" in sh and
-              "body = {hazer: HZ_SAME ? \"all\" : h.name, preset}" in sh and
+              "async function hazerLevel(i, preset, role, d)" in sh and
+              "body = {hazer: HZ_SAME ? \"all\" : h.name};" in sh and
+              "if(preset) body.preset = preset;" in sh and
               "post(\"/api/remote/hazer-level\", actor(body))" in sh,
               f"{name}: the Levels sheet posts a preset, and takes the "
               f"list from the status")
-        check("hazerStep" not in p and "data-d=" not in sh and
-              'data-role=' not in sh and 'aria-label="${esc(h.name)} ${r}'
-              not in sh and ">-</button>" not in sh and
-              ">+</button>" not in sh,
-              f"{name}: no minus or plus level buttons are left")
+        check("hazerStep(h[role + \"_pct\"], d)" in sh and
+              'data-role="${r}" data-d="-10"' in sh and
+              'data-role="${r}" data-d="10"' in sh and
+              "&minus;</button>" in sh and ">+</button>" in sh and
+              'data-hzv="${r}"' in sh,
+              f"{name}: minus and plus step haze and fan by 10 beside the "
+              f"presets")
+        check("data-d=\"-5\"" not in sh and "Haze \" + (h.haze_pct" not in sh,
+              f"{name}: no step of 5 and no second readout of the levels")
+        check("#sheet .box:has(#hz-sheet) #sh-body{overflow:auto" in p,
+              f"{name}: the Levels body scrolls and Done stays in the sheet")
         check("b.disabled = !mayArm;" in sh,
               f"{name}: preset buttons are greyed for a role that may not "
               f"arm")
@@ -78499,7 +78507,8 @@ L = hazerLook(Object.assign({armed:true, state:"waiting"}, base), false);
 t(L.cls === "held" && /^Waiting for flamesafe/.test(L.line), "waiting: " + JSON.stringify(L));
 L = hazerLook(Object.assign({armed:true}, base), true);
 t(L.cls === "unknown" && /Not known/.test(L.line) && L.act === "Tap to disarm", "stale: " + JSON.stringify(L));
-t(typeof hazerStep === "undefined", "the level stepper is gone");
+t(hazerStep(40, 5) === 45 && hazerStep(98, 5) === 100 && hazerStep(3, -5) === 0 && hazerStep("x", 5) === 5, "steps clamp to 0 to 100");
+t(hazerStep(65, 10) === 75 && hazerStep(65, -10) === 55 && hazerStep(95, 10) === 100 && hazerStep(5, -10) === 0 && hazerStep(100, 10) === 100 && hazerStep(0, -10) === 0, "a step of 10 from the current value, clamped");
 t(!/[\u2013\u2014]/.test(JSON.stringify([L, hazerLook({armed:false}, false)])), "no dashes");
 console.log(JSON.stringify(out));
 """
