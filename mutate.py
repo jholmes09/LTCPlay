@@ -6274,26 +6274,29 @@ MUTATIONS = [
 
  ("_send()'s guard is removed, so anything can reach the socket",
   'ltcplay/beyond.py',
-  '        if address in FORBIDDEN_ADDRESSES or not _allowed(address, value):\n'
+  '        if address in FORBIDDEN_ADDRESSES or \\\n'
+  '                not _allowed(address, value, test=test):\n'
   '            raise BeyondConfigError(\n'
   '                f"beyond.py refuses to send {address!r} with value "\n'
   '                f"{value!r}: only the brightness address, with 0.0 or "\n'
-  '                f"100.0, and EnableLaserOutput or DisableLaserOutput with "\n'
+  '                f"100.0 (10.0 from the calibration test alone), and "\n'
+  '                f"EnableLaserOutput or DisableLaserOutput with "\n'
   '                f"no argument, are ever allowed (S5), and "\n'
   '                f"BlackOut/MasterPause are refused by name as well (BlackOut restarts BEYOND\'s "\n'
   '                f"own core and needs a manual recovery; MasterPause "\n'
   '                f"freezes the beams, a static-beam hazard).")\n'
-  '        return self._osc.send(address, value, force=force)',
-  '        return self._osc.send(address, value, force=force)'),
+  '        return self._osc.send(address, value, force=force, test=test)',
+  '        return self._osc.send(address, value, force=force, test=test)'),
 
  ("the socket's own send() no longer enforces the allow-list at all",
   "ltcplay/beyond.py",
-  "        if address in FORBIDDEN_ADDRESSES or not _allowed(address, "
-  "value):\n"
+  "        if address in FORBIDDEN_ADDRESSES or \\\n"
+  "                not _allowed(address, value, test=test):\n"
   "            raise BeyondConfigError(\n"
   "                f\"beyond.py's socket layer refuses to send {address!r} \"\n"
   "                f\"with value {value!r}: only the brightness address, \"\n"
-  "                f\"with 0.0 or 100.0, and EnableLaserOutput or \"\n"
+  "                f\"with 0.0 or 100.0 (10.0 from the calibration test \"\n"
+  "                f\"alone), and EnableLaserOutput or \"\n"
   "                f\"DisableLaserOutput with no argument, are ever allowed \"\n"
   "                f\"off this module (S5).\")\n"
   "        now = self._clock()",
@@ -15529,6 +15532,39 @@ def build():
   '_REFUSED = frozenset(a.lower() for a in FORBIDDEN_ADDRESSES |\n'
   '                     GLOBAL_ADDRESSES)',
   '_REFUSED = frozenset(a.lower() for a in GLOBAL_ADDRESSES)'),
+
+ # The calibration test level (Jeff, 2026-11-29): five rules, each one a
+ # way a 10 could reach BEYOND when the lasers must be dark or the show
+ # must be at 100.
+ ("test brightness: 10.0 is a plain allowed value, so anything may send it",
+  "ltcplay/beyond.py",
+  "ALLOWED_VALUES = (BLANK_VALUE, UNBLANK_VALUE)\n",
+  "ALLOWED_VALUES = (BLANK_VALUE, UNBLANK_VALUE, 10.0)\n"),
+
+ ("test brightness: a 10 on its way out when a blank began is not "
+  "followed by a 0",
+  "ltcplay/beyond.py",
+  "                self._test_zero_retried()\n                cut = True",
+  "                cut = True"),
+
+ ("test brightness: a 10 is sent while the show level stands",
+  "ltcplay/beyond.py",
+  "                    lit = self._lit\n"
+  "                    stale = self._blank_epoch != epoch",
+  "                    lit = False\n"
+  "                    stale = self._blank_epoch != epoch"),
+
+ ("test brightness: a blank no longer ends the calibration tests",
+  "ltcplay/beyondtc.py",
+  "            try:\n                hook()\n",
+  "            try:\n                pass\n"),
+
+ ("test brightness: the engine's show-live check is not asked before a 10",
+  "ltcplay/lasertest.py",
+  "            return not fn()\n        except Exception:\n"
+  "            return False",
+  "            return True\n        except Exception:\n"
+  "            return False"),
 
  ("checklist: a tick needs no name",
   "ltcplay/checklist.py",

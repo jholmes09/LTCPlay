@@ -9510,7 +9510,7 @@ function dayBuild(k){
     `<a class="b" id="mo-export" href="/api/remote/checklist-export" download target="_blank" rel="noopener">${icon("list")}Export all</a></div>`;
   else if(k === "fuel") box.innerHTML = FU_ARR_BAR + `<div class="mrows" id="d-fuel"></div><div class="drow">${fsRowHtml()}<button class="b" id="fu-arrange" hidden>${icon("list")}Arrange</button><button class="b" id="d-fu-rec" hidden>${icon("list")}<span id="d-fu-rec-l">Refills and notes</span></button><span id="fu-why" class="dim"></span></div>` + HZF_HTML;
   else if(k === "purge") box.innerHTML = `<div class="dgrid" id="mo-groups"></div><div class="drow"><button class="b" id="mo-clear">${icon("x")}Clear</button><button class="b" id="d-mach">${icon("list")}Machines</button><button class="b" id="d-map">${icon("list")}<span id="d-map-l">Map</span></button><span class="key" id="mo-key"></span></div>`;
-  else if(k === "lasers") box.innerHTML = `<div class="dgrid" id="mo-lasers"></div><div class="drow"><button class="b green" id="mo-cal-on">${icon("laser")}Test grid on</button><button class="b" id="mo-cal-off">${icon("x")}Test grid off</button><button class="b" id="mo-beyond" hidden>${icon("open")}Open BEYOND</button></div>`;
+  else if(k === "lasers") box.innerHTML = `<div class="dgrid" id="mo-lasers"></div><div class="drow"><button class="b green" id="mo-cal-on">${icon("laser")}Test grid on</button><button class="b" id="mo-cal-off">${icon("x")}Test grid off</button><button class="b" id="mo-beyond" hidden>${icon("open")}Open BEYOND</button><span class="dim" id="mo-lvl" hidden></span></div>`;
   else if(k === "locks" || k === "locks-shut") box.innerHTML = `<div class="dgrid" id="d-locks"></div>`;
   else if(k === "hazers") box.innerHTML = `<div class="drow"><button class="b green" id="d-hz-open"${ST && ST.hazers && ST.hazers.available ? "" : " hidden"}>${icon("wind")}Levels</button><button data-safe class="b safe" id="d-hz-off">${icon("shield")}Hazers off</button></div>`;
   else if(k === "clean") box.innerHTML = `<div class="drow"><span class="dbig" id="wc-armed"></span></div>` +
@@ -9733,6 +9733,10 @@ function dayUpdate(k){
       setText(el.querySelector("small"), l.locked ? "Locked out" : l.on ? "TEST ON" : !a.armed ? "Arm it first" : l.configured ? "Off: tap for grid" : "Not set up");
     });
     $("mo-beyond").hidden = !(ME && ME.local);
+    // Why the grids are dim (Jeff, 2026-11-29): the engine's own words
+    // while a calibration test has BEYOND's brightness at 10%.
+    setText($("mo-lvl"), mo.laser_test_level || "");
+    $("mo-lvl").hidden = !mo.laser_test_level;
   }
   if(k === "locks" || k === "locks-shut"){
     const box = $("d-locks"), lo = mo.lockout || {};

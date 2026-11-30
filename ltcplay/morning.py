@@ -2612,7 +2612,11 @@ class Morning:
         self.lasers = lasertest.LaserTests(
             self.cfg.lasers, locked=lambda lid: self.lockout.is_locked(
                 "laser", lid), journal=journal, socket_factory=socket_factory,
-            clock=clock, armed=lambda lid: self.laser_arm.is_armed(lid))
+            clock=clock, armed=lambda lid: self.laser_arm.is_armed(lid),
+            # The test brightness (Jeff, 2026-11-29): the conductor's
+            # BEYOND, and never while a show is live or an Abort stands.
+            level=laser_output, permitted=self._live_or_broken,
+            threaded=threaded)
         # The laser arm (Jeff, 2026-10-22; laserarm.py): every laser starts
         # disarmed, and BEYOND's laser output is switched off at once.
         self._night_state = night_state
@@ -3302,6 +3306,9 @@ class Morning:
         v["timed"] = self.purge.timed_view()
         v["group_state"] = self.purge.group_view(self.cfg.banks)
         v["lasers"] = self.lasers.view()
+        # "Lasers at 10% for calibration" while a test has the brightness
+        # up (Jeff, 2026-11-29), else None: why the grids are dim.
+        v["laser_test_level"] = self.lasers.level_view()
         v["laser_arm"] = self.laser_arm.view()
         v["checklists"] = self.checklist.view()
         v["config_error"] = self.config_error
