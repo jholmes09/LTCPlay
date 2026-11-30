@@ -61936,8 +61936,17 @@ const look = i => { const b = lamp(i); return {word:b.querySelector(".word").tex
   buttons:b.closest(".lamp").querySelectorAll("button").length}; };
 const posts = route => window.__posts.filter(p => p.route === route);
 const note = () => (document.getElementById("arm-note") || {}).textContent || "";
+// A page opened on the Day tab is not driven before its steps are drawn:
+// on a slow runner (Windows CI, 2026-11-29: three PRs, three different
+// checks) the steps' first click found no button yet, did nothing, and
+// the check then read a part of the page that was never built ("the
+// steps threw ... of null", or its own "step: false"). Never for longer
+// than 20 s of the page's clock, so a page that never draws them still
+// runs its steps and fails in its own words.
+let dayWaits = 0;
 async function go(){
   if(!document.querySelector("#fl-lamps .lamp")) return setTimeout(go, 50);
+  if(/#day\b/.test(location.hash) && !document.querySelector("#d-steps [data-step]") && dayWaits++ < 400) return setTimeout(go, 50);
   await sleep(300);
   const out = {problems:[]};
   try{ await window.__drive(out, {sleep:sleep, ev:ev, tap:tap, lamp:lamp, look:look, posts:posts, note:note}); }
