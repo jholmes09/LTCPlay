@@ -993,13 +993,16 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
       const g = await A.page.evaluate(() => {
         const R = (s) => document.querySelector(s).getBoundingClientRect(), tb = R("#tabs"), cells = [...document.querySelectorAll("#tabs button")].map((b) => b.getBoundingClientRect());
         const dis = [...document.querySelectorAll('#main .tile.ab, #master, [data-act="stop"], [data-act="hold"]')].filter((e) => e.offsetParent).map((e) => e.getBoundingClientRect());
-        return {above: tb.bottom <= R("#sheet").top + 0.5 && tb.top >= R("#link").bottom - 0.5, tabH: Math.min(...cells.map((c) => c.height)), widths: new Set(cells.map((c) => Math.round(c.width))).size, n: cells.length,
+        const M = R("#masterw"), low = [...document.querySelectorAll('#main .tile, #tx button')].filter((e) => e.offsetParent).map((e) => e.getBoundingClientRect().bottom);
+        return {above: M.bottom <= R("#sheet").top + 0.5 && M.top >= R("#link").bottom - 0.5 && tb.top >= R("#mainw").bottom - 0.5 && Math.abs(tb.bottom - R("#app").bottom) < 1,
+          lift: Math.min(...cells.map((c) => c.top)) - Math.max(...low), far: tb.top - R("#master").bottom, tabH: Math.min(...cells.map((c) => c.height)), widths: new Set(cells.map((c) => Math.round(c.width))).size, n: cells.length,
           full: Math.round(tb.width) === Math.round(R("#app").width), near: Math.min(...dis.map((d) => Math.abs(d.top - tb.bottom)))};
       });
       const tag = `${sz.join("x")} ${t}`;
-      check(g.above, `${tag}: the tab bar is below the link line and above the Confirm strip`);
+      check(g.above, `${tag}: DISARM ALL is under the link line and above the Confirm strip; the tab bar is at the very bottom, under the panel`);
+      check(g.lift >= 16, `${tag}: the tabs start 16 px or more below the lowest thing in the panel or the transport row: ${g.lift}`);
       check(g.tabH >= 56 && g.n === 4 && g.widths === 1 && g.full, `${tag}: four equal full-width tabs, 56 px or more: ${JSON.stringify([g.tabH, g.n, g.widths, g.full])}`);
-      if (sz[0] === 393) check(g.near >= 100, `${tag}: no tab within 100 px of a column button, STOP, HOLD or the master: ${g.near}`);
+      if (sz[0] === 393) check(g.far >= 300, `${tag}: the tabs are 300 px or more from DISARM ALL: ${g.far}`);
     }
     await tab(A.page, "arm"); await sleep(300);
     const m = await A.page.evaluate(() => {
@@ -1007,11 +1010,11 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
       const col = (e) => getComputedStyle(e).color, bg = (e) => getComputedStyle(e).backgroundColor;
       const flame = document.querySelector('#main .tile[data-n="Group 2"]'), laser = document.querySelector('#main .tile[data-act="dis-all-laser"]'), haz = document.querySelector('#main .tile[data-n="Hazer 1"]');
       const panelBg = bg(document.querySelector('#main .tile[data-n="Group 1"]'));
-      return {gap: M.top - Math.max(...ab), tabs: tb.height, flame: [bg(flame), col(flame.querySelector(".st")), getComputedStyle(flame).boxShadow], laser: [bg(laser), col(laser.querySelector(".st")), getComputedStyle(laser).boxShadow],
+      return {gap: Math.min(...[...document.querySelectorAll("#tabs button")].map((b) => b.getBoundingClientRect().top)) - Math.max(...ab), tabs: tb.height, flame: [bg(flame), col(flame.querySelector(".st")), getComputedStyle(flame).boxShadow], laser: [bg(laser), col(laser.querySelector(".st")), getComputedStyle(laser).boxShadow],
         haz: [bg(haz), col(haz.querySelector(".st"))], panelBg, icons: [...document.querySelectorAll("#main .tile:not(.ab) .st svg")].length,
         nm: [...document.querySelectorAll("#main .tile:not(.ab) .nm")].every((e) => getComputedStyle(e).textTransform === "uppercase")};
     });
-    check(m.gap >= 16, `${sz.join("x")} ARM: the column buttons end at least 16 px above the master bar: ${m.gap}`);
+    check(m.gap >= 16, `${sz.join("x")} ARM: the column buttons end at least 16 px above the tabs: ${m.gap}`);
     check(m.flame[0] === m.panelBg && m.flame[0] !== "rgb(40, 190, 90)" && m.haz[0] === m.panelBg, `${sz.join("x")} ARM: ARMED tiles are the dark tile colour, not a solid green fill: ${m.flame[0]} / ${m.panelBg}`);
     check(m.flame[1] === "rgb(75, 224, 124)" && m.haz[1] === m.flame[1] && /rgb\(40, 190, 90\)/.test(m.flame[2]), `${sz.join("x")} ARM: an ARMED flame or hazer tile has green text and a green outline: ${m.flame[1]} ${m.flame[2]}`);
     check(m.laser[1] === "rgb(155, 140, 255)" && m.laser[1] !== m.flame[1] && m.laser[0] === m.panelBg, `${sz.join("x")} ARM: the armed LASERS tile reads violet, apart from the flame green: ${m.laser}`);
@@ -1098,9 +1101,9 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
         for (const sh of ["none", "cfg", "alerts", "report"]) {
           await A.page.evaluate((x) => { if (x === "none") SHEET = null; else { REPORT = [{name: "Group 1", state: "armed", text: ""}]; if (x === "alerts") UI.alSeen = []; SHEET = x; } render(); }, sh); await sleep(250);
           const m = await A.page.evaluate(() => { const q = document.getElementById("master").getBoundingClientRect(), e = document.elementFromPoint(q.x + q.width / 2, q.y + q.height / 2), c = document.getElementById("cfg"), cq = c.hidden ? null : c.querySelector(".box").getBoundingClientRect();
-            const b = document.getElementById("tx").hidden ? document.getElementById("masterw") : document.getElementById("tx");
-            return {top: !!(e && e.closest("#master")), whole: q.top >= 0 && q.bottom <= innerHeight && q.height >= 44, clear: !cq || cq.bottom <= b.getBoundingClientRect().top + 1}; });
-          check(m.top && m.whole && m.clear, `${sz.join("x")} ${t} sheet ${sh}: the master DISARM is whole, on top and tappable, the sheet ends above it: ${JSON.stringify(m)}`);
+            const tx = document.getElementById("tx"), mw = document.getElementById("masterw").getBoundingClientRect();
+            return {top: !!(e && e.closest("#master")), whole: q.top >= 0 && q.bottom <= innerHeight && q.height >= 44, clear: !cq || (cq.top >= mw.bottom - 1 && (tx.hidden || cq.bottom <= tx.getBoundingClientRect().top + 1))}; });
+          check(m.top && m.whole && m.clear, `${sz.join("x")} ${t} sheet ${sh}: the master DISARM is whole, on top and tappable; the sheet starts below it and ends above the transport row: ${JSON.stringify(m)}`);
         }
         await A.page.evaluate(() => { SHEET = null; render(); }); await sleep(100);
       }
