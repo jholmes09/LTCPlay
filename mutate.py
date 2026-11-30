@@ -27137,6 +27137,21 @@ def build():
   '        with self._lock:\n            # The trust check and the change are one step: no other press\'s\n            # half made change can be seen between them.\n            why = self._problem(cfg)\n',
   '        why = self._problem(cfg)\n        with self._lock:\n'),
 
+ ("conductor: the laser blank reads its version under the conductor's lock",
+  'ltcplay/conductor.py',
+  '        ver = self._ver["lasers"]\n        r, took = self._device_call(label, self.devices.lasers_blank)\n',
+  '        with self._lock:\n            ver = self._ver["lasers"]\n        r, took = self._device_call(label, self.devices.lasers_blank)\n'),
+
+ ("conductor: the laser blank waits for the conductor's lock to record",
+  'ltcplay/conductor.py',
+  '        if self._lock.acquire(blocking=False):\n            try:\n                self._blank_recorded(ver, r, label, took)\n',
+  '        if self._lock.acquire():\n            try:\n                self._blank_recorded(ver, r, label, took)\n'),
+
+ ("conductor: a late laser blank record overwrites a newer one",
+  'ltcplay/conductor.py',
+  '        if self._ver["lasers"] == ver:\n            self._set("lasers", BLACK if r.ok else UNKNOWN)\n        self._said_of_call(label, r, took)\n',
+  '        if True:\n            self._set("lasers", BLACK if r.ok else UNKNOWN)\n        self._said_of_call(label, r, took)\n'),
+
  ('hazer test: a show starting leaves it on',
   'ltcplay/remote.py',
   '            if st == "playing":\n                return "a show is playing, and the show drives the hazers"\n',

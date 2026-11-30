@@ -66450,6 +66450,78 @@ def test_stop_disarms_every_flame_group_without_the_latch():
     print("  ok")
 
 
+def test_conductor_laser_blank_never_waits_on_its_lock():
+    section("conductor: the laser blank a Stop sends first never waits on "
+            "the conductor's lock held through another call's slow device "
+            "call (narrow review of #46, P2, ported 2026-11-30): the blank "
+            "goes at once, and its record is written as soon as the lock "
+            "is free")
+    import threading as _th
+    C = _cond_mod()
+    c, rig, T, lines = _cond()
+    _cond_live(c, rig)
+    held, let_go = _th.Event(), _th.Event()
+
+    def slow_locked_call():
+        with c._lock:
+            held.set()
+            let_go.wait(5.0)
+    holder = _th.Thread(target=slow_locked_call, daemon=True)
+    holder.start()
+    check(held.wait(2.0), "setup: another call holds the conductor's lock")
+    c._applied["lasers"] = "LIT"
+    box = {}
+    p = _th.Thread(target=lambda: box.__setitem__(
+        "r", c.lasers_dark_now("Stop pressed")), daemon=True)
+    t0 = time.monotonic()
+    p.start()
+    p.join(1.0)
+    took = time.monotonic() - t0
+    try:
+        check(not p.is_alive() and "r" in box and box["r"].ok and
+              rig.count("lasers_blank") == 1 and took < 1.0,
+              f"the blank went out and the call returned while the lock "
+              f"was held by another: alive {p.is_alive()} "
+              f"{rig.names()} {took:.2f} s")
+        check(c._applied["lasers"] == "LIT",
+              "nothing is written to the record while the lock is held")
+    finally:
+        let_go.set()
+        holder.join(5)
+        p.join(5)
+    end = time.monotonic() + 2.0
+    while time.monotonic() < end and c._applied["lasers"] != C.BLACK:
+        time.sleep(0.01)
+    check(c._applied["lasers"] == C.BLACK,
+          f"once the lock is free the record says the lasers are dark: "
+          f"{c._applied['lasers']!r}")
+    # A record written meanwhile is not overwritten by the late one.
+    held.clear()
+    let_go.clear()
+    holder = _th.Thread(target=slow_locked_call, daemon=True)
+    holder.start()
+    held.wait(2.0)
+    p = _th.Thread(target=lambda: c.lasers_dark_now("Stop pressed"),
+                   daemon=True)
+    p.start()
+    p.join(2.0)
+    c._applied["lasers"] = "NEWER"
+    c._ver["lasers"] += 1
+    let_go.set()
+    holder.join(5)
+    time.sleep(0.3)
+    check(c._applied["lasers"] == "NEWER",
+          f"a record written since the blank was sent is left alone: "
+          f"{c._applied['lasers']!r}")
+    # With the lock free it is recorded on the caller's own thread.
+    c._applied["lasers"] = "LIT"
+    r = c.lasers_dark_now("Stop pressed")
+    check(r.ok and c._applied["lasers"] == C.BLACK,
+          "with the lock free the record is written before the call "
+          "returns")
+    print("  ok")
+
+
 def test_conductor_stop_is_abort_without_the_latch():
     section("conductor (Jeff, 2026-10-30: Stop has every guarantee Abort "
             "had): Stop zeroes and disarms the flames and blanks the lasers "
@@ -142166,6 +142238,7 @@ if __name__ == "__main__":
         test_programming_playhead_drives_the_show_path,
         test_programming_lasers_gate_in_fire_ice_attach,
         test_programming_lasers_engine_refusal_and_blockers,
+        test_conductor_laser_blank_never_waits_on_its_lock,
         test_programming_lasers_follow_the_playhead,
         test_programming_pause_keeps_lasers_only_from_a_fresh_hold,
         test_programming_lasers_dark_when_the_night_moves_on,
