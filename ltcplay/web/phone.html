@@ -18,14 +18,14 @@
 @font-face{font-family:"Inter";font-weight:400;font-style:normal;font-display:swap;src:url(/brand/Inter-400.woff2) format("woff2")}
 @font-face{font-family:"Inter";font-weight:700;font-style:normal;font-display:swap;src:url(/brand/Inter-700.woff2) format("woff2")}
 @font-face{font-family:"Inter";font-weight:800;font-style:normal;font-display:swap;src:url(/brand/Inter-800.woff2) format("woff2")}
-/* Layout: one-screen shell. Top strip, a 30px status line, the Confirm strip (one fixed place, always the same
-   height, Confirm or not), the panel, the transport row (SHOW tab only), the tab bar, then the master DISARM bar
-   pinned last. Nothing in the shell changes size with state. */
+/* Layout: one-screen shell. Top strip, a 30px status line, the tab bar (56px, at the top, nowhere near anything that disarms), the Confirm strip (one fixed place, always the same
+   height, Confirm or not), the panel, the transport row (SHOW tab only), then the master DISARM bar
+   pinned last, in its own zone (a gap and a divider line above it). Nothing in the shell changes size with state. */
 :root{
   color-scheme:dark;
   --bg:#070605; --panel:#15110d; --panel2:#1f1a14; --bronze:#2C2418; --line:#4a3f2e;
   --gold:#D4A84A; --champagne:#F6E3AE; --cream:#EFE3C6; --muted:#B99B5C;
-  --green:#28BE5A; --green-ink:#04150a; --amber:#F5A01E; --amber-ink:#1e1000;
+  --green:#28BE5A; --green-hi:#4BE07C; --violet:#9B8CFF; --green-ink:#04150a; --amber:#F5A01E; --amber-ink:#1e1000;
   --red:#E61E18; --red-hi:#FF5A50; --red-deep:#9E1016; --white:#fff;
   --sans:"Inter",-apple-system,"Segoe UI",system-ui,sans-serif;
   --serif:"Playfair Display",Georgia,serif;
@@ -43,7 +43,7 @@ button{font:inherit;color:inherit;border:0;background:none;margin:0;padding:0;cu
 button:focus-visible{outline:3px solid var(--champagne);outline-offset:2px}
 button:disabled{opacity:.35;cursor:default}
 input{font:inherit}
-#app{height:100%;max-width:520px;margin:0 auto;display:grid;grid-template:"top" auto "link" 30px "bar" auto "main" minmax(0,1fr) "tx" auto "tabs" auto "master" auto / minmax(0,1fr);overflow:hidden}
+#app{height:100%;max-width:520px;margin:0 auto;display:grid;grid-template:"top" auto "link" 30px "tabs" auto "bar" auto "main" minmax(0,1fr) "tx" auto "master" auto / minmax(0,1fr);overflow:hidden}
 
 #top{grid-area:top;display:flex;align-items:center;gap:10px;padding:max(8px, env(safe-area-inset-top, 0px)) var(--gr) 8px var(--gl);background:var(--panel);min-width:0}
 #top img{height:34px;width:auto;flex:none}
@@ -99,10 +99,11 @@ input{font:inherit}
 .band .bcap{margin-bottom:-4px;line-height:1;align-self:end;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tile{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0;min-height:0;padding:2px 3px;border-radius:var(--r);border:1px solid var(--line);
   background:var(--panel);color:var(--champagne);overflow:hidden;text-align:center;font-weight:800}
-.tile .nm{flex:0 1 auto;min-height:0;max-width:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:.8125rem;font-weight:700;line-height:1.1;overflow-wrap:anywhere;text-transform:capitalize}
+.tile .nm{flex:0 1 auto;min-height:0;max-width:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:.8125rem;font-weight:700;line-height:1.1;overflow-wrap:anywhere;text-transform:uppercase;letter-spacing:.02em}
 .tile .st{flex:none;max-width:100%;font-size:min(1.1875rem,5vw);font-weight:800;line-height:1.1;letter-spacing:.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tile.armed{background:var(--green);color:var(--green-ink);border-color:var(--green)}
-.tile.part{background:var(--bronze);color:var(--green);box-shadow:inset 0 0 0 2px var(--green)}
+.tile .st svg{width:.85em;height:.85em;margin-right:.3em;vertical-align:-.1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tile.armed,.tile.part{background:var(--bronze);color:var(--green-hi);box-shadow:inset 0 0 0 2px var(--green)}
+.tile.lz.armed,.tile.lz.part{color:var(--violet);box-shadow:inset 0 0 0 2px var(--violet)}
 .tile.safe{background:var(--bronze);box-shadow:inset 0 0 0 2px var(--gold)}
 .tile.wait{background:var(--bronze);color:var(--amber);box-shadow:inset 0 0 0 2px var(--amber)}
 .tile.locked,.tile.noans{background:var(--amber);color:var(--amber-ink);border-color:var(--amber)}
@@ -122,7 +123,6 @@ input{font:inherit}
 @media (max-height:780px){
   .bands{--ag:6px;--abh:44px}
   .tile .nm{font-size:.75rem}
-  #tabs button{min-height:2.75rem}
 }
 
 .card{border:1px solid var(--line);border-radius:var(--r);background:var(--panel);display:flex;flex-direction:column;min-width:0}
@@ -229,10 +229,10 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 #sheet.line.ok{background:#0c3a1c;border-bottom-color:var(--green)}
 #sheet .ln{display:flex;align-items:center;width:100%;height:100%;overflow-y:auto;padding:6px var(--gr) 6px var(--gl);text-align:left;font-weight:700;font-size:.9375rem;line-height:1.35;color:var(--white);overflow-wrap:anywhere;user-select:text}
 
-#tabs{grid-area:tabs;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line);background:var(--panel);padding:0 var(--gr) 0 var(--gl)}
-#tabs button{min-height:3.25rem;font-family:var(--caps);font-weight:800;font-size:min(.8125rem,3.5vw);letter-spacing:.06em;color:var(--cream);border-top:4px solid transparent;min-width:0}
-#tabs .sel{color:var(--bg);background:var(--gold);border-top-color:var(--champagne)}
-#masterw{grid-area:master;padding:8px var(--gr) max(10px, env(safe-area-inset-bottom, 0px)) var(--gl);background:var(--panel)}
+#tabs{grid-area:tabs;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid var(--line);background:var(--panel);padding:0 var(--gr) 0 var(--gl)}
+#tabs button{height:56px;min-height:56px;font-family:var(--caps);font-weight:800;font-size:min(.8125rem,3.5vw);letter-spacing:.06em;color:var(--cream);border-bottom:4px solid transparent;min-width:0}
+#tabs .sel{color:var(--bg);background:var(--gold);border-bottom-color:var(--champagne)}
+#masterw{grid-area:master;padding:16px var(--gr) max(10px, env(safe-area-inset-bottom, 0px)) var(--gl);background:var(--panel);border-top:1px solid var(--line)}
 #master{width:100%;min-height:4.25rem;border-radius:var(--r);background:var(--red);color:var(--white);font-weight:800;font-size:1.375rem;letter-spacing:.06em;border:2px solid #ff8a80}
 #master.long{font-size:1rem;letter-spacing:.02em}
 #master:active{background:var(--red-deep)}
@@ -241,7 +241,7 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 #master.noans{background:var(--amber);border-color:var(--amber-ink);color:var(--amber-ink)}
 
 /* short screens (a small phone with its bars, or on its side): the pinned bars give height back so the ARM grid still fits and the master DISARM stays whole */
-@media (max-height:600px){.tile .nm{font-size:.6875rem}.band .bcap{font-size:.625rem}.bands{--ag:3px}#main.arm{padding-top:4px;padding-bottom:4px}#master{min-height:3.5rem}#tabs button{min-height:2.75rem}}
+@media (max-height:600px){.tile .nm{font-size:.6875rem}.band .bcap{font-size:.625rem}.bands{--ag:3px}#main.arm{padding-top:4px;padding-bottom:4px}#master{min-height:3.5rem}}
 @media (max-height:520px){.transport .btn{min-height:3.5rem}}
 
 #cfg{position:fixed;left:0;right:0;top:0;bottom:var(--sb,0px);z-index:20;background:rgba(7,6,5,.86);display:flex;align-items:flex-end;justify-content:center;
@@ -286,12 +286,12 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
     <button id="gear" data-act="gear" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
   </header>
   <div id="link" class="lost"><span id="link-t"></span><button id="alerts" data-act="alerts" hidden></button></div>
+  <nav id="tabs"></nav>
   <div id="sheet"></div>
   <div id="mainw">
     <main id="main"></main>
   </div>
   <div id="tx" hidden></div>
-  <nav id="tabs"></nav>
   <div id="masterw"><button id="master" data-act="master">DISARM ALL</button></div>
 </div>
 <div id="cfg" hidden></div>
@@ -771,10 +771,20 @@ function renderTx(){
 // ARM is an arm* action and only opens a Confirm. Every state is the engine's; with no contact every state reads UNKNOWN.
 // a Confirm is open for this key, or its ticket is on the way: the tile reads CONFIRM and is outlined
 function askingKey(key){ const p = PEND[key]; return !!((BAR && BAR.kind === "confirm" && BAR.key === key) || (p && p.state === "ticket")); }
+// a small line icon before the state word (not before a long word, which would then not fit): a flame, a beam (laser) or a cloud (haze); drawn here, decoration only
+const ICONS = {
+  flame: "M12 3c1 4 5 6 5 11a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-4-1-6 1-10z",
+  laser: "M3 12h14M13 7l5 5-5 5",
+  haze: "M6 17h11a3.5 3.5 0 0 0 .5-7 5 5 0 0 0-9.6-1A4 4 0 0 0 6 17z"
+};
+function tileIcon(key){
+  const m = /^(?:arm|dis):(flame|laser|haze):/.exec(String(key));
+  return m ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[m[1]]}"/></svg>` : "";
+}
 function tileBtn(act, data, key, name, word, cls, dis){
   const asking = askingKey(key);
   // data-slot: what this button is about, whichever way it acts now (ARM or DISARM)
-  return `<button data-act="${act}" ${data || ""} data-slot="${esc(String(key).replace(/^(arm|dis):/, ""))}" class="tile ${cls || ""}${asking ? " asking" : ""}"${dis ? " disabled" : ""}><b class="nm">${esc(midCut(name, 24))}</b>${word ? `<span class="st">${esc(word)}</span>` : ""}</button>`;
+  return `<button data-act="${act}" ${data || ""} data-slot="${esc(String(key).replace(/^(arm|dis):/, ""))}" class="tile ${/^(?:arm|dis):laser:/.test(key) ? "lz " : ""}${cls || ""}${asking ? " asking" : ""}"${dis ? " disabled" : ""}><b class="nm">${esc(midCut(name, 24))}</b>${word ? `<span class="st">${String(word).length > 6 ? "" : tileIcon(key)}${esc(word)}</span>` : ""}</button>`;
 }
 // A tile for a thing that is armed, waiting or not known disarms; one that is safe arms. pendLabel() puts SENDING,
 // PENDING or NO ANSWER in the state line while a press is out.
