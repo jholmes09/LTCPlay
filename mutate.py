@@ -14010,12 +14010,12 @@ def build():
 
  ("morning: a lock table that cannot be trusted is written over (T5, T6)",
   "ltcplay/morning.py",
-  '''        why = self.problem(cfg)
-        if why:
-            return False, (f"Nothing was locked or unlocked: {why}. The "''',
-  '''        why = self.problem(cfg)
-        if False:
-            return False, (f"Nothing was locked or unlocked: {why}. The "'''),
+  '''            why = self._problem(cfg)
+            if why:
+                return False, (f"Nothing was locked or unlocked: {why}. The "''',
+  '''            why = self._problem(cfg)
+            if False:
+                return False, (f"Nothing was locked or unlocked: {why}. The "'''),
 
  ("morning: another device's open page keeps the owner's purge selection alive (T4)",
   "ltcplay/morning.py",
@@ -27121,6 +27121,16 @@ def build():
   'ltcplay/remote.py',
   '                if pre is None:\n                    return 400, {"error": "That is not a hazer preset "\n',
   '                if False:\n                    return 400, {"error": "That is not a hazer preset "\n'),
+
+ ("lockout: the trust check does not wait for a press that is half made",
+  'ltcplay/morning.py',
+  '        with self._lock:\n            return self._problem(cfg)\n',
+  '        return self._problem(cfg)\n'),
+
+ ("lockout: a press checks the table's trust before it holds the lock",
+  'ltcplay/morning.py',
+  '        with self._lock:\n            # The trust check and the change are one step: no other press\'s\n            # half made change can be seen between them.\n            why = self._problem(cfg)\n',
+  '        why = self._problem(cfg)\n        with self._lock:\n'),
 
  ('hazer test: a show starting leaves it on',
   'ltcplay/remote.py',
