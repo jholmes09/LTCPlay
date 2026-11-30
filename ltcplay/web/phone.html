@@ -193,7 +193,7 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 .transport{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 #tx{grid-area:tx;position:relative;z-index:10;padding:8px var(--gr) 8px var(--gl);background:var(--panel);border-top:1px solid var(--line)}
 #tx[hidden]{display:none}
-#master,[data-act="hold"],[data-act="stop"]{touch-action:none}
+#master,[data-act="hold"],[data-act="stop"],#main.fit .tile{touch-action:none}
 #tx .cap.bad{display:block;text-align:center;margin-bottom:6px;color:var(--red-hi)}
 .ph{min-height:4rem}
 .transport .btn{min-height:5.25rem;font-size:1.0625rem;padding:0 4px;letter-spacing:0}
@@ -385,6 +385,8 @@ function masterConfigurable(){ return !!(ST && ST.phone) && !!ME().user && may("
 function linkAge(){ return LAST_OK == null ? mono() - LOST_SINCE : mono() - LAST_OK; }
 function linkState(){ if(LAST_OK == null) return "lost"; const a = mono() - LAST_OK; return a > 5000 ? "lost" : a > 2000 ? "slow" : "ok"; }
 const lost = () => linkState() === "lost";
+// The page is behind (no status for 2 s): a column's button reads DISARM, never ARM, until it has caught up.
+const behind = () => linkState() !== "ok";
 const ME = () => (ST && ST.me) || {};
 function may(row){ const m = ME().may; return !(m && m[row] === false); }
 const usersOut = () => !!(ME().users_active && !ME().user);
@@ -771,7 +773,8 @@ function renderTx(){
 function askingKey(key){ const p = PEND[key]; return !!((BAR && BAR.kind === "confirm" && BAR.key === key) || (p && p.state === "ticket")); }
 function tileBtn(act, data, key, name, word, cls, dis){
   const asking = askingKey(key);
-  return `<button data-act="${act}" ${data || ""} class="tile ${cls || ""}${asking ? " asking" : ""}"${dis ? " disabled" : ""}><b class="nm">${esc(midCut(name, 24))}</b>${word ? `<span class="st">${esc(word)}</span>` : ""}</button>`;
+  // data-slot: what this button is about, whichever way it acts now (ARM or DISARM)
+  return `<button data-act="${act}" ${data || ""} data-slot="${esc(String(key).replace(/^(arm|dis):/, ""))}" class="tile ${cls || ""}${asking ? " asking" : ""}"${dis ? " disabled" : ""}><b class="nm">${esc(midCut(name, 24))}</b>${word ? `<span class="st">${esc(word)}</span>` : ""}</button>`;
 }
 // A tile for a thing that is armed, waiting or not known disarms; one that is safe arms. pendLabel() puts SENDING,
 // PENDING or NO ANSWER in the state line while a press is out.
@@ -806,7 +809,7 @@ function laserTile(canArm){
 // An action button: one line, a pill. While a press is out the line says SENDING, PENDING or NO ANSWER instead.
 function actTile(act, key, name, cls, dis){
   const pl = pendLabel(key), asking = askingKey(key);
-  return `<button data-act="${act}" class="tile ab ${cls || ""}${pl === "NO ANSWER" ? " noans" : ""}${asking ? " asking" : ""}"${(pl === "PENDING" && act.indexOf("dis") !== 0 ? true : dis) ? " disabled" : ""}><b class="nm">${esc(pl || name)}</b></button>`;
+  return `<button data-act="${act}" data-slot="${esc(String(key).replace(/^(arm|dis):/, ""))}" class="tile ab ${cls || ""}${pl === "NO ANSWER" ? " noans" : ""}${asking ? " asking" : ""}"${(pl === "PENDING" && act.indexOf("dis") !== 0 ? true : dis) ? " disabled" : ""}><b class="nm">${esc(pl || name)}</b></button>`;
 }
 // one band: --tt is its rows when the action row stands alone, --tc when the actions take the free cells (a short screen)
 // one column: its caption on row 1, its tiles on the rows below, its action buttons on the two bottom rows (every column shares the row lines)
@@ -821,19 +824,19 @@ function vArm(){
     // ARM ALL: every group that is safe and not wholly locked out; DISARM is always live
     const targets = gs.filter(g => g.st === "safe" && !g.full);
     // one button at the foot of the column: ARM ALL while nothing in it is armed or could be, DISARM ALL (never disabled) otherwise
-    const anyOut = !known || lost() || !!pendLabel("arm:flame:*") || gs.some(g => g.st !== "safe" || pendLabel("arm:flame:" + g.name));
+    const anyOut = !known || behind() || !!pendLabel("arm:flame:*") || gs.some(g => g.st !== "safe" || pendLabel("arm:flame:" + g.name));
     cols.push(["FLAMES", gs.map(g => flameTile(g, canArm)), [anyOut ? actTile("dis-all", "dis:flame:*", "DISARM FLAMES", "offb", false)
       : actTile("arm-all", "arm:flame:*", "ARM FLAMES", "", !canArm || !targets.length)]]);
   }
   if(hasLasers()){
-    const ls = lasers() || [], bad = lost() || laserBad();
+    const ls = lasers() || [], bad = behind() || laserBad();
     const anyOut = bad || !!pendLabel("arm:laser:*") || ls.some(l => l.armed);
     const allLocked = ls.length > 0 && ls.every(l => l.locked);
     cols.push(["LASERS", [laserTile(canArm)], [anyOut ? actTile("dis-all-laser", "dis:laser:*", "DISARM LASERS", "offb", false)
       : actTile("arm-all-laser", "arm:laser:*", "ARM LASERS", "", !canArm || allLocked)]]);
   }
   if(hs.length){
-    const anyOut = hazUnk() || lost() || !!pendLabel("arm:haze:*") || hs.some(h => hazState(h) !== "safe" || pendLabel("arm:haze:" + h.name));
+    const anyOut = hazUnk() || behind() || !!pendLabel("arm:haze:*") || hs.some(h => hazState(h) !== "safe" || pendLabel("arm:haze:" + h.name));
     cols.push(["HAZERS", hs.map(h => hazTile(h, canArm)), [anyOut ? actTile("dis-all-haze", "dis:haze:*", "DISARM HAZE", "offb", false)
       : actTile("arm-all-haze", "arm:haze:*", "ARM HAZE", "", !canArm)]]);
   }
@@ -1109,6 +1112,8 @@ function renderMain(){
   if(tabChanged) m.scrollTop = 0; else if(m.scrollTop !== sc) m.scrollTop = sc;
   m.classList.toggle("stale", stale);
   m.classList.toggle("arm", UI.tab === "arm");
+  // ARM fits its panel: a press that drifts on a tile or a column button is still that press (no pan to give way to)
+  m.classList.toggle("fit", UI.tab === "arm" && m.scrollHeight <= m.clientHeight + 1);
   if(UI.tab === "show") renderLive();
 }
 // the parts of SHOW that move with the clock, written without touching the markup
@@ -1230,7 +1235,8 @@ const PTR = !!window.PointerEvent;
 const upAct = a => a === "hold" || a === "stop" || a === "pg-stop" || a === "run-stop" || (!!a && a.indexOf("dis") === 0);
 const PDOWN = {};        // pointer id -> the button's {a, n, id} a touch went down on
 let STOP_UP = -1e9;
-const btnKey = b => ({a:b.dataset.act || "", n:b.dataset.n || "", id:b.dataset.id || ""});
+const btnKey = b => ({a:b.dataset.act || "", n:b.dataset.n || "", id:b.dataset.id || "", s:b.dataset.slot || ""});
+const DIS_AT = {};       // slot -> when a DISARM last went from it: an ARM on that slot is not taken for 2 s after
 let TOOK = false;        // this touch's press was already taken from the touch itself: its click does nothing more
 // `down`: when this press went down (a Stop press counts only if it went down after the last one came up:
 // two contacts of one resting hand are one press).
@@ -1241,6 +1247,7 @@ function fire(a, b, down){
     STOP_UP = t;
   }
   TOOK = true;
+  if(a.indexOf("dis") === 0 && b.dataset.slot) DIS_AT[b.dataset.slot] = t;
   if(BAR && BAR.kind === "confirm") barClose();
   try{ ACT[a](b.dataset, b); }catch(err){ line("Page error", "bad"); }
 }
@@ -1275,7 +1282,12 @@ if(PTR){
     const el = document.elementFromPoint(e.clientX, e.clientY), b = el && el.closest ? el.closest("button") : null;
     if(!b || b.disabled) return;
     const k = btnKey(b);
-    if(k.a !== d.a || k.n !== d.n || k.id !== d.id) return;
+    if(k.a !== d.a || k.n !== d.n || k.id !== d.id){
+      // The button turned from DISARM to ARM under a finger held past the redraw guard: the press was a DISARM
+      // and is still sent as one (it only takes risk away); the ARM it now shows is never pressed by this touch.
+      if(d.s && k.s === d.s && d.a.indexOf("dis") === 0 && ACT[d.a]) fire(d.a, {dataset:{act:d.a, n:d.n, id:d.id, slot:d.s}}, d.t);
+      return;
+    }
     fire(d.a, b, d.t);
   }, true);
   document.addEventListener("pointercancel", e => { delete PDOWN[e.pointerId]; }, true);
@@ -1299,6 +1311,13 @@ document.addEventListener("click", e => {
     // click is then the press, once.
     // only on the button the touch went down on (a tile that turned from ARM to DISARM under the finger is not pressed)
     if(a === "master" || upAct(a)){ const k = btnKey(b); if(DOWNK && DOWNK.a === k.a && DOWNK.n === k.n && DOWNK.id === k.id) fire(a, b); return; }
+  }
+  const slot = b.dataset.slot || "";
+  if(slot){
+    // A button that can read ARM or DISARM: an ARM is taken only from a touch that went down on it as that
+    // same ARM, and never within 2 s of a DISARM from the same button (a second tap meant for the DISARM).
+    if(PTR && e.detail > 0 && !(DOWNK && DOWNK.a === a && DOWNK.s === slot)) return;
+    if(a.indexOf("arm") === 0 && mono() - (DIS_AT[slot] || -1e9) < 2000) return;
   }
   TAPN++;
   // any other tap ends a live confirm: a new tap may open its own, nothing else may replace it

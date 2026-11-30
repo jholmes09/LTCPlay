@@ -1538,6 +1538,71 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     check(g.fixed.join(",") === "" || g.fixed.join(",") === "cfg", "the only fixed layer is the settings panel, which pads its own top by the inset once: " + g.fixed.join(","));
     await A.close();
   }
+  // cold review of #332: a DISARM on a column button or a tile is never lost, and never leaves an ARM Confirm behind
+  {
+    const FB = '#main .band[data-band="FLAMES"] .tile.ab';
+    const cdp = async (page) => page.context().newCDPSession(page);
+    const touch = async (c, type, x, y) => c.send("Input.dispatchTouchEvent", {type, touchPoints: type === "touchEnd" ? [] : [{x, y, id: 1}]});
+    // a press that drifts 30 px still disarms (the ARM tab fits, so there is no pan to give way to)
+    {
+      const rig = realRig(); rig.groups[0].armed = "armed";
+      const A = await open(browser, [393, 760], rig); await tab(A.page, "arm"); await sleep(500);
+      const c = await cdp(A.page), b = await A.page.locator(FB).boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2;
+      check(await A.page.evaluate(() => document.getElementById("main").classList.contains("fit") && getComputedStyle(document.querySelector("#main .tile")).touchAction === "none"), "the ARM tab fits, so its tiles and buttons do not give a drifting press to a pan");
+      rig.posts.length = 0;
+      await touch(c, "touchStart", x, y); await sleep(60);
+      for (let i = 1; i <= 6; i++) { await touch(c, "touchMove", x, y - i * 2.5); await sleep(20); }
+      await touch(c, "touchEnd", x, y - 15); await sleep(600);
+      check(rig.posts.some((p) => p.name === "disarm-all"), "a press on DISARM FLAMES that drifts 15 px and lifts inside the button disarms: " + rig.posts.map((p) => p.name));
+      const t = await A.page.locator('#main .tile[data-n="Group 2"]').boundingBox();
+      rig.groups[1].armed = "armed"; await sleep(900); rig.posts.length = 0;
+      const tx = t.x + t.width / 2, ty = t.y + 8;
+      await touch(c, "touchStart", tx, ty); await sleep(60);
+      for (let i = 1; i <= 6; i++) { await touch(c, "touchMove", tx, ty + i * 5); await sleep(20); }
+      await touch(c, "touchEnd", tx, ty + 30); await sleep(600);
+      check(rig.posts.some((p) => p.name === "group-disarm" && p.body.group === "Group 2"), "a press on an ARMED tile that drifts 30 px down inside the tile disarms it: " + rig.posts.map((p) => p.name));
+      await A.close();
+    }
+    // two taps on DISARM: the second, landing after it turned into ARM, opens nothing
+    for (const gap of [120, 350, 900]) {
+      const rig = realRig(); rig.groups[0].armed = "armed";
+      const A = await open(browser, [393, 760], rig); await tab(A.page, "arm"); await sleep(500);
+      const b = await A.page.locator(FB).boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2;
+      rig.posts.length = 0;
+      await A.page.touchscreen.tap(x, y); await sleep(gap); await A.page.touchscreen.tap(x, y); await sleep(gap); await A.page.touchscreen.tap(x, y); await sleep(700);
+      check(rig.posts.some((p) => p.name === "disarm-all") && !(await A.page.locator('#sheet [data-act="ok"]').count()) && !rig.posts.some((p) => p.name === "arm-request"), `taps on DISARM FLAMES ${gap} ms apart disarm and never leave an ARM Confirm open: ` + rig.posts.map((p) => p.name));
+      await sleep(2200);
+      await A.page.touchscreen.tap(x, y); await sleep(1100);
+      check(await A.page.locator('#sheet [data-act="ok"]').count() === 1, "2 s later a tap on ARM FLAMES asks as usual");
+      await A.close();
+    }
+    // a DISARM press held past 3 s while the page's state goes safe: the disarm is still sent, no ARM Confirm opens
+    {
+      const rig = realRig(); rig.groups[0].armed = "armed";
+      const A = await open(browser, [393, 760], rig); await tab(A.page, "arm"); await sleep(500);
+      const c = await cdp(A.page), b = await A.page.locator(FB).boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2;
+      rig.posts.length = 0;
+      await touch(c, "touchStart", x, y); await sleep(300);
+      rig.groups[0].armed = "disarmed"; await sleep(3400);
+      const mid = await A.page.locator(FB).getAttribute("data-act");
+      await touch(c, "touchEnd", x, y); await sleep(700);
+      check(mid === "arm-all" && rig.posts.some((p) => p.name === "disarm-all") && !(await A.page.locator('#sheet [data-act="ok"]').count()) && !rig.posts.some((p) => p.name === "arm-request"), `a DISARM held 3.7 s while the button turned to ARM (${mid}) still sends the disarm and opens no Confirm: ` + rig.posts.map((p) => p.name));
+      await A.close();
+    }
+    // a page that is behind (no status for over 2 s) shows DISARM on every column, never ARM
+    {
+      const rig = realRig();
+      const A = await open(browser, [393, 760], rig); await tab(A.page, "arm"); await sleep(500);
+      const acts = () => A.page.evaluate(() => [...document.querySelectorAll("#main .tile.ab")].map((b) => b.dataset.act + (b.disabled ? "!" : "")).join(","));
+      const a0 = await acts();
+      rig.statusDead = true; await sleep(2900);
+      const a1 = await acts();
+      rig.statusDead = false; await sleep(1800);
+      const a2 = await acts();
+      check(a0 === "arm-all,arm-all-laser,arm-all-haze" && a1 === "dis-all,dis-all-laser,dis-all-haze" && a2 === a0, `behind for 2.9 s: every column button reads DISARM and is live, and ARM again once caught up: ${a0} | ${a1} | ${a2}`);
+      await A.close();
+    }
+  }
   await browser.close();
   console.log(`phone_test: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
