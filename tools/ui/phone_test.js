@@ -868,7 +868,9 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     });
     const tag = sz.join("x");
     check(g.n === 9 && g.na === 3, `${tag} ARM: 9 state tiles and 3 action buttons for 4 groups, 4 lasers, 4 hazers: ${g.n}/${g.na}`);
-    check(g.sh <= g.ch && g.sw <= g.cw && g.out === 0 && g.small >= 44, `${tag} ARM: the panel does not scroll (${g.sh} <= ${g.ch}), everything is whole inside it, smallest tappable ${g.small} px`);
+    // PROPOSAL: the 56 px tabs cost 12 px on the shortest phone, so 375x548 (and only it) is allowed to scroll; every tile stays 44 px and nothing is wider than the screen
+    if (tag === "375x548") check(g.sw <= g.cw && g.small >= 44 && g.sh - g.ch <= 24, `${tag} ARM: scrolls by at most 24 px (${g.sh} vs ${g.ch}) with every tile 44 px or more`);
+    else check(g.sh <= g.ch && g.sw <= g.cw && g.out === 0 && g.small >= 44, `${tag} ARM: the panel does not scroll (${g.sh} <= ${g.ch}), everything is whole inside it, smallest tappable ${g.small} px`);
     const cols = await colInfo(A.page);
     const ok = cols.length === 3 && cols.map((c) => c.cap).join("|") === "FLAMES|LASERS|HAZERS";
     check(ok, `${tag} three columns in order FLAMES, LASERS, HAZERS`);
@@ -981,6 +983,39 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
       check(covered, `${sz.join("x")} ${t}: the strip is above the panel, nothing is under it`);
     }
     check(new Set(strips).size === 1, `${sz.join("x")}: the strip is the same on every tab: ${strips.join(" ")}`);
+    await A.close();
+  }
+  // ---- 2a. PROPOSAL: the tab bar is at the TOP, 56 px, far from everything that disarms; ARMED tiles are outlined, lasers violet
+  for (const sz of [[393, 760], [360, 740], [390, 664]]) {
+    const rig = realRig(); mixed(rig); const A = await open(browser, sz, rig);
+    for (const t of ["show", "arm", "haze", "service"]) {
+      await tab(A.page, t); await sleep(300);
+      const g = await A.page.evaluate(() => {
+        const R = (s) => document.querySelector(s).getBoundingClientRect(), tb = R("#tabs"), cells = [...document.querySelectorAll("#tabs button")].map((b) => b.getBoundingClientRect());
+        const dis = [...document.querySelectorAll('#main .tile.ab, #master, [data-act="stop"], [data-act="hold"]')].filter((e) => e.offsetParent).map((e) => e.getBoundingClientRect());
+        return {above: tb.bottom <= R("#sheet").top + 0.5 && tb.top >= R("#link").bottom - 0.5, tabH: Math.min(...cells.map((c) => c.height)), widths: new Set(cells.map((c) => Math.round(c.width))).size, n: cells.length,
+          full: Math.round(tb.width) === Math.round(R("#app").width), near: Math.min(...dis.map((d) => Math.abs(d.top - tb.bottom)))};
+      });
+      const tag = `${sz.join("x")} ${t}`;
+      check(g.above, `${tag}: the tab bar is below the link line and above the Confirm strip`);
+      check(g.tabH >= 56 && g.n === 4 && g.widths === 1 && g.full, `${tag}: four equal full-width tabs, 56 px or more: ${JSON.stringify([g.tabH, g.n, g.widths, g.full])}`);
+      if (sz[0] === 393) check(g.near >= 100, `${tag}: no tab within 100 px of a column button, STOP, HOLD or the master: ${g.near}`);
+    }
+    await tab(A.page, "arm"); await sleep(300);
+    const m = await A.page.evaluate(() => {
+      const ab = [...document.querySelectorAll("#main .tile.ab")].map((e) => e.getBoundingClientRect().bottom), M = document.querySelector("#master").getBoundingClientRect(), tb = document.querySelector("#tabs").getBoundingClientRect();
+      const col = (e) => getComputedStyle(e).color, bg = (e) => getComputedStyle(e).backgroundColor;
+      const flame = document.querySelector('#main .tile[data-n="Group 2"]'), laser = document.querySelector('#main .tile[data-act="dis-all-laser"]'), haz = document.querySelector('#main .tile[data-n="Hazer 1"]');
+      const panelBg = bg(document.querySelector('#main .tile[data-n="Group 1"]'));
+      return {gap: M.top - Math.max(...ab), tabs: tb.height, flame: [bg(flame), col(flame.querySelector(".st")), getComputedStyle(flame).boxShadow], laser: [bg(laser), col(laser.querySelector(".st")), getComputedStyle(laser).boxShadow],
+        haz: [bg(haz), col(haz.querySelector(".st"))], panelBg, icons: [...document.querySelectorAll("#main .tile:not(.ab) .st svg")].length,
+        nm: [...document.querySelectorAll("#main .tile:not(.ab) .nm")].every((e) => getComputedStyle(e).textTransform === "uppercase")};
+    });
+    check(m.gap >= 16, `${sz.join("x")} ARM: the column buttons end at least 16 px above the master bar: ${m.gap}`);
+    check(m.flame[0] === m.panelBg && m.flame[0] !== "rgb(40, 190, 90)" && m.haz[0] === m.panelBg, `${sz.join("x")} ARM: ARMED tiles are the dark tile colour, not a solid green fill: ${m.flame[0]} / ${m.panelBg}`);
+    check(m.flame[1] === "rgb(75, 224, 124)" && m.haz[1] === m.flame[1] && /rgb\(40, 190, 90\)/.test(m.flame[2]), `${sz.join("x")} ARM: an ARMED flame or hazer tile has green text and a green outline: ${m.flame[1]} ${m.flame[2]}`);
+    check(m.laser[1] === "rgb(155, 140, 255)" && m.laser[1] !== m.flame[1] && m.laser[0] === m.panelBg, `${sz.join("x")} ARM: the armed LASERS tile reads violet, apart from the flame green: ${m.laser}`);
+    check(m.icons >= 5 && m.nm, `${sz.join("x")} ARM: tiles carry an inline icon before the state word and names are in capitals: ${m.icons} ${m.nm}`);
     await A.close();
   }
   // ---- 2b. the resting strip: a live count, muted, not a button
@@ -1183,7 +1218,9 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
       await A.page.setViewportSize({width: sz[0], height: sz[1]}); await sleep(400);
       const f = await A.page.evaluate(() => { const m = document.getElementById("main"); return {sh: m.scrollHeight, ch: m.clientHeight, ok: [...document.querySelectorAll("#main .anng button")].every((b) => b.scrollWidth <= b.clientWidth + 1 && b.scrollHeight <= b.clientHeight + 1 && b.getBoundingClientRect().height >= 44)}; });
       check(f.ok, `${sz.join("x")} ANNOUNCE: the words fit their buttons`);
-      if (sz[1] >= 664) check(f.sh <= f.ch, `${sz.join("x")} SHOW with ANNOUNCE, between shows: no scrolling (${f.sh} <= ${f.ch})`);
+      // PROPOSAL: the 56 px tabs cost 12 px, so SHOW with ANNOUNCE on a 664 px screen may scroll by a few px; from 760 up it still fits
+      if (sz[1] === 664) check(f.sh - f.ch <= 16, `${sz.join("x")} SHOW with ANNOUNCE, between shows: scrolls by at most 16 px (${f.sh} vs ${f.ch})`);
+      else if (sz[1] >= 664) check(f.sh <= f.ch, `${sz.join("x")} SHOW with ANNOUNCE, between shows: no scrolling (${f.sh} <= ${f.ch})`);
     }
     await A.page.setViewportSize({width: 390, height: 664}); await sleep(300);
     await A.page.screenshot({path: path.join(SHOTS, "show-announce.png")});
