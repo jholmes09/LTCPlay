@@ -743,6 +743,12 @@ button.fb-pad.na{opacity:.45}
 #sh-body li{margin:6px 0}
 #sh-body .full{white-space:pre-wrap;color:var(--cream)}
 #sh-body .dim{color:var(--muted)}
+#nt-text{font:inherit;width:100%;min-height:92px;padding:10px 12px;border-radius:10px;border:2px solid var(--line);background:#0e0b08;color:var(--cream);resize:vertical;-webkit-user-select:text;user-select:text}
+.ntrow{display:flex;align-items:center;gap:var(--gap);margin:8px 0}
+#nt-list{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.nt-item{border-top:1px solid var(--line);padding-top:6px;min-width:0}
+.nt-h{color:var(--muted);font-size:.9em}
+.nt-x{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--cream)}
 .op b{display:block}
 .op p{margin:0}
 .op .gap{margin-top:.8em}
@@ -907,6 +913,8 @@ input.f{font:inherit;min-height:56px;width:100%;padding:0 12px;border-radius:10p
    desktop window, an iPad and the rack screen never match. Nothing moves
    in the page: the same elements, drawn tighter. */
 @media (max-width:500px) and (pointer:coarse){
+  /* A phone has its own page (/phone) with its own Notes: the footer here keeps its phone height. */
+  #notes-open{display:none}
   /* The header on one row: each tab and button an icon over its word.
      No word is ever cut: a Systems chip too long for the row (a fault)
      takes a second row instead. */
@@ -1769,6 +1777,7 @@ input.f{font:inherit;min-height:56px;width:100%;padding:0 12px;border-radius:10p
     </div>
     <div class="frow">
       <button class="b" id="wx"><svg class="i"><use href="#i-wind"/></svg><span id="wx-t">Wind: waiting</span></button>
+      <button class="b" id="notes-open"><svg class="i"><use href="#i-list"/></svg><span>Notes</span></button>
       <div id="msg"><span id="msg-t"></span><button class="b blue" id="msg-more" hidden><svg class="i"><use href="#i-info"/></svg>Details</button></div>
     </div>
   </div>
@@ -8448,6 +8457,91 @@ $("help").addEventListener("click", async () => {
   if(v === "flames") qOpen("flames");
   if(v === "info") openInfo();
 });
+// ---- Notes (Jeff, 2026-11-29): somewhere to write down an issue or a comment.
+// The engine stamps the time, the person and the screen and keeps the line;
+// a note is only ever added, never changed or removed from here. The sheet's
+// DOM is built once, so what is being typed is never lost to a redraw; only
+// the list is redrawn, and only when it changed. Text goes in by textContent.
+let NT_OPEN = false, NT_LIST = null, NT_MAX = 500, NT_BUSY = false, NT_ERR = "", NT_DRAFT = "";
+const NT_MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+function ntTime(at){
+  const d = new Date(Number(at));
+  if(!isFinite(d.getTime())) return "";
+  const h = d.getHours(), m = d.getMinutes();
+  return NT_MON[d.getMonth()] + " " + d.getDate() + " " + (h % 12 || 12) + ":" + (m < 10 ? "0" : "") + m + " " + (h < 12 ? "AM" : "PM");
+}
+function ntBtn(){
+  const t = $("nt-text"), b = $("nt-save");
+  if(!t || !b) return;
+  const may = mayRow(ST, "checklist");
+  b.disabled = NT_BUSY || !may || !t.value.trim();
+  setText($("nt-why"), may ? "" : signWhy(ST, "checklist"));
+}
+function ntDraw(){
+  const box = $("nt-list");
+  if(!box) return;
+  setText($("nt-err"), NT_ERR);
+  const key = NT_LIST === null ? "none" : JSON.stringify(NT_LIST);
+  if(box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.textContent = "";
+  if(NT_LIST === null || !NT_LIST.length){
+    const d = document.createElement("div"); d.className = "dim";
+    d.textContent = NT_LIST === null ? "Loading" : "No notes yet.";
+    box.appendChild(d); return;
+  }
+  NT_LIST.forEach(n => {
+    const it = document.createElement("div"); it.className = "nt-item";
+    const h = document.createElement("div"); h.className = "nt-h";
+    h.textContent = [ntTime(n.at), n.who, n.screen].filter(x => x).join(", ");
+    const x = document.createElement("div"); x.className = "nt-x";
+    x.textContent = String(n.text == null ? "" : n.text);
+    it.appendChild(h); it.appendChild(x); box.appendChild(it);
+  });
+}
+async function ntLoad(){
+  if(!NT_OPEN) return;
+  try{
+    const j = await getJSON("/api/remote/notes", 3000);
+    NT_LIST = Array.isArray(j.notes) ? j.notes : [];
+    NT_MAX = Number(j.max_chars) || NT_MAX;
+    NT_ERR = j.error ? String(j.error) : (j.unreadable ? j.unreadable + " saved lines could not be read." : "");
+    const t = $("nt-text"); if(t) t.maxLength = NT_MAX;
+  }catch(e){ NT_ERR = "No answer from the show PC. The list may be out of date."; }
+  ntDraw();
+}
+async function ntSave(){
+  const t = $("nt-text"), text = t ? t.value.trim() : "";
+  if(!text || NT_BUSY) return;
+  NT_BUSY = true; ntBtn(); setText($("nt-msg"), "");
+  try{
+    const j = await post("/api/remote/note-add", actor({text}));
+    const t2 = $("nt-text");
+    if(t2 && t2.value.trim() === text){ t2.value = ""; NT_DRAFT = ""; }
+    say(j.text || "Note saved.", "", "ok");
+    setText($("nt-msg"), j.text || "Note saved.");
+  }catch(e){
+    const why = e && e.status ? e.message : "No answer from the show PC. The note was not saved.";
+    say(short8(why, "Not saved."), why, "bad");
+    setText($("nt-msg"), why);
+  }
+  NT_BUSY = false; ntBtn(); ntLoad();
+}
+function openNotes(){
+  NT_OPEN = true;
+  sheet("Notes", `<div id="nt-sheet"><textarea id="nt-text" rows="3" maxlength="${NT_MAX}" aria-label="Note" placeholder="Write an issue or a comment"></textarea>` +
+    `<div class="ntrow"><button class="b green" id="nt-save">Save note</button><span class="dim" id="nt-why"></span></div>` +
+    `<div class="dim" id="nt-msg"></div><div class="dim" id="nt-err"></div><div id="nt-list"></div></div>`,
+    [{label: "Done", value: null}]).then(() => { NT_OPEN = false; });
+  const t = $("nt-text");
+  t.value = NT_DRAFT;
+  t.addEventListener("input", () => { NT_DRAFT = t.value; ntBtn(); });
+  $("nt-save").addEventListener("click", ntSave);
+  ntBtn(); ntDraw(); ntLoad();
+}
+$("notes-open").addEventListener("click", openNotes);
+setInterval(() => { if(NT_OPEN) ntLoad(); }, 10000);
+setInterval(() => { if(NT_OPEN) ntBtn(); }, 1000);
 async function quickCard(){
   const v = await sheet("Quick card", '<div class="qc">' + $("qcard").innerHTML.replace(/<h2>[^<]*<\/h2>/, "") + "</div>", [{label:"Close", value:null}, {label:"Print", value:"print", cls:"blue", icon:"print"}]);
   if(v === "print") window.print();

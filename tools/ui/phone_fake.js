@@ -33,7 +33,7 @@ function makeRig(o) {
     showControl: true, state: "STANDBY", length: 460, showStartedAt: 0,
     preroll: {state: "idle", window_s: 10, items: []}, prerollAt: 0, showCheck: null,
     statusDead: false, statusDelayMs: 0, morningDelayMs: 0, delay: {}, html: false, purge: null, refuse: {}, armDelay: 700, armOutcome: "armed", ignore: new Set(),
-    posts: [], tickets: {}, nextIn: 754, stopHeld: false, held: false,
+    posts: [], notes: [], tickets: {}, nextIn: 754, stopHeld: false, held: false,
   };
   return rig;
 }
@@ -106,6 +106,7 @@ function start(rig, port) {
         return rig.statusDelayMs ? setTimeout(go, rig.statusDelayMs) : go();
       }
       if (p === "/api/remote/morning") return rig.morningDelayMs ? setTimeout(() => send(200, morningOf(rig)), rig.morningDelayMs) : send(200, morningOf(rig));
+      if (p === "/api/remote/notes") return send(200, {notes: rig.notes.slice(0, 100), unreadable: 0, error: "", max_chars: 500, served_at: Date.now()});
       if (p === "/api/remote/users") return send(200, {active: rig.users, names: ["Jeff", "Sam"], me: {}, local: false});
       return send(200, {});
     }
@@ -162,6 +163,8 @@ function start(rig, port) {
         case "alert": rig.alerts = rig.alerts.filter((a) => a.id !== b.id); return ok();
         case "preroll-continue": if (b.phase === "done") { rig.preroll = {state: "passed", items: [], continued: {by: "Jeff", off: ["VIDEO"]}}; rig.showCheck = null; rig.state = "SHOW"; rig.showStartedAt = Date.now(); } return ok({holding: true, hold_s: 1.0});
         case "signin": if (b.password === "goodpass") { rig.user = b.name; return ok(); } return send(401, {error: "That name and password do not match."});
+        case "note-add": { const t = String(b.text || "").trim(); if (!t) return send(400, {error: "Write a note first."}); if (t.length > 500) return send(400, {error: "That note is too long."});
+          const note = {at: Date.now(), who: rig.user || "Jeff", screen: "iPad", text: t}; rig.notes.unshift(note); return ok({note, text: "Note saved."}); }
         case "signout": rig.user = null; return ok();
         default: return ok();
       }

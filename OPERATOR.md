@@ -3047,6 +3047,20 @@ version of this program that removes it. What there is:
 
 Read the honest risk list at the end of README.md before a season.
 
+## Notes: write down an issue or a comment
+
+The rack screen's footer has a Notes button, and the phone's SERVICE tab
+has a NOTES section at the bottom. Type the note and tap Save note (rack
+screen) or ADD (phone); it is listed under the field, newest first. The
+show PC stamps each note with the time, the person signed in and the
+screen it came from, so the list reads "Nov 29 7:42 PM, Dallen, Rack
+screen". Notes are kept in ltcplay_notes.jsonl in the settings folder.
+They are only ever added: no screen can edit or remove one. Writing a
+note needs the checklist permission; anyone can read them. A note that
+did not save stays in the field, with the reason under it, so nothing
+typed is lost. A phone's screen is too small for the footer button, so
+phones use the SERVICE tab.
+
 ## The rack screen's header: mode, version, getting started
 
 The MODE pill in the header says which mode the engine is in, on every

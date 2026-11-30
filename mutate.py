@@ -27077,6 +27077,10 @@ def build():
   '                live_check=httpd.remote.morning_test_refusal,\n',
   '                live_check=httpd.remote.morning_live_refusal,\n'),
 
+ ("notes: a torn last line swallows the next note",
+  'ltcplay/notes.py',
+  '                        if fh.read(1) != b"\\n":\n                            lead = "\\n"\n',
+  '                        if False:\n                            lead = "\\n"\n'),
  ("hazer presets: a preset the engine does not have sets the page's own numbers",
   'ltcplay/remote.py',
   '                if pre is None:\n                    return 400, {"error": "That is not a hazer preset "\n',

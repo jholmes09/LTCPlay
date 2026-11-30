@@ -265,6 +265,9 @@ REMOTE_ROUTES = {
     # press; Stop ends only the announcement's audio, so it only takes
     # something away and is never restricted.
     "announce-stop": "safety", "announce-play": "show",
+    # Operator notes (notes.py; Jeff, 2026-11-29): writing one is the
+    # checklist row (operators and admins; never signed out).
+    "note-add": "checklist",
     "start-now": "show", "resume": "show",
     # Start at a cue (play_from.py part 2, Jeff 2026-10-31): Start now from
     # a saved cue; operators may, as for Start now.

@@ -482,6 +482,12 @@ SHOWS_POST_ROUTES = ("fuel-shows",)
 POST_ROUTES = POST_ROUTES + SHOWS_POST_ROUTES + HAZE_FLUID_POST_ROUTES
 # End of night (Jeff, 2026-11-14), above with CONTROL_ROUTES.
 POST_ROUTES = POST_ROUTES + END_OF_NIGHT_ROUTES
+# Operator notes (notes.py; Jeff, 2026-11-29): GET the newest, POST one
+# more. From any screen; adding one is the checklist row (users.py).
+NOTES_GET_ROUTES = ("notes",)
+NOTES_POST_ROUTES = ("note-add",)
+GET_ROUTES = GET_ROUTES + NOTES_GET_ROUTES
+POST_ROUTES = POST_ROUTES + NOTES_POST_ROUTES
 # The Booth speaker card (boothcard.py, Jeff 2026-11-19): GET the card,
 # POST {"action": "save"} or {"action": "test"}. The show PC only
 # (LOCAL_ONLY below), the Settings row (users.py).
@@ -2831,6 +2837,10 @@ class Remote:
             return cleaning_mod.route_get(self.cleaning, ctx, self.wall)
         if name in PLAY_FROM_GET_ROUTES:
             return self.play_from_get(query, ctx)
+        if name in NOTES_GET_ROUTES:
+            v = self._notes().view()
+            v["served_at"] = int(self.wall() * 1000)
+            return 200, v
         if name in FIREBALL_TIMELINE_GET_ROUTES:
             return self.fireball_timeline_get(query)
         if name in FIREBALL_PRACTICE_GET_ROUTES:
@@ -2968,6 +2978,8 @@ class Remote:
                                              ctx),) + ({},)
         if name in ANNOUNCE_ROUTES:
             return (*self.announce_post(name, body, ctx),) + ({},)
+        if name in NOTES_POST_ROUTES:
+            return (*self.note_add(body, ctx),) + ({},)
         if name in HAZER_POST_ROUTES:
             return (*self.hazer_post(name, body, ctx),) + ({},)
         if name in PLAY_FROM_POST_ROUTES:
@@ -7798,6 +7810,34 @@ class Remote:
         return 200, {"ok": True, "text": text}
 
     # -- the hazer test (hazertest.py) ----------------------------------------
+    # -- operator notes (notes.py) --------------------------------------------
+    def _notes(self):
+        n = getattr(self, "_notes_store", None)
+        if n is None:
+            from . import notes as notes_mod
+            n = self._notes_store = notes_mod.Notes(self.folder, self.wall)
+        return n
+
+    def note_add(self, body, ctx):
+        """POST note-add {"text"}: one note more, stamped with the engine's
+        time, the signed-in person and the screen; journaled. Never edits
+        or removes one. Nothing else changes."""
+        who, screen, _surface = self._actor(ctx, body)
+        try:
+            note = self._notes().add((body or {}).get("text"), who, screen)
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        except OSError as e:
+            return 500, {"error": f"The note could not be saved ({e}). "
+                                  f"Nothing was saved."}
+        try:
+            self._journal(who or screen, screen, "note", "saved",
+                          f"Note from {who or screen} on the {screen}: "
+                          f"{note['text']}")
+        except Exception:                        # noqa: BLE001
+            pass
+        return 200, {"ok": True, "note": note, "text": "Note saved."}
+
     def hazer_test_cut(self, reason, who="", screen=""):
         """Stop or Abort: the hazer test OFF at the flame link now, the
         journal and audit lines on a thread of their own. Never raises,
