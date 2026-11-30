@@ -80717,6 +80717,83 @@ def test_morning_config_layout_and_lockout_file():
         lk3 = MO.Lockout(os.path.join(d, MO.LOCKOUT_FILE))
         check(lk3.load_error and not lk3.machines,
               f"a broken file is said, not guessed: {lk3.load_error}")
+        # Many presses at once (Jeff's bench, 2026-11-30: Lockout on all
+        # flames from a phone is one press a machine, sent together, and
+        # most were refused as "the config changed under a lock"). A look
+        # at the table's trust never sees another press half made: while
+        # one press is between its table change and its file write, the
+        # next one waits, then is taken.
+        import threading as _th
+        os.remove(os.path.join(d, MO.LOCKOUT_FILE))
+        lk4 = MO.Lockout(os.path.join(d, MO.LOCKOUT_FILE))
+        ids = sorted(c.by_id)
+        real_save, in_save, go_on = lk4.save, _th.Event(), _th.Event()
+
+        def slow_save(cfg_):
+            in_save.set()
+            go_on.wait(5)
+            return real_save(cfg_)
+        lk4.save = slow_save
+        got = {}
+        t1 = _th.Thread(target=lambda: got.__setitem__(
+            "a", lk4.set(c, "machine", ids[0], True, "A", "Phone")))
+        t1.start()
+        check(in_save.wait(5), "setup: the first press is writing the file")
+        seen = []
+        t2 = _th.Thread(target=lambda: seen.append(lk4.problem(c)))
+        t3 = _th.Thread(target=lambda: got.__setitem__(
+            "b", lk4.set(c, "machine", ids[1], True, "B", "Phone")))
+        t2.start()
+        t3.start()
+        t2.join(0.4)
+        check(seen == [] and "b" not in got,
+              f"while one press is half made, a look at the table and the "
+              f"next press both wait: {seen} {got}")
+        lk4.save = real_save
+        go_on.set()
+        for t_ in (t1, t2, t3):
+            t_.join(5)
+        check(seen == [""] and got.get("a", (False,))[0] and
+              got.get("b", (False,))[0] and
+              set(lk4.machines) == {ids[0], ids[1]} and lk4.problem(c) == "",
+              f"then both are taken and the table is trusted: {seen} {got}")
+        # The same with the file there: a third press held in its write
+        # (the table one ahead of the file), a fourth sent meanwhile.
+        in_save.clear()
+        go_on.clear()
+        lk4.save = slow_save
+        t5 = _th.Thread(target=lambda: got.__setitem__(
+            "c", lk4.set(c, "machine", ids[2], True, "A", "Phone")))
+        t5.start()
+        check(in_save.wait(5), "setup: the third press is writing the file")
+        t6 = _th.Thread(target=lambda: got.__setitem__(
+            "d", lk4.set(c, "machine", ids[3], True, "B", "Phone")))
+        t6.start()
+        t6.join(0.4)
+        check("d" not in got, f"the fourth press waits for it: {got.get('d')}")
+        lk4.save = real_save
+        go_on.set()
+        t5.join(5)
+        t6.join(5)
+        check(got.get("c", (False,))[0] and got.get("d", (False, ""))[0],
+              f"and is taken, never refused as a config that changed under "
+              f"a lock: {got.get('d')}")
+        res = []
+        ths = [_th.Thread(target=lambda i=i: res.append(
+            lk4.set(c, "machine", i, True, "A", "Phone"))) for i in ids]
+        for t_ in ths:
+            t_.start()
+        for t_ in ths:
+            t_.join(10)
+        check(len(res) == len(ids) and all(r[0] for r in res) and
+              set(lk4.machines) == set(ids) and lk4.problem(c) == "",
+              f"every machine locked by presses sent together, none "
+              f"refused: {[r[1][:60] for r in res if not r[0]]}")
+        doc = _j.load(open(os.path.join(d, MO.LOCKOUT_FILE),
+                           encoding="utf-8"))
+        check(sorted(doc["machines"]) == ids and
+              doc["flame_channels"] == sorted(lk4.channels(c)),
+              "and the file flamesafe reads holds every one of them")
     finally:
         shutil.rmtree(d, ignore_errors=True)
     check(LT.FORBIDDEN_ADDRESSES == frozenset(("/beyond/general/BlackOut",
