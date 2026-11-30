@@ -297,7 +297,7 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     check(cs[0].sel.length === 0 && cs[0].fn === "MIX", "ALL reads no preset and MIX for FAN after one hazer stepped: " + JSON.stringify(cs[0]));
     check(!(await barOn(A.page)), "a step opens no Confirm");
     rig.posts.length = 0;
-    await A.page.tap(sbtn(0, "haze", 10)); await sleep(500);
+    await A.page.tap(sbtn(0, "haze", 10), {force: true}); await sleep(500);
     check((await A.page.locator(sbtn(0, "haze", 10)).isDisabled()) && !rig.posts.some((p) => p.name === "hazer-level"), "HAZE plus at 100 is disabled and posts nothing");
     await A.page.tap(sbtn(0, "haze", -10)); await sleep(900);
     check(lastLv().body.haze === 90 && rig.hazers[0].haze === 90, "HAZE minus from 100 posts 90: " + JSON.stringify(lastLv().body));
