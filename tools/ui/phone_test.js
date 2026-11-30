@@ -787,7 +787,7 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     // P0-1: the Confirm is in the strip above the panel: CANCEL a third, CONFIRM two thirds, and nothing is under it
     await A.page.tap('[data-act="arm"] >> nth=0'); await sleep(900);
     const ok = await A.page.locator('#sheet [data-act="ok"]').boundingBox(), no = await A.page.locator('#sheet [data-act="no"]').boundingBox();
-    check(no.x < ok.x && Math.abs(ok.width / no.width - 2) < 0.2 && ok.height >= 56 && no.height >= 56, "CANCEL on the left a third, CONFIRM on the right two thirds, both 56 px or taller: " + JSON.stringify([no, ok]));
+    check(no.x < ok.x && Math.abs(ok.width / no.width - 2) < 0.2 && ok.height >= 48 && no.height >= 48, "CANCEL on the left a third, CONFIRM on the right two thirds, both 48 px or taller: " + JSON.stringify([no, ok]));
     rig.posts.length = 0;
     await A.page.touchscreen.tap(60, 20); await sleep(300);
     await tab(A.page, "show"); await sleep(300);
@@ -1001,7 +1001,7 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
       const tag = `${sz.join("x")} ${t}`;
       check(g.above, `${tag}: DISARM ALL is under the link line and above the Confirm strip; the tab bar is at the very bottom, under the panel`);
       check(g.lift >= 16, `${tag}: the tabs start 16 px or more below the lowest thing in the panel or the transport row: ${g.lift}`);
-      check(g.tabH >= 56 && g.n === 4 && g.widths === 1 && g.full, `${tag}: four equal full-width tabs, 56 px or more: ${JSON.stringify([g.tabH, g.n, g.widths, g.full])}`);
+      check(g.tabH >= 68 && g.n === 4 && g.widths === 1 && g.full, `${tag}: four equal full-width tabs, 68 px or more: ${JSON.stringify([g.tabH, g.n, g.widths, g.full])}`);
       if (sz[0] === 393) check(g.far >= 300, `${tag}: the tabs are 300 px or more from DISARM ALL: ${g.far}`);
     }
     await tab(A.page, "arm"); await sleep(300);
@@ -1069,8 +1069,8 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     await A.page.evaluate(() => { window.barFits = window.__fits; render(); });
     for (const [lab, rs, want] of [["WAIT", wait, "WAIT"], ["CONFIRM", ready, "CONFIRM"], ["NO ROOM", noroom, "NO ROOM"]]) {
       const ok = rs.find((x) => x.txt === want), no = rs.find((x) => x.txt === "CANCEL");
-      check(ok && ok.inside && ok.one && ok.noclip && ok.h >= 56, `${w}@${scale}: ${lab} is whole inside its button on one line: ${JSON.stringify(ok)}`);
-      check(no && no.inside && no.one && no.noclip && no.h >= 56, `${w}@${scale}: CANCEL (beside ${lab}) is whole inside its button on one line: ${JSON.stringify(no)}`);
+      check(ok && ok.inside && ok.one && ok.noclip && ok.h >= 48, `${w}@${scale}: ${lab} is whole inside its button on one line: ${JSON.stringify(ok)}`);
+      check(no && no.inside && no.one && no.noclip && no.h >= 48, `${w}@${scale}: CANCEL (beside ${lab}) is whole inside its button on one line: ${JSON.stringify(no)}`);
     }
     check((await A.page.locator('#sheet [data-act="ok"]').textContent()) === "CONFIRM", `${w}@${scale}: CONFIRM is back after the NO ROOM test`);
     await A.page.screenshot({path: path.join(SHOTS, `confirm-${w}-${scale}.png`)});

@@ -216,10 +216,10 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 /* the Confirm strip: one fixed place directly above the panel, on every tab, the same height with a Confirm or a line
    showing or not, so nothing on the page sits under it and nothing moves when it opens. A Confirm in it: the action's
    words on one line, then CANCEL in the left third and CONFIRM in the right two thirds. */
-#sheet{grid-area:bar;position:relative;z-index:8;height:calc(4.75rem + 10px);overflow:hidden;padding:0 var(--gr) 0 var(--gl);background:var(--bg);border-bottom:2px solid var(--line)}
-#sheet.cf{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);grid-template-rows:1.25rem 3.5rem;gap:2px 8px;align-content:center;background:var(--panel2);border-bottom-color:var(--gold)}
-#sheet .what{grid-column:1/-1;font-weight:800;font-size:1rem;line-height:1.25rem;color:var(--champagne);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-#sheet .btn{min-height:3.5rem;height:3.5rem;font-size:min(1.25rem,5vw);letter-spacing:.02em;padding:0 4px;white-space:nowrap;overflow-wrap:normal;min-width:0}
+#sheet{grid-area:bar;position:relative;z-index:8;height:calc(4.125rem + 8px);overflow:hidden;padding:0 var(--gr) 0 var(--gl);background:var(--bg);border-bottom:2px solid var(--line)}
+#sheet.cf{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);grid-template-rows:1.125rem 3rem;gap:2px 8px;align-content:center;background:var(--panel2);border-bottom-color:var(--gold)}
+#sheet .what{grid-column:1/-1;font-weight:800;font-size:.9375rem;line-height:1.125rem;color:var(--champagne);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#sheet .btn{min-height:3rem;height:3rem;font-size:min(1.25rem,5vw);letter-spacing:.02em;padding:0 4px;white-space:nowrap;overflow-wrap:normal;min-width:0}
 #sheet .x{grid-column:1;grid-row:2}
 #sheet [data-act="ok"]{grid-column:2;grid-row:2}
 #sheet.rest{display:flex;align-items:center;justify-content:center;background:var(--panel);border-bottom-color:var(--line);color:var(--muted);font-weight:700;font-size:min(.8125rem,3.4vw);letter-spacing:.04em;white-space:pre;overflow:hidden;pointer-events:none;user-select:none;-webkit-user-select:none}
@@ -230,7 +230,7 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 #sheet .ln{display:flex;align-items:center;width:100%;height:100%;overflow-y:auto;padding:6px var(--gr) 6px var(--gl);text-align:left;font-weight:700;font-size:.9375rem;line-height:1.35;color:var(--white);overflow-wrap:anywhere;user-select:text}
 
 #tabs{grid-area:tabs;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line);background:var(--panel);padding:16px var(--gr) max(2px, env(safe-area-inset-bottom, 0px)) var(--gl)}
-#tabs button{height:56px;min-height:56px;font-family:var(--caps);font-weight:800;font-size:min(.8125rem,3.5vw);letter-spacing:.06em;color:var(--cream);border-bottom:4px solid transparent;min-width:0}
+#tabs button{height:68px;min-height:68px;font-family:var(--caps);font-weight:800;font-size:min(1rem,4.2vw);letter-spacing:.06em;color:var(--cream);border-bottom:4px solid transparent;min-width:0}
 #tabs .sel{color:var(--bg);background:var(--gold);border-bottom-color:var(--champagne)}
 #masterw{grid-area:master;padding:4px var(--gr) 4px var(--gl);background:var(--panel);border-bottom:1px solid var(--line)}
 #master{width:100%;min-height:4.25rem;border-radius:var(--r);background:var(--red);color:var(--white);font-weight:800;font-size:1.375rem;letter-spacing:.06em;border:2px solid #ff8a80}
