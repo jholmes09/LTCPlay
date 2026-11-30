@@ -116004,6 +116004,7 @@ _UI2_ROUTES = {
     "/api/remote/my-password": None,
     "/api/remote/network": "settings",
     "/api/remote/note-add": "checklist",
+    "/api/remote/notes": None,
     # Remote access over Tailscale: the SuperUser's card (its own gate,
     # users.may_manage_tailscale), never the role matrix's.
     "/api/remote/tailscale": None,
