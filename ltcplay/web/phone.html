@@ -1061,7 +1061,10 @@ function pgBtn(ids, k, lk){
   if(purgeLive()) return B(at, "btn", "PURGE", true);
   if(pl) return B(at, "btn" + (pl === "NO ANSWER" ? " amber" : ""), pl, pl === "PENDING");
   if(!flamesKnown()) return B(at, "btn", "UNKNOWN", true);
-  if(lk) return B(at, "btn", "LOCKED", true);
+  if(lk){        // every machine of the row is locked out: the same tap, then Confirm, as LOCKOUT's own LOCKED
+    const ul = pendLabel(PGK[k].ukey);
+    return B(at, "btn amber" + (BAR && BAR.kind === "confirm" && BAR.key === PGK[k].ukey ? " asking" : ""), ul || "LOCKED", ul === "PENDING" || lost() || !may("unlock"));
+  }
   return B(at, "btn", "PURGE", lost() || !may("arm") || !ids.length);
 }
 function vPurge(){
@@ -1080,21 +1083,29 @@ function vPurge(){
     any = true;
     const ln = lockedNames();
     const ok = "p:" + g.name, o = !!UI.open[ok], one = ms.length < 2, gk = "g:" + g.name;
-    PGK[gk] = {ids:ms.filter(m => !ln.has(m.name)).map(m => m.id), label:g.name};
+    const gl = ms.every(m => ln.has(m.name));
+    PGK[gk] = {ids:ms.filter(m => !ln.has(m.name)).map(m => m.id), label:g.name, lk:gl ? ms : null, ukey:one ? "lock:m:" + ms[0].id : "lock:" + g.name};
     h += `<section class="card ${o ? "open" : ""}"><div class="row">` +
       (one ? `<span class="nm">${esc(g.name)}</span>` :
         `<button class="hd in" data-act="open" data-n="${esc(ok)}" aria-expanded="${o}"><span class="nm">${esc(g.name)}</span>${chev}</button>`) +
-      pgBtn(PGK[gk].ids, gk, one && ln.has(ms[0].name)) + `</div>` +
+      pgBtn(PGK[gk].ids, gk, gl) + `</div>` +
       (o && !one ? `<div class="units">` + ms.map(m => {
-        const mk2 = "m:" + m.id, lkd = ln.has(m.name); PGK[mk2] = {ids:lkd ? [] : [m.id], label:m.name};
+        const mk2 = "m:" + m.id, lkd = ln.has(m.name); PGK[mk2] = {ids:lkd ? [] : [m.id], label:m.name, lk:lkd ? [m] : null, ukey:"lock:m:" + m.id};
         return `<div class="row"><span class="nm">${esc(m.name)}</span>${pgBtn(PGK[mk2].ids, mk2, lkd)}</div>`;
       }).join("") + `</div>` : "") + `</section>`;
   });
   if(!any) h += `<div class="none">NONE</div>`;
   return h;
 }
+// A row that reads LOCKED: its tap asks to unlock (bench, 2026-12-01), and only what is still locked out.
+function purgeUnlock(t){
+  const ln = lockedNames(), ms = t.lk.filter(m => ln.has(m.name));
+  if(!ms.length || purgeLive()) return;
+  if(ms.length === 1) lockMachine(ms[0].id, ms[0].name); else unlockAsk(ms, t.label, t.ukey);
+}
 async function doPurge(k){
   const t = PGK[k], key = "pg:" + k; if(!t || PEND[key] || purgeLive()) return;
+  if(t.lk){ purgeUnlock(t); return; }
   const ids = t.ids.slice(), label = t.label, secs = purgeSecs(), sent = mono(), stamp = stampNow();
   PEND[key] = {state:"pending", at:mono()}; render();
   const r = await post("purge-request", {machines:ids, seconds:secs, seen:seenNow()});
@@ -1572,6 +1583,17 @@ function lockMachine(id, name){
     track(key, st => new Set(((st.morning || {}).locked_machines) || []).has(name)); maybeMorning(true);
   });
 }
+// Unlock these machines: tap, then Confirm; one at a time, stopped at the first refusal.
+function unlockAsk(ms, label, key){
+  ask("UNLOCK " + label.toUpperCase(), "amber", 300, 8000, async () => {
+    PEND[key] = {state:"pending", at:mono()}; render();
+    let err = null;
+    for(const m of ms){ const r = await post("lock", {kind:"machine", id:m.id, on:false, confirmed:true}); if(r.net){ err = "NO ANSWER"; break; } if(!r.ok){ err = words(r); break; } }
+    if(err){ delete PEND[key]; line(err, "bad"); maybeMorning(true); return; }
+    const nm = new Set(ms.map(m => m.name));
+    track(key, st => !((st.morning || {}).locked_machines || []).some(x => nm.has(x))); maybeMorning(true);
+  }, () => {}, key);
+}
 function lockGroup(names, all){
   const ms = [];
   for(const n of names){ const l = machinesOf(n); if(!l) return; ms.push(...l); }
@@ -1579,16 +1601,7 @@ function lockGroup(names, all){
   const ln = lockedNames();
   const key = all ? "lock:*" : "lock:" + names[0];
   const allLocked = ms.every(m => ln.has(m.name));
-  if(allLocked){
-    ask("UNLOCK " + (all ? "ALL FLAMES" : names[0].toUpperCase()), "amber", 300, 8000, async () => {
-      PEND[key] = {state:"pending", at:mono()}; render();
-      let err = null;
-      for(const m of ms){ const r = await post("lock", {kind:"machine", id:m.id, on:false, confirmed:true}); if(r.net){ err = "NO ANSWER"; break; } if(!r.ok){ err = words(r); break; } }
-      if(err){ delete PEND[key]; line(err, "bad"); maybeMorning(true); return; }
-      const nm = new Set(ms.map(m => m.name));
-      track(key, st => !((st.morning || {}).locked_machines || []).some(x => nm.has(x))); maybeMorning(true);
-    }, () => {}, key); return;
-  }
+  if(allLocked){ unlockAsk(ms, all ? "ALL FLAMES" : names[0], key); return; }
   PEND[key] = {state:"pending", at:mono()}; render();
   Promise.all(ms.filter(m => !ln.has(m.name)).map(m => post("lock", {kind:"machine", id:m.id, on:true}))).then(rs => {
     const bad = rs.find(r => !r.net && !r.ok);
