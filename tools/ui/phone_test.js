@@ -21,7 +21,7 @@ async function open(browser, [w, h], rig, scale, hook) {
   if (hook) await hook(page);
   await page.goto(`http://127.0.0.1:${port}/phone`);
   if (scale) await page.addStyleTag({content: `html{font-size:${16 * scale}px}`});
-  await page.waitForFunction(() => /LINK OK/.test(document.getElementById("link").textContent), null, {timeout: 5000});
+  await page.waitForFunction(() => /LINK OK|SIGNED OUT/.test(document.getElementById("link").textContent), null, {timeout: 5000});
   return {page, ctx, server, errs, close: async () => { await ctx.close(); server.close(); }};
 }
 async function tab(page, t) { await page.click(`#tabs [data-n="${t}"]`); await sleep(120); }
@@ -40,7 +40,7 @@ async function geometry(page, label) {
       if (cs.visibility === "hidden" || cs.display === "none") continue;
       // inside the scroller, only horizontal extent matters
       if (r.right > W + 1 || r.left < -1) out.over.push(el.tagName + "." + el.className + " " + Math.round(r.left) + ".." + Math.round(r.right) + " " + (el.textContent || "").slice(0, 20));
-      if (el.tagName === "BUTTON" && el.id !== "alerts" && r.height < 43.5) out.small.push((el.textContent || el.id).slice(0, 20) + " " + r.height);
+      if (el.tagName === "BUTTON" && el.id !== "alerts" && el.id !== "so" && r.height < 43.5) out.small.push((el.textContent || el.id).slice(0, 20) + " " + r.height);
       // a tile's name is clamped to two lines by design (checked on its own); every other word must fit
       const clamped = cs.webkitLineClamp && cs.webkitLineClamp !== "none";
       if (el.children.length === 0 && el.scrollWidth > el.clientWidth + 1 && cs.textOverflow !== "ellipsis" && el.clientWidth > 0 && cs.overflowX !== "visible" && !clamped) out.clip.push((el.textContent || "").slice(0, 30));
@@ -769,10 +769,21 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     await tab(A.page, "haze");
     check(!(await A.page.locator("#pwn").count()), "P2 engine numbers are not put into the page as markup");
     // sign-in sheet clears
-    rig.users = true; rig.user = null; await sleep(600);
+    const lr0 = await rect(A.page, "#link"), mr0 = await rect(A.page, "#master");
+    rig.users = true; rig.user = null; await sleep(1300);
+    // a sign in that ended is said in the link row, and its tap opens the sign in
+    check(/^SIGNED OUT$/.test((await A.page.textContent("#link-t")).trim()) && await A.page.evaluate(() => document.getElementById("link").className === "out"), "signed out is said in the link row: " + await A.page.textContent("#link-t"));
+    check((await rect(A.page, "#link")) === lr0 && (await rect(A.page, "#master")) === mr0, "saying it moves nothing");
+    await A.page.tap("#so"); await sleep(300);
+    check(/SIGN IN/.test(await A.page.textContent("#cfg")), "a tap on SIGNED OUT opens the sign in");
+    await A.page.tap('#cfg [data-act="close"]'); await sleep(300);
+    rig.statusDead = true; await sleep(6500);
+    check(/NO CONTACT/.test(await A.page.textContent("#link-t")), "with no contact, NO CONTACT is said, not SIGNED OUT: " + await A.page.textContent("#link-t"));
+    rig.statusDead = false; await sleep(2500);
     await A.page.tap("#gear"); await sleep(300);
     await A.page.tap('#cfg [data-act="pick"] >> nth=0'); await A.page.fill("#pw", "goodpass"); await A.page.tap('#cfg [data-act="signin"]'); await sleep(900);
     check(await A.page.evaluate(() => document.getElementById("cfg").innerHTML === ""), "P2 the closed sheet holds nothing");
+    check(/LINK OK/.test(await A.page.textContent("#link-t")), "signed in again, the link row reads LINK OK");
     await A.close();
   }
   {
