@@ -1091,7 +1091,7 @@ function vPurge(){
   if(!any) h += `<div class="none">NONE</div>`;
   return h;
 }
-// A row that reads LOCKED: its tap asks to unlock (Andy, 2026-12-01), and only what is still locked out.
+// A row that reads LOCKED: its tap asks to unlock (bench, 2026-12-01), and only what is still locked out.
 function purgeUnlock(t){
   const ln = lockedNames(), ms = t.lk.filter(m => ln.has(m.name));
   if(!ms.length || purgeLive()) return;
