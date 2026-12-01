@@ -63,6 +63,9 @@ input{font:inherit}
 #link i{display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:8px}
 #link.slow{background:var(--amber);color:var(--amber-ink)}
 #link.lost{background:var(--red);color:var(--white)}
+#link.out{background:var(--amber);color:var(--amber-ink)}
+#so{position:relative;border:0;background:none;color:inherit;font:inherit;letter-spacing:inherit;padding:0;height:30px}
+#so::after{content:"";position:absolute;inset:-7px -12px}
 #alerts{flex:none;height:22px;line-height:22px;white-space:nowrap;overflow:visible;margin:0;padding:0 10px;border-radius:var(--r);font-weight:800;font-size:.8125rem;letter-spacing:.06em;min-width:44px;position:relative;z-index:6}
 .card:not(.all) .nm,.un{text-transform:capitalize}
 #alerts::after{content:"";position:absolute;inset:-11px 0}
@@ -648,9 +651,12 @@ function renderTop(){
 }
 function renderLink(){
   const s = linkState(), l = $("link");
-  setCls(l, s);
+  // signed out while the engine answers: said here, in the link row, and a tap opens the sign in (bench, 2026-12-01:
+  // a sign in that had ended looked like buttons that did nothing). No contact is still said first.
+  const out = s !== "lost" && usersOut();
+  setCls(l, out ? "out" : s);
   const t = s === "lost" ? "NO CONTACT " + mmss(linkAge() / 1000) : s === "slow" ? "SLOW LINK" : "LINK OK";
-  setHTML($("link-t"), `<i></i>${t}`);
+  setHTML($("link-t"), out ? `<button id="so" data-act="gear"><i></i>SIGNED OUT</button>` : `<i></i>${t}`);
   const al = (ST && ST.alerts) || [], b = $("alerts");
   if(!al.length){ b.hidden = true; }
   else{
