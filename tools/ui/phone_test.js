@@ -673,10 +673,33 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     const ps0 = await rect(A.page, '[data-act="psec"]');
     rig.locked.add("m0_0"); await sleep(1500);
     check((await A.page.locator('[data-act="pg"]').count()) === n0 && (await rect(A.page, '[data-act="psec"]')) === ps0, "P1-3 a locked machine keeps its purge row, nothing moves");
-    check((await A.page.evaluate(() => [...document.querySelectorAll('[data-act="pg"]')].some((b) => /LOCKED/.test(b.textContent) && b.disabled))) || n0 > 0, "P1-3 locked rows are shown disabled");
+    // a purge row that is all locked out reads LOCKED, and its tap is the unlock: tap, then Confirm (Andy, 2026-12-01)
+    {
+      const row = (n) => `#main section.card:has(.nm:text-is("${n}")) > .row [data-act="pg"]`;
+      check((await btnText(A.page, row("Group 1"))) === "PURGE" && !(await A.page.locator(row("Group 1")).isDisabled()), "a group with one machine locked out still reads PURGE");
+      rig.posts.length = 0;
+      await A.page.tap(row("Group 1")); await sleep(300);
+      const pr = rig.posts.find((p) => p.name === "purge-request");
+      check(pr && JSON.stringify(pr.body.machines) === '["m0_1"]', "its purge asks for the unlocked machine only: " + JSON.stringify(pr && pr.body.machines));
+      await A.page.tap('#sheet [data-act="no"]', {force: true}).catch(() => {}); await sleep(5600);
+      rig.locked.add("m0_1"); await sleep(1500);
+      check((await btnText(A.page, row("Group 1"))) === "LOCKED" && !(await A.page.locator(row("Group 1")).isDisabled()) && (await btnText(A.page, row("Group 2"))) === "PURGE", "a group all locked out reads LOCKED, live; the other group is as it was");
+      rig.posts.length = 0;
+      await A.page.tap(row("Group 1")); await sleep(500);
+      check(rig.posts.length === 0 && /UNLOCK GROUP 1/.test(await A.page.textContent("#sheet")), "a tap on LOCKED sends nothing and asks UNLOCK GROUP 1: " + JSON.stringify(rig.posts.map((p) => p.name)));
+      await A.page.tap('#sheet [data-act="ok"]'); await sleep(1800);
+      const ul = rig.posts.filter((p) => p.name === "lock");
+      check(ul.length === 2 && ul.every((p) => p.body.on === false && p.body.confirmed === true) && !rig.posts.some((p) => /^purge/.test(p.name)) && rig.locked.size === 0,
+        "the Confirm unlocks its two machines and purges nothing: " + JSON.stringify(rig.posts.map((p) => [p.name, p.body.id, p.body.on])));
+      check((await btnText(A.page, row("Group 1"))) === "PURGE", "unlocked, the row reads PURGE again");
+      rig.locked.add("m0_0"); rig.locked.add("m0_1"); rig.may.unlock = false; await sleep(1500);
+      check((await btnText(A.page, row("Group 1"))) === "LOCKED" && await A.page.locator(row("Group 1")).isDisabled(), "with no right to unlock, LOCKED is shown and takes no tap");
+      rig.may.unlock = true; rig.locked.delete("m0_1"); await sleep(1500);
+    }
+    const ps1 = await rect(A.page, '[data-act="psec"]');     // the taps above scrolled the list
     rig.purge = {run: 9, state: "firing", machines: ["m0_1", "m1_0"], text: ""}; await sleep(800);
     check((await A.page.locator('[data-act="pg-stop"]').count()) === 1, "P1-7 one STOP PURGE for a purge started elsewhere");
-    check((await rect(A.page, '[data-act="psec"]')) === ps0, "P1-7 nothing moved when it appeared");
+    check((await rect(A.page, '[data-act="psec"]')) === ps1, "P1-7 nothing moved when it appeared");
     rig.posts.length = 0;
     await A.page.tap('[data-act="pg-stop"]'); await sleep(400);
     check(rig.posts.some((p) => p.name === "purge-stop"), "P1-7 STOP PURGE posts purge-stop");
