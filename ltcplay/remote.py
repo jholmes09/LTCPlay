@@ -9086,8 +9086,10 @@ class Remote:
             if not getattr(self, "_start_wait_groups", None):
                 return
             fs = self.flame_status
-            v = fs.view()
+            # The time first, then the status: a newer status arriving
+            # between the two reads can only make this one look older.
             got = fs.last_at
+            v = fs.view()
             with _START_WAIT_LOCK:
                 cur = set(getattr(self, "_start_wait_groups", ()) or ())
                 at0 = getattr(self, "_start_wait_at", None)
@@ -9163,9 +9165,9 @@ class Remote:
             if halted():
                 return refuse(stopped)
             try:
+                got = fs.last_at          # before the status, as above
                 v = fs.view()
                 stale = not v or bool(v.get("stale"))
-                got = fs.last_at
                 if not stale and at0 is not None and got is not None and \
                         got - at0 >= GROUP_DISARM_SETTLE_S:
                     by = {g.get("name"): g for g in v.get("groups") or []}
