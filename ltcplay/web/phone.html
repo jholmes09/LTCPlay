@@ -1157,6 +1157,13 @@ function renderMain(){
   m.classList.toggle("arm", UI.tab === "arm");
   // ARM fits its panel: a press that drifts on a tile or a column button is still that press (no pan to give way to)
   m.classList.toggle("fit", UI.tab === "arm" && m.scrollHeight <= m.clientHeight + 1);
+  // A button that has just stopped reading DISARM (whatever turned it: another button's DISARM, the master,
+  // another screen, the page catching up) takes no ARM for 2 s: a tap on its way to that DISARM asks nothing.
+  for(const b of m.querySelectorAll("button[data-slot]")){
+    const sl = b.dataset.slot, d = (b.dataset.act || "").indexOf("dis") === 0;
+    if(SLOT_DIS[sl] && !d) DIS_AT[sl] = mono();
+    SLOT_DIS[sl] = d;
+  }
   if(UI.tab === "show") renderLive();
 }
 // the parts of SHOW that move with the clock, written without touching the markup
@@ -1281,7 +1288,8 @@ const upAct = a => a === "hold" || a === "stop" || a === "pg-stop" || a === "run
 const PDOWN = {};        // pointer id -> the button's {a, n, id} a touch went down on
 let STOP_UP = -1e9;
 const btnKey = b => ({a:b.dataset.act || "", n:b.dataset.n || "", id:b.dataset.id || "", s:b.dataset.slot || ""});
-const DIS_AT = {};       // slot -> when a DISARM last went from it: an ARM on that slot is not taken for 2 s after
+const DIS_AT = {};       // slot -> when a DISARM last went from it, or it last stopped reading DISARM: an ARM on that slot is not taken for 2 s after
+const SLOT_DIS = {};     // slot -> it read DISARM when last drawn
 let TOOK = false;        // this touch's press was already taken from the touch itself: its click does nothing more
 // `down`: when this press went down (a Stop press counts only if it went down after the last one came up:
 // two contacts of one resting hand are one press).

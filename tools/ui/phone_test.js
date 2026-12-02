@@ -542,13 +542,17 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
     check(await A.page.isVisible("#sheet .what"), "P0-4 bar open");
     await vis(A.page, "hidden"); await sleep(100);
     check(!(await A.page.evaluate(() => BAR && BAR.kind === "confirm")), "P0-4 bar closed when hidden");
-    await vis(A.page, "visible"); await sleep(200);
+    await vis(A.page, "visible"); await sleep(2400);     // a button that just stopped reading DISARM takes no ARM for 2 s
     await A.page.tap('[data-act="arm-all"]'); await sleep(450);
+    check(await A.page.evaluate(() => !!(BAR && BAR.kind === "confirm")), "(set up: the bar is open again)");
     await vis(A.page, "visible"); await sleep(100);
     check(!(await A.page.evaluate(() => BAR && BAR.kind === "confirm")), "P0-4 bar closed when shown again");
+    await sleep(2400);
     await A.page.tap('[data-act="arm-all"]'); await sleep(450);
+    check(await A.page.evaluate(() => !!(BAR && BAR.kind === "confirm")), "(set up: the bar is open a third time)");
     await A.page.evaluate(() => window.dispatchEvent(new Event("pagehide"))); await sleep(100);
     check(!(await A.page.evaluate(() => BAR && BAR.kind === "confirm")), "P0-4 bar closed on pagehide");
+    await sleep(2400);
     await A.page.tap('[data-act="arm-all"]'); await sleep(450);
     await A.page.evaluate(() => { BAR.endW = Date.now() - 1; }); await sleep(400);     // the phone slept: the monotonic clock did not move
     check(!(await A.page.evaluate(() => BAR && BAR.kind === "confirm")), "P0-4 bar expires on the wall clock too");
@@ -1710,6 +1714,29 @@ const tileRects = (page) => page.evaluate(() => [...document.querySelectorAll("#
       await touch(c, "touchEnd", x, y); await sleep(700);
       check(mid === "arm-all" && rig.posts.some((p) => p.name === "disarm-all") && !(await A.page.locator('#sheet [data-act="ok"]').count()) && !rig.posts.some((p) => p.name === "arm-request"), `a DISARM held 3.7 s while the button turned to ARM (${mid}) still sends the disarm and opens no Confirm: ` + rig.posts.map((p) => p.name));
       await A.close();
+    }
+    // a button that stops reading DISARM, whatever turned it, takes no ARM for 2 s (cold review of PR 334, P1)
+    {
+      const mid = async (page, sel) => { const r = await page.locator(sel).first().boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+      const noArm = (rig, page) => page.locator('#sheet [data-act="ok"]').count().then((n) => n === 0 && !rig.posts.some((p) => p.name === "arm-request"));
+      const cases = [
+        ["DISARM ALL, then DISARM FLAMES", async (A) => { const [mx, my] = await mid(A.page, "#master"), [x, y] = await mid(A.page, FB); await A.page.touchscreen.tap(mx, my); await sleep(450); await A.page.touchscreen.tap(x, y); }],
+        ["the armed tile, then DISARM FLAMES", async (A) => { const [tx, ty] = await mid(A.page, G1), [x, y] = await mid(A.page, FB); await A.page.touchscreen.tap(tx, ty); await sleep(450); await A.page.touchscreen.tap(x, y); }],
+        ["DISARM FLAMES, then the tile that read ARMED", async (A) => { const [tx, ty] = await mid(A.page, G1), [x, y] = await mid(A.page, FB); await A.page.touchscreen.tap(x, y); await sleep(450); await A.page.touchscreen.tap(tx, ty); }],
+        ["another screen disarms, then the tile", async (A, rig) => { const [tx, ty] = await mid(A.page, G1); rig.groups[0].armed = "disarmed"; await A.page.waitForFunction((sel) => /SAFE/.test(document.querySelector(sel).textContent), G1, {timeout: 4000}); await sleep(150); await A.page.touchscreen.tap(tx, ty); }],
+        ["the page catches up, then ARM FLAMES where DISARM FLAMES was", async (A, rig) => { const [x, y] = await mid(A.page, FB); rig.groups[0].armed = "disarmed"; await sleep(1200); rig.statusDead = true; await A.page.waitForFunction((sel) => /DISARM/.test(document.querySelector(sel).textContent), FB, {timeout: 6000}); rig.statusDead = false; await A.page.waitForFunction((sel) => /^ARM/.test(document.querySelector(sel).textContent.trim()), FB, {timeout: 6000}); await sleep(150); await A.page.touchscreen.tap(x, y); }],
+      ];
+      for (const [what, go] of cases) {
+        const rig = realRig(); rig.groups[0].armed = "armed";
+        const A = await open(browser, [393, 760], rig); await tab(A.page, "arm"); await sleep(500);
+        rig.posts.length = 0;
+        await go(A, rig); await sleep(900);
+        check(await noArm(rig, A.page), `${what}: no ARM Confirm opens and no arm is asked for: ` + JSON.stringify(rig.posts.map((p) => p.name)));
+        await sleep(2300); rig.posts.length = 0;
+        const [tx, ty] = await mid(A.page, G1); await A.page.touchscreen.tap(tx, ty); await sleep(1100);
+        check(await A.page.locator('#sheet [data-act="ok"]').count() === 1, `${what}: 2 s later a tap on the tile asks to arm as usual`);
+        await A.close();
+      }
     }
     // a page that is behind (no status for over 2 s) shows DISARM on every column, never ARM
     {
