@@ -21109,6 +21109,21 @@ def build():
   "                name = cl.end_for_show(why)\n",
   "                name = \"\"\n"),
 
+ ("start wait: a cleaning that ended by itself a moment ago is not waited for",
+  "ltcplay/remote.py",
+  "            if name:\n                cur.add(name)\n",
+  "            if False:\n                cur.add(name)\n"),
+
+ ("cleaning: a run that ends is not remembered for a show start",
+  "ltcplay/cleaning.py",
+  "            self._ended_at = self._clock()\n",
+  "            self._ended_at = None\n"),
+
+ ("transport: Programming plays while the wave flamer cleaning runs",
+  "ltcplay/remote.py",
+  "            if busy:\n                why = (\"The wave flamer cleaning is running or has just \"",
+  "            if False:\n                why = (\"The wave flamer cleaning is running or has just \""),
+
  ("tests off: a show start does not wait for the cleaning's group to disarm",
   "ltcplay/remote.py",
   "        groups = set(groups) | extra\n",
