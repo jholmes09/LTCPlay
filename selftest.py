@@ -84854,6 +84854,17 @@ def test_confirm_purge_tap_then_confirm():
         # Confirm selects nothing (second cold review of #310, P0-1), and
         # the ticket is spent, so it is never tried twice.
         front(False)
+        # ... and it is refused BEFORE anything is selected, not selected
+        # and then cleared (the weekly sweep of 2026-11-29: with the first
+        # cut check gone the later one still cleared the selection, so
+        # nothing told the two apart).
+        asked = []
+        real_ask_ = cp()._ask
+
+        def spy_ask(name, body, ctx_):
+            asked.append(name)
+            return real_ask_(name, body, ctx_)
+        cp()._ask = spy_ask
         for press in ("disarm-all", "hold", "stop"):
             step(2.5)
             st, _h, out = tap()
@@ -84862,7 +84873,11 @@ def test_confirm_purge_tap_then_confirm():
             stp, _h, outp = R.ask("POST", "/api/remote/" + press,
                                   {"seen": R.seen(), "confirmed": True})
             step(0.3)
+            del asked[:]
             st2, _h, out2 = confirm(tk)
+            check("purge-select" not in asked,
+                  f"a Confirm after {press} never asks for the selection "
+                  f"at all: {asked}")
             front(True)
             run(20)
             front(False)
@@ -105121,11 +105136,20 @@ def test_haze_fluid_routes_wiring_and_audit():
                            cookie=ck["Jeff"])
         check(st == 200 and R.h("Hazer 2")["refills"] == 0 and
               "undone" in out["text"], f"an admin's undo: {out}")
-        st, out, _h = http("/api/remote/fuel-undo",
-                           {"id": FR.tr.view()["recent_refills"][0]["id"]},
-                           cookie=ck["Jeff"])
-        rem.audit.flush(5.0)
-        lines = _audit_lines(rem.audit.folder)
+        stu, outu, _h = http("/api/remote/fuel-undo",
+                             {"id": FR.tr.view()["recent_refills"][0]["id"]},
+                             cookie=ck["Jeff"])
+        # The press is audit logged after its answer has gone out, so the
+        # line is waited for (the weekly sweep of 2026-11-29 read the
+        # folder before it was there), never assumed.
+        for _try in range(50):
+            rem.audit.flush(5.0)
+            lines = _audit_lines(rem.audit.folder)
+            if any(l["action"] == "fuel-undo" for l in lines):
+                break
+            time.sleep(0.1)
+        check(stu == 200, f"the fuel undo it is compared with was taken: "
+                          f"{stu} {outu}")
         hz = [l for l in lines if l["action"] == "haze-refill"]
         fu = [l for l in lines if l["action"] == "fuel-refill"]
         check(len(hz) == 3 and fu and
@@ -123276,7 +123300,7 @@ if(PART === "a"){
   // tile): refused, never a second start.
   ENG.asked = true; ENG.lamp = true; statusPatch(4); await nap(700);
   out.second = await popArm(g0(), {ms:3500, at:500, during:async (res, el) => {
-    res.dis = el.disabled; faGo(0); faAsk(0); await nap(50); res.sheet2 = sheetOpen(); tap(el); await nap(50); res.sheet3 = sheetOpen(); }});
+    res.dis = el.disabled; faGo(0); res.go2 = msg(); faAsk(0); await nap(50); res.sheet2 = sheetOpen(); tap(el); await nap(50); res.sheet3 = sheetOpen(); }});
   await again();
   // The engine's state unreadable after the arm: Not known, never armed or
   // not armed.
@@ -123497,7 +123521,8 @@ def test_ui2_flame_arm_popup_on_a_phone():
               f"{where}: asked for, the lamp not yet armed: never Armed: {k}")
         s = r["second"]
         check(s["starts"] == 1 and s["armed"] == 1 and s["dis"] and
-              not s["sheet2"] and not s["sheet3"],
+              not s["sheet2"] and not s["sheet3"] and
+              s["go2"] == "Checking. Wait.",
               f"{where}: a second Arm while it is checked is refused, never "
               f"a second start: {s}")
         b = r["blind"]
@@ -124275,7 +124300,7 @@ if(PART === "desk"){
   { TE.after = "lose"; TE.blindAfter = true;
     const s = await slide([[1, 0, 0], [async c => { await waitFor(() => !!TE.running, 3000); await nap(200); }]]);
     const seen = [];
-    for(let i = 0; i < 6; i++){ await nap(200); seen.push([sb().dataset.mode, q("tp-sl").textContent, msg(), getComputedStyle(sb().querySelector(".knob")).display]); }
+    for(let i = 0; i < 6; i++){ await nap(200); seen.push([sb().dataset.mode, q("tp-sl").textContent, msg(), getComputedStyle(sb().querySelector(".knob")).display, q("tp-sw").textContent]); }
     s.seen = seen;
     { const k2 = sb().querySelector(".knob"), kr2 = sb().getBoundingClientRect(); pe(k2, "pointerdown", kr2.left + 20, kr2.top + 20, ++PID); s.again_slide = !!SLIDE;
       pe(k2, "pointerup", kr2.left + 20, kr2.top + 20, PID); }
@@ -124554,7 +124579,8 @@ def test_ui2_timed_purge_slide_on_a_phone():
         check(b["seen"] and all(m == "unknown" and ln ==
                                 "Not known. Check the tile." and
                                 ms == "Not known. Check the tile." and
-                                kd == "none" for m, ln, ms, kd in b["seen"])
+                                kd == "none" and sw == "Not known"
+                                for m, ln, ms, kd, sw in b["seen"])
               and not b["again_slide"] and b["stops"] == 0 and
               b["after"]["mode"] == "run" and
               b["after"]["msg"] == "Timed purge running.",
