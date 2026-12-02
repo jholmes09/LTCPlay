@@ -896,15 +896,18 @@ class CleaningPanel:
         hold let go, then the disarm. The run can never carry on. True when
         a run was live."""
         with self._lock:
+            if self._run is not None:
+                # Whatever ended it (its own Stop, its watcher, a show
+                # start): a show start a moment later still waits for the
+                # disarm (start_wait_group; cold review of 2026-12-02,
+                # P1-1). Written before the run is cleared, so a read
+                # between the two never sees neither.
+                self._ended_at = self._clock()
             r, self._run = self._run, None
             self._aborted = ""
             if r is None:
                 return False
             self.last_cut = why
-            # Whatever ended it (its own Stop, its watcher, a show start):
-            # a show start a moment later still waits for the disarm
-            # (start_wait_group; cold review of 2026-12-02, P1-1).
-            self._ended_at = self._clock()
             h = r.get("hold")
             if h is not None:
                 self._remember(h["owner"], h["id"], h["seq"])

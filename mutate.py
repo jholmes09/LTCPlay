@@ -21111,8 +21111,18 @@ def build():
 
  ("start wait: a cleaning that ended by itself a moment ago is not waited for",
   "ltcplay/remote.py",
-  "            if name:\n                cur.add(name)\n",
-  "            if False:\n                cur.add(name)\n"),
+  "            cur.add(name)\n            self._start_wait_groups = cur\n            self._start_wait_at = at\n",
+  "            self._start_wait_groups = cur\n            self._start_wait_at = at\n"),
+
+ ("start wait: a group left waiting is let go while flamesafe still reports it armed",
+  "ltcplay/remote.py",
+  "                    if not ((by.get(n) or {}).get(\"armed\") == \"disarmed\"\n                            and not (by.get(n) or {}).get(\"wanted\"))}",
+  "                    if False}"),
+
+ ("transport: Follow, which stops a Programming play, is refused for the cleaning",
+  "ltcplay/remote.py",
+  "        if name in (\"play-from\", \"jump\", \"continue\") or \\\n",
+  "        if name in (\"play-from\", \"jump\", \"continue\", \"follow\") or \\\n"),
 
  ("cleaning: a run that ends is not remembered for a show start",
   "ltcplay/cleaning.py",
