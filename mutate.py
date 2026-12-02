@@ -21104,6 +21104,31 @@ def build():
   "                name = cl.end_for_show(why)\n",
   "                name = \"\"\n"),
 
+ ("start wait: a cleaning that ended by itself a moment ago is not waited for",
+  "ltcplay/remote.py",
+  "            cur.add(name)\n            self._start_wait_groups = cur\n            self._start_wait_at = at\n",
+  "            self._start_wait_groups = cur\n            self._start_wait_at = at\n"),
+
+ ("start wait: a group left waiting is let go while flamesafe still reports it armed",
+  "ltcplay/remote.py",
+  "                    if not ((by.get(n) or {}).get(\"armed\") == \"disarmed\"\n                            and not (by.get(n) or {}).get(\"wanted\"))}",
+  "                    if False}"),
+
+ ("transport: Follow, which stops a Programming play, is refused for the cleaning",
+  "ltcplay/remote.py",
+  "        if name in (\"play-from\", \"jump\", \"continue\") or \\\n",
+  "        if name in (\"play-from\", \"jump\", \"continue\", \"follow\") or \\\n"),
+
+ ("cleaning: a run that ends is not remembered for a show start",
+  "ltcplay/cleaning.py",
+  "            self._ended_at = self._clock()\n",
+  "            self._ended_at = None\n"),
+
+ ("transport: Programming plays while the wave flamer cleaning runs",
+  "ltcplay/remote.py",
+  "            if busy:\n                why = (\"The wave flamer cleaning is running or has just \"",
+  "            if False:\n                why = (\"The wave flamer cleaning is running or has just \""),
+
  ("tests off: a show start does not wait for the cleaning's group to disarm",
   "ltcplay/remote.py",
   "        groups = set(groups) | extra\n",

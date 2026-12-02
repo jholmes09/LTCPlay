@@ -106812,6 +106812,18 @@ def test_fireball_at_the_engine():
         check("a show file is starting" in cl_start,
               f"the cleaning is refused while a show file starts: "
               f"{cl_start!r}")
+        # ... and while a Resume or Start now is being handled (the
+        # Startup page's own live check says so): nothing new arms under
+        # a start, and a cleaning that runs ends, since its watcher asks
+        # this.
+        R.remote._starts = 1
+        try:
+            cl_su = FB.engine_blockers(R.remote, link, cleaning=False)
+        finally:
+            R.remote._starts = 0
+        check("a show is starting" in cl_su,
+              f"the cleaning is refused while a start is under way: "
+              f"{cl_su!r}")
         check("could not be read" in cl_boom,
               f"and when show control's state cannot be read: {cl_boom!r}")
         check("follows incoming timecode" in cl_tc,
@@ -108066,7 +108078,15 @@ def test_cleaning_every_stop_cuts_and_disarms():
         if need:
             check(need in W.p.last_cut,
                   f"{name} ({where}): says why: {W.p.last_cut}")
+        gname = W.p.group["name"]
+        check(W.p.start_wait_group(3.0) == gname,
+              f"{name} ({where}): whatever ended it, a show start a moment "
+              f"later still waits for its group: "
+              f"{W.p.start_wait_group(3.0)!r}")
         W.run_for(2.0, beats=False)
+        check(W.p.start_wait_group(3.0) == gname and
+              W.p.start_wait_group(1.0) == "",
+              f"{name} ({where}): for the seconds asked, no longer")
         check(not W.p.active() and len(W.press_calls) == presses and
               W.ign() == [0, 0, 0] and W.armed == "disarmed" and
               not any(fr[2] or fr[8] or fr[14] for t, _a, _p, fr in W.frames
@@ -114911,6 +114931,120 @@ def test_hold_and_no_schedule_allow_tests_not_a_live_show():
     check("wave flamer cleaning was stopped" in why,
           f"with flamesafe not answering, the Stream Deck's reads alone "
           f"never pass the cleaning's group as off: {why!r}")
+
+    # A cleaning ended by anything else a moment before the start (its
+    # own watcher seeing the show go live, its Stop): waited for all the
+    # same (cold review of 2026-12-02, P1-1). One that cannot be read is
+    # waited for. A group left by a start long ago is let go.
+    asked_ = []
+    grp_.update(armed="armed", wanted=True)
+    w.flame_status = _FS()
+    w._start_wait_groups = set()
+    w.cleaning = NS(group={"name": "wave flamer"},
+                    start_wait_group=lambda s: asked_.append(s) or
+                    "wave flamer")
+    why = RM.Remote.purge_off_before_start(w, "Start now", "Andy", "Rack")
+    check("wave flamer cleaning was stopped" in why and
+          asked_ == [RM.CLEANING_END_RECENT_S] and
+          RM.CLEANING_END_RECENT_S == 3.0,
+          f"a cleaning that ended by itself a moment ago is waited for: "
+          f"{why!r} {asked_}")
+
+    def _boom(s):
+        raise RuntimeError("selftest")
+    w._start_wait_groups = set()
+    w.cleaning = NS(group={"name": "wave flamer"}, start_wait_group=_boom)
+    why = RM.Remote.purge_off_before_start(w, "Start now", "Andy", "Rack")
+    check("wave flamer cleaning was stopped" in why,
+          f"a cleaning that cannot be read is waited for: {why!r}")
+    # A refused start never becomes an unchecked one by time (second
+    # cold review of 2026-12-02, P1-A): the name stays until flamesafe
+    # reports the group off. That report, at any moment, lets it go
+    # (the sweep every status and Stream Deck read makes), so the
+    # wave flamers armed for the show afterwards refuse no start.
+    w.cleaning = None
+    check(w._start_wait_groups == {"wave flamer"},
+          f"(set up: left waiting by the refused start: "
+          f"{w._start_wait_groups})")
+    t_[0] += 3600.0
+    check("wave flamer cleaning was stopped" in
+          RM.Remote.purge_off_before_start(w, "Start now", "Andy", "Rack"),
+          "an hour later, still armed: still refused, never let go by time")
+    w._start_wait_at = t_[0] - 1.0
+    RM.Remote._start_wait_sweep(w)
+    check(w._start_wait_groups == {"wave flamer"},
+          "the sweep keeps a group a fresh status still reports armed")
+    grp_.update(armed="disarmed", wanted=True)
+    RM.Remote._start_wait_sweep(w)
+    check(w._start_wait_groups == {"wave flamer"},
+          "and one still asked for")
+    w._start_wait_at = t_[0]
+    grp_.update(armed="disarmed", wanted=False)
+    w.flame_status.last_at = t_[0] + RM.GROUP_DISARM_SETTLE_S / 2
+    _real_view = w.flame_status.view
+    w.flame_status.view = lambda: {"stale": False, "groups": [dict(grp_)]}
+    RM.Remote._start_wait_sweep(w)
+    check(w._start_wait_groups == {"wave flamer"},
+          "and one reported off by a status from before it could have "
+          "disarmed (under the settle time)")
+    w.flame_status.view = lambda: {"stale": True, "groups": [dict(grp_)]}
+    w.flame_status.last_at = t_[0] + 1.0
+    RM.Remote._start_wait_sweep(w)
+    check(w._start_wait_groups == {"wave flamer"},
+          "and with flamesafe's status stale")
+    w.flame_status.view = lambda: {"stale": False, "groups": [dict(grp_)]}
+    RM.Remote._start_wait_sweep(w)
+    check(w._start_wait_groups == set(),
+          "a fresh status reporting it off lets it go")
+    w.flame_status.view = _real_view
+    grp_.update(armed="armed", wanted=True)
+    check(RM.Remote.purge_off_before_start(w, "Start now", "Andy",
+                                           "Rack") == "",
+          "armed again after that it is the operator's, as for any show: "
+          "the start waits for nothing")
+    import inspect as _insp
+    src_ = _insp.getsource(RM.Remote.status) + \
+        _insp.getsource(RM.Remote.deck_input)
+    check(src_.count("self._start_wait_sweep()") == 2,
+          "the sweep runs on every status and every Stream Deck read")
+    # Programming's Play never meets a cleaning (P1-3): refused while one
+    # runs or has just ended; Pause is never held back by it.
+    jl_ = []
+    tr = NS(programming=lambda: (True, ""),
+            cleaning=NS(start_wait_group=lambda s: "wave flamer"),
+            _journal=lambda *a, **k: jl_.append(a))
+    for nm in ("play-from", "jump", "continue", "loop"):
+        st_, out_ = RM.Remote.transport(tr, nm, {"at": "00:00:10:00",
+                                                 "on": True},
+                                        "Andy", "Rack screen")
+        check(st_ == 409 and "wave flamer cleaning" in out_["error"],
+              f"Programming {nm} is refused while the cleaning runs or has "
+              f"just stopped: {st_} {out_}")
+    check(len(jl_) == 4 and all(a[3] == "refused" for a in jl_),
+          f"each refusal journaled: {jl_}")
+    tr.cleaning = NS(start_wait_group=_boom)
+    st_, out_ = RM.Remote.transport(tr, "loop", {"on": True}, "Andy",
+                                    "Rack screen")
+    check(st_ == 409, "a cleaning that cannot be read refuses the play")
+    passed_ = []
+    for nm in ("pause", "follow", "loop", "mark-a", "mark-b"):
+        try:
+            RM.Remote.transport(tr, nm, {"on": False}, "Andy",
+                                "Rack screen")
+        except AttributeError as e:
+            passed_.append("control" in str(e))
+    check(passed_ == [True] * 5,
+          f"what stops or quiets a play is never held back by it: Pause, "
+          f"Follow (it stops the show audio), the loop off, the marks: "
+          f"{passed_}")
+    tr.cleaning = NS(start_wait_group=lambda s: "")
+    try:
+        RM.Remote.transport(tr, "loop", {"on": True}, "Andy",
+                            "Rack screen")
+        went_ = False
+    except AttributeError as e:
+        went_ = "control" in str(e)
+    check(went_, "no cleaning running or just ended: the play is taken")
 
     class _CL:
         def active(self):

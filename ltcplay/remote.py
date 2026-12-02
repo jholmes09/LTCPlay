@@ -307,6 +307,10 @@ GROUP_DISARM_STEP_S = 0.02
 # Stream Deck's PURGE_STALE_GRACE_S (1 s) plus a status and the settle.
 PURGE_START_CONFIRM_S = 1.5
 _START_WAIT_LOCK = threading.Lock()   # Remote._start_wait_groups
+# A wave flamer cleaning that ended this long ago or less, by anything, is
+# still waited for at a show start (its disarm is confirmed within 1 s,
+# else Disarm all goes).
+CLEANING_END_RECENT_S = 3.0
 PURGE_STILL_ARMED = ("A purge group is still armed: press Clear, then try "
                      "again.")
 SCREEN_HOLD_S = 1.0    # beat-evidenced hold before the deck may fire
@@ -5882,6 +5886,27 @@ class Remote:
                           f"{label}'s {name} on the {screen} was refused. "
                           f"{why}")
             return 409, {"error": why}
+        # The wave flamer cleaning (it may run with a show file loaded,
+        # Jeff 2026-11-29): nothing plays while it runs or has just
+        # ended, so the show's flame cues never meet its armed group
+        # (cold review of 2026-12-02, P1-3). What stops or quiets a play
+        # is never refused: Pause, Follow (it stops the show audio and
+        # zeroes the flame cues), the loop off, the marks.
+        if name in ("play-from", "jump", "continue") or \
+                (name == "loop" and body.get("on") is True):
+            cl = getattr(self, "cleaning", None)
+            try:
+                busy = cl is not None and bool(
+                    cl.start_wait_group(CLEANING_END_RECENT_S))
+            except Exception:                    # noqa: BLE001
+                busy = True
+            if busy:
+                why = ("The wave flamer cleaning is running or has just "
+                       "stopped. Stop it, wait a moment, then play.")
+                self._journal(who, screen, name, "refused",
+                              f"{label}'s {name} on the {screen} was "
+                              f"refused. {why}")
+                return 409, {"error": why}
         c = self.control
         p = c.session.player
         tl = c.session.tl
@@ -7159,6 +7184,7 @@ class Remote:
         now = self.clock()
         self._deck_seen = now
         self._deck_reads += 1
+        self._start_wait_sweep()
         self.users_file_check()
         self._deck_usb_ms = deck_usb_ms(query)
         self._deck_usb_fail = deck_usb_fail(query)
@@ -9002,6 +9028,7 @@ class Remote:
             names = sorted(m.purge.purge_groups()) if m is not None else []
         except Exception:                        # noqa: BLE001
             names = []
+        Remote._cleaning_start_wait(self)
         cleaned = sorted(getattr(self, "_start_wait_groups", ()) or ())
         whose = "purge's groups" if names or not cleaned else \
             "wave flamer cleaning's group"
@@ -9017,6 +9044,65 @@ class Remote:
             except Exception:                    # noqa: BLE001
                 pass
         return said
+
+    def _cleaning_start_wait(self):
+        """The wave flamer cleaning's group joins the groups a start waits
+        for while a cleaning runs or ended a moment ago, WHATEVER ended it
+        (its watcher seeing the show go live, its own Stop pressed just
+        before Start now: cold review of 2026-12-02, P1-1). A name is
+        never let go by time: only flamesafe reporting the group off
+        does it (the start's own wait, or _start_wait_sweep).
+        Never raises: a cleaning that cannot be read is waited for."""
+        cl = getattr(self, "cleaning", None)
+        name = ""
+        if cl is not None:
+            try:
+                name = cl.start_wait_group(CLEANING_END_RECENT_S) or ""
+            except Exception:                    # noqa: BLE001
+                name = str((getattr(cl, "group", None) or {}).get("name")
+                           or "")
+        if not name:
+            return
+        fs = getattr(self, "flame_status", None)
+        try:
+            at = fs.clock()
+        except Exception:                        # noqa: BLE001
+            at = None
+        with _START_WAIT_LOCK:
+            cur = set(getattr(self, "_start_wait_groups", ()) or ())
+            cur.add(name)
+            self._start_wait_groups = cur
+            self._start_wait_at = at
+
+    def _start_wait_sweep(self):
+        """A group a start was left waiting for (flamesafe did not confirm
+        it off in time) is let go the moment a fresh flamesafe status,
+        received GROUP_DISARM_SETTLE_S or more after it was last added,
+        reports it disarmed and not wanted: armed again after that, it is
+        the operator's, as for any show, and refuses no start. Never by
+        time (second cold review of 2026-12-02, P1-A). Called on every
+        status and Stream Deck read. Never raises."""
+        try:
+            if not getattr(self, "_start_wait_groups", None):
+                return
+            fs = self.flame_status
+            # The time first, then the status: a newer status arriving
+            # between the two reads can only make this one look older.
+            got = fs.last_at
+            v = fs.view()
+            with _START_WAIT_LOCK:
+                cur = set(getattr(self, "_start_wait_groups", ()) or ())
+                at0 = getattr(self, "_start_wait_at", None)
+                if not cur or not v or v.get("stale") or got is None or \
+                        at0 is None or got - at0 < GROUP_DISARM_SETTLE_S:
+                    return
+                by = {g.get("name"): g for g in v.get("groups") or []}
+                self._start_wait_groups = {
+                    n for n in cur
+                    if not ((by.get(n) or {}).get("armed") == "disarmed"
+                            and not (by.get(n) or {}).get("wanted"))}
+        except Exception:                        # noqa: BLE001
+            pass
 
     def purge_off_before_start(self, what, who="", screen="", seq0=None):  # noqa: C901
         """"" once every group the purge asked to arm (morning.Purge.
@@ -9060,6 +9146,7 @@ class Remote:
         # flamesafe reports it off, so a second press after a refusal
         # waits again (second cold review of #328, P1), whichever press
         # ended the cleaning.
+        Remote._cleaning_start_wait(self)
         with _START_WAIT_LOCK:
             extra = set(getattr(self, "_start_wait_groups", ()) or ())
         groups = set(groups) | extra
@@ -9078,9 +9165,9 @@ class Remote:
             if halted():
                 return refuse(stopped)
             try:
+                got = fs.last_at          # before the status, as above
                 v = fs.view()
                 stale = not v or bool(v.get("stale"))
-                got = fs.last_at
                 if not stale and at0 is not None and got is not None and \
                         got - at0 >= GROUP_DISARM_SETTLE_S:
                     by = {g.get("name"): g for g in v.get("groups") or []}
@@ -9201,6 +9288,10 @@ class Remote:
                     with _START_WAIT_LOCK:
                         self._start_wait_groups = set(getattr(
                             self, "_start_wait_groups", ())) | {name}
+                        try:
+                            self._start_wait_at = self.flame_status.clock()
+                        except Exception:        # noqa: BLE001
+                            self._start_wait_at = None
                 ended.append("the wave flamer cleaning")
             except Exception:                    # noqa: BLE001
                 pass
@@ -12604,6 +12695,7 @@ class Remote:
     def status(self, ctx):
         self.users_file_check()
         self._risk_observe()
+        self._start_wait_sweep()
         out = {"served_at": int(self.wall() * 1000), "fresh_s": FRESH_S,
                "me": self.whoami(ctx), "version": self.version_line()}
         svc = self.schedule
