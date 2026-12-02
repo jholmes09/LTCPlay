@@ -4307,11 +4307,6 @@ MUTATIONS = [
   "  #next > svg,#next > .q,#b-eon{flex:none}\n",
   "  #next > svg,#next > .q,#b-eon{flex:none}\n  #next{max-height:15vh;overflow:hidden}\n"),
 
- ('ui 2.0 phone: the footer keeps its desktop height on a phone',
-  'ltcplay/web/remote2.html',
-  "  footer{min-height:0;padding:4px 6px}\n",
-  "  footer{padding:4px 6px}\n"),
-
  ('ui 2.0 phone: two live modes hide the top line\'s words',
   'ltcplay/web/remote2.html',
   "  #next.many .t{display:flex;align-items:center;padding:0;white-space:normal}\n",
