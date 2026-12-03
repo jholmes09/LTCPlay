@@ -3772,7 +3772,7 @@
 "ui2 page: the play-from card saves again from a stale copy": "test_play_from_cue_card_in_2_0",
 "ui2 page: the play-from card saves over a broken file without Replace": "test_play_from_cue_card_in_2_0",
 "ui2 page: the play-from card sends no id, so a rename is a delete and an add": "test_play_from_cue_card_in_2_0",
-"ui2 page: the slot's button acts on whatever shows at the lift": "test_ui2_show_tab_in_a_browser",
+"ui2 page: the slot's button acts on whatever shows at the lift": "test_ui2_alert_hold_acknowledge_from_every_tab",
 "ui2 page: two pins both say just Stop": "test_ui2_page_makes_only_1_0_presses",
 "ui2: 2.0 is served without 1.0's rules written in": "test_ui2_screen_served",
 "ui2: the show network cannot reach the 2.0 page": "test_ui2_screen_served",

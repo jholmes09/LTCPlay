@@ -121393,6 +121393,13 @@ window.__off = false; await h.sleep(800); out.on = act();
 q("al-act").click(); await h.sleep(200); out.quick = msg();
 await h.sleep(1200);
 q("al-act").click(); await h.sleep(800); out.later = msg();
+// The slot changes under a finger that is already down, and the finger
+// lifts well after the one second wait: the press is for what showed when
+// it went down, so nothing is done and it says so (the weekly sweep of
+// 2026-11-29 and the release gate of 2026-12-02: nothing tested this).
+q("al-act").dispatchEvent(new PointerEvent("pointerdown", {bubbles:true, pointerType:"touch", isPrimary:true, pointerId:3}));
+window.__off = true; await h.sleep(2600); out.under_act = act(); out.under_locked = alLocked();
+q("al-act").click(); await h.sleep(300); out.under = msg();
 """
     r = _ui2_drive(chrome, page, rn, steps, size=(412, 600),
                    frag="?tour=0#day",
@@ -121406,6 +121413,10 @@ q("al-act").click(); await h.sleep(800); out.later = msg();
               r["later"] == "No show file found.",
               f"{where}: locked for a second after it came back, then its "
               f"own press (runShow) goes through: {r}")
+        check(r.get("under_act") != "run" and r.get("under_locked") is False
+              and str(r.get("under")).startswith("Nothing done"),
+              f"{where}: the slot changed under a finger already down, "
+              f"lifted after the wait: nothing done, and said: {r}")
     # Hold to continue anyway: a finger down within the second after the
     # slot changed starts nothing.
     pr = _ui2_status_rigcheck()
