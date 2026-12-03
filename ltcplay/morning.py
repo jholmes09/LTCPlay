@@ -1138,7 +1138,17 @@ class Lockout:
                 sorted(l for l in self.lasers if l not in lasers))
 
     def problem(self, cfg):
-        """Why the lock table cannot be trusted or written right now, or ""."""
+        """Why the lock table cannot be trusted or written right now, or "".
+        Read under the table's own lock: a lock or unlock changes the table
+        and then writes the file, and a look between the two saw them
+        differ and refused the next press as "the config changed under a
+        lock" (Jeff's bench, 2026-11-30: Lockout on all flames from a
+        phone sends one press a machine, and most were refused)."""
+        with self._lock:
+            return self._problem(cfg)
+
+    def _problem(self, cfg):
+        """problem(), for a caller that holds self._lock."""
         if self.load_error:
             return (f"the lockout file could not be read ({self.load_error}), "
                     f"so what is locked out is not known; fix or remove the "
@@ -1194,11 +1204,6 @@ class Lockout:
         Nothing is written while the table cannot be trusted (problem):
         a write from a half known table would lift flamesafe's locks."""
         self.wrote = False
-        why = self.problem(cfg)
-        if why:
-            return False, (f"Nothing was locked or unlocked: {why}. The "
-                           f"lockout file was not touched, so flamesafe keeps "
-                           f"enforcing what it holds.")
         table = self.machines if kind == "machine" else self.lasers
         if kind == "machine":
             unit = cfg.by_id.get(uid)
@@ -1210,6 +1215,13 @@ class Lockout:
             return False, f"There is no {kind} called {uid!r}."
         reason = " ".join(str(reason or "").split())[:200]
         with self._lock:
+            # The trust check and the change are one step: no other press's
+            # half made change can be seen between them.
+            why = self._problem(cfg)
+            if why:
+                return False, (f"Nothing was locked or unlocked: {why}. The "
+                               f"lockout file was not touched, so flamesafe "
+                               f"keeps enforcing what it holds.")
             if on:
                 if uid in table:
                     return True, f"{label} is already locked out."
@@ -2612,7 +2624,11 @@ class Morning:
         self.lasers = lasertest.LaserTests(
             self.cfg.lasers, locked=lambda lid: self.lockout.is_locked(
                 "laser", lid), journal=journal, socket_factory=socket_factory,
-            clock=clock, armed=lambda lid: self.laser_arm.is_armed(lid))
+            clock=clock, armed=lambda lid: self.laser_arm.is_armed(lid),
+            # The test brightness (Jeff, 2026-11-29): the conductor's
+            # BEYOND, and never while a show is live or an Abort stands.
+            level=laser_output, permitted=self._live_or_broken,
+            threaded=threaded)
         # The laser arm (Jeff, 2026-10-22; laserarm.py): every laser starts
         # disarmed, and BEYOND's laser output is switched off at once.
         self._night_state = night_state
@@ -3302,6 +3318,9 @@ class Morning:
         v["timed"] = self.purge.timed_view()
         v["group_state"] = self.purge.group_view(self.cfg.banks)
         v["lasers"] = self.lasers.view()
+        # "Lasers at 10% for calibration" while a test has the brightness
+        # up (Jeff, 2026-11-29), else None: why the grids are dim.
+        v["laser_test_level"] = self.lasers.level_view()
         v["laser_arm"] = self.laser_arm.view()
         v["checklists"] = self.checklist.view()
         v["config_error"] = self.config_error

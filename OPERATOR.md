@@ -221,6 +221,10 @@ push those off a small screen), with Stop announcement beside them; on the Strea
 
 - One press plays. There is no double tap and no hold. Only one plays at
   a time; a second press while one plays is refused.
+- **On a phone** (Jeff, 2026-11-29) they are on the SHOW tab under
+  ANNOUNCE: tap a recording, then Confirm. STOP SOUND is one tap. Playing
+  one needs the Show permission, signed in; anyone can stop the sound.
+  The iPad's station page does not have them.
 - **An announcement always plays, whatever the schedule is doing**
   (Jeff, 2026-10-28: the schedule and the announcements are
   independent). Before the night starts, after the night is over, with
@@ -830,6 +834,14 @@ lockout). It needs screen arming on (Programming, Arming from a screen)
 and the Stream Deck program running, signed in as someone who may arm.
 Signed out it is view only; Stop always works.
 
+**Show control may be on** (Jeff, 2026-11-29): the cleaning is refused
+only while a show is playing, on a Hold, while a show file is starting,
+and with show control on and a show file that follows incoming timecode.
+A show starting stops it before the rig comes up, and Resume or Start
+now waits for flamesafe to report the wave flamers off: if it does not,
+the start is refused and the show stays held. A scheduled start cannot
+be refused, so it raises a flames alert instead.
+
 **It stops at once, the ignition off first and then the wave flamers
 disarmed,** on: Stop (anywhere); Hold; any disarm anywhere; the
 wave flamers disarming by themselves; flamesafe not reporting; a wave
@@ -1084,10 +1096,14 @@ channel, and is either ARMED or DISARMED.
   ANNOUNCE, and a hold (0.7 s, the ring fills) is the hazers. The
   announcements page's key 5 is always BACK.
 - **Levels.** Levels on the show screen (Hazers on the narrow tile): each
-  hazer's Haze and Fan, 0 to 100 percent, 5 a tap. **Same for all
-  hazers** sets every hazer at once. They take effect at once, during a
-  show too, and are kept on the show PC (ltcplay_hazers.json in the
-  settings folder) for the next night. They start at 0. The Stream Deck
+  hazer has **Low**, **Med** and **High**. One press sets that hazer's
+  Haze and Fan together. Minus and plus step Haze or Fan by 10 from where
+  it is, and a level that matches no preset lights none of the three.
+  **Same for all hazers** sets every hazer at once. The
+  numbers behind the three are `hazer_presets` in ltcplay_remote.json.
+  They take effect at once, during a show too, and are kept on the show
+  PC (ltcplay_hazers.json in the settings folder) for the next night. They
+  start at 0. The Stream Deck
   does not set levels.
 - **When they run.** An armed hazer runs at its levels for the whole time
   a show is playing, from its start to its end. Not during the rig check
@@ -1114,13 +1130,14 @@ channel, and is either ARMED or DISARMED.
   (HAZE ON in the top bar, HAZE TEST on its tile) only when the engine
   says so; Not known with no contact, and then the button is Turn off.
   - Each turns off by itself 60 s after its press.
-  - Off on Stop, a Hold press, Hazers off, a show or show control
-    starting.
-  - Allowed on any Hold (between shows, after a Stop, or during a show),
-    show control on or off, and with no schedule loaded with show
-    control off. Refused while a show plays, while the show clock plays,
-    while a show file is starting, and with show control on when not on
-    Hold (Jeff, 2026-11-14). Resume turns it off first.
+  - Off on Stop, a Hold press, Hazers off, a show starting or a show
+    file starting.
+  - Refused only while a show plays: the scheduled show, the show clock
+    playing a cue, or a show file starting (Jeff, 2026-11-29). Between
+    shows and on any Hold it runs with show control on or off. One
+    exception: with show control on and a show file that follows
+    incoming timecode it is refused off a Hold, because a show can play
+    at any moment. Resume turns it off first.
   - Off if this screen goes quiet 10 s.
   It needs the arm row (as arming a hazer) and every check arming a
   hazer has, and a Haze level above 0 on each hazer turned on.
@@ -2017,7 +2034,12 @@ stop:
   again. On the Stop's Hold, before Resume, you may test anything, as on
   any Hold, also one pressed during a show (Jeff, 2026-11-14): fire a
   flame test, run a timed purge or the hazer test (show control may stay
-  on during any Hold), arm a laser and run its test. A laser armed on Hold stays dark
+  on during any Hold), arm a laser and run its test. The timed purge and
+  the hazer test are refused only while a show is playing (Jeff,
+  2026-11-29): between shows they run with show control on or off, and
+  a show starting ends them. One exception: with show control on and a
+  show file that follows incoming timecode, a show can play at any
+  moment, so off a Hold they are refused until show control is off. A laser armed on Hold stays dark
   while held. Resume does not disarm it (Jeff's ruling): it lights with
   no fresh arm when the show plays again (at once after a Hold during a
   show, else at the next show start). Armed is not safe: disarm it
@@ -2201,13 +2223,18 @@ the Schedule tab's editor (the schedule file's `after_last_show`):
   until the hand over), but the pixels stay on the idle look. A red
   **End of night** button then shows in the next-step bar at the top of
   every tab. Tap it twice (like Stop show) and the pixels go black: the
-  night is closed exactly as Close for the night closes it. Anyone may
-  press it, signed in or not; the journal and the audit log say who, or
-  "signed out".
+  night is closed exactly as Close for the night closes it. Only a
+  signed-in person can press it (Jeff, 2026-11-28), and it signs
+  everyone out on every screen; the journal and the audit log say who.
+
+End of night is there for a signed-in person on every night, whether or
+not the idle look is kept, once the night's last show is over (never
+while a show is playing or still to come): on a night that went dark it
+only signs everyone out.
 
 | While the idle look is held | What happens |
 | --- | --- |
-| End of night, tapped twice | the pixels go black; the night is closed for good (a restart or a schedule save never holds it again) |
+| End of night, tapped twice | the pixels go black; the night is closed for good (a restart or a schedule save never holds it again); everyone is signed out on every screen |
 | One tap only | nothing is sent; after 3 s the message line says "End of night not sent: tap twice" |
 | Stop | a complete halt as always, and the held look ends: the pixels go black, the night is closed for good |
 | Show control off | everything a Stop does but the Hold, so the same: black, closed for good |
@@ -2215,7 +2242,6 @@ the Schedule tab's editor (the schedule file's `after_last_show`):
 | Start now | an extra show starts; when it ends by itself the idle look is held again, with End of night |
 | The hand over to the next night (2 AM, or earlier for an early next night) | the held look ends, the pixels go black, the journal says so, and the next night starts as it always does |
 | ltcplay restarts | the look is held again (and End of night shows) only if it was held before the restart; a night that was black stays black |
-| Everyone is signed out 10 minutes after the last show | the look stays; End of night still works signed out |
 | The schedule is saved with "Go dark" | the held look ends: the pixels go black |
 
 The setting only changes what the pixels do. Nothing is armed or lit
@@ -2318,7 +2344,7 @@ Continue anyway then leaves video, lasers and flames off.
 |---|---|---|
 | Audio | the show audio interface open and taking audio (a new buffer within 1 s), the show's audio loaded | yes |
 | Announcements | the announcement output attached and the Delayed recording playable, for the announcement buttons. Advisory (Jeff, 2026-10-30: nothing plays on the PA by itself): a problem shows as "Announcements WARNING: ..." in the checklist and never fails the check, holds a show or needs Continue anyway | no, a warning only |
-| Booth speaker | its output attached (only when one is set up) | yes, when set up |
+| Booth speaker | its output attached (only when one is set up). Advisory (Jeff, 2026-11-27): a booth speaker that is named but not attached shows as "Booth speaker WARNING: ..." in the checklist and never fails the check, holds a show or needs Continue anyway | no, a warning only |
 | Timecode | Art-Net timecode (30 frames a second) going out with no receiver refusing it; BEYOND's black zone stream flowing | yes |
 | Video | MadMapper running; the screens taken to black first; the show bank selected; a test timecode from 00:00:00:00 sent to MadMapper ALONE; its heartbeat (/float-1) answering AND moving at about real time; MadMapper then parked on frame 0 | yes |
 | MadMapper output | MadMapper's video output on: a full-screen MadMapper window with no title bar filling the projector's display, read from Windows' window list (nothing is sent to MadMapper). With `madmapper_output_monitor` 0 (the default) any display but the rack screen's counts; n: only display n. One display only (the projector not detected), a setting past the displays this PC has, or a list that cannot be read: fails. Not checked when MadMapper is on another PC or `madmapper_output_check` is false | yes |
@@ -2709,16 +2735,10 @@ can still Stop, Hold, Acknowledge and disarm. Anything on the show
 Wi-Fi that can reach that address can see the page, so keep the show Wi-Fi
 to the crew.
 
-After the last show of the night, everyone is signed out on their own:
-10 minutes after the last show ends, every screen that was signed in
-before it ended is signed out, once. It waits while a show is live or on
-Hold, and while anything is armed or going on at the rig (a
-hold to arm, a purge, a laser test, an armed laser or flame group), and
-goes as soon as that is clear. Anyone who signs in after the last show
-ended stays signed in for the rest of the night. It only happens on a
-night with a show on the schedule. An admin
-can change the minutes, or turn it off with 0, on the Users screen
-(USERS.md).
+Nobody is signed out because a show ended. **End of night** (a
+signed-in person taps it twice) signs everyone out on every screen. At
+4 AM after a night that had shows, everyone still signed in is signed
+out; a dark day's 4 AM signs nobody out (USERS.md).
 
 On the iPad, on the show Wi-Fi, open `http://<that address>:7878/`. It goes
 straight to the show screen. Everything you need during a show is on that
@@ -2999,13 +3019,16 @@ Only for the people the SuperUser has let in (SUPERUSER.md).
 
 - Sign in to do anything that needs a role.
 - Signed out: view, Stop, Hold, Acknowledge, disarm.
-- Signed out by itself after 30 minutes idle.
+- Stays signed in until you sign out (Jeff, 2026-11-28: it used to sign
+  out by itself after 30 minutes idle). The admin's idle sign out, when
+  one is set, End of night and the 4 AM sign out after a show night
+  still apply.
 
 Tailscale follows the iPad's settings: the role matrix (USERS.md), the
 "Arming from a screen" switch and every rule an iPad has. The one
 difference: from Tailscale every press that needs a role needs a sign-in.
-The 30 minutes stop a forgotten phone staying signed in; they do not
-change what a signed-in person may do. Every press and every refusal is in
+A forgotten phone stays signed in: sign out on it, or lock the phone.
+Every press and every refusal is in
 the audit log as "Tailscale at <address> (<login>)".
 
 ## What it will not do
@@ -3024,6 +3047,20 @@ version of this program that removes it. What there is:
   interval are black. Check it before a season.
 
 Read the honest risk list at the end of README.md before a season.
+
+## Notes: write down an issue or a comment
+
+The rack screen's footer has a Notes button, and the phone's SERVICE tab
+has a NOTES section at the bottom. Type the note and tap Save note (rack
+screen) or ADD (phone); it is listed under the field, newest first. The
+show PC stamps each note with the time, the person signed in and the
+screen it came from, so the list reads "Nov 29 7:42 PM, Dallen, Rack
+screen". Notes are kept in ltcplay_notes.jsonl in the settings folder.
+They are only ever added: no screen can edit or remove one. Writing a
+note needs the checklist permission; anyone can read them. A note that
+did not save stays in the field, with the reason under it, so nothing
+typed is lost. A phone's screen is too small for the footer button, so
+phones use the SERVICE tab.
 
 ## The rack screen's header: mode, version, getting started
 
@@ -3145,8 +3182,31 @@ tab, and the hardware e-stop always works.
   file and loads it at once (tonight's list is rebuilt; nothing is
   started); the engine checks every rule and says what it refused or
   anything to know. Reload from the file reads it again (changes not saved
-  are dropped). Date exceptions in the file are kept as they are; the card
-  says how many. Edits not yet saved stay in the form when the screen
+  are dropped). Date exceptions are on the card below it, Special dates
+  (added 2026-11-26, after Thanksgiving did not run because of a closed
+  date nobody asked for): every exception in the file, its date and
+  weekday, and Closed or its own first show, minutes apart and last show
+  end; a date already past says Past and can still be removed. Change
+  fills the form with that date; Add or change this date puts a date in
+  as Closed or with its own hours (a date that is already there is
+  changed); Remove takes it out. These edit the form only: "Not saved
+  yet" shows on both cards until Save the schedule (on either card)
+  writes the whole file through the same check, so a weekly change and
+  the exceptions are saved together and none is lost. A date field
+  never takes a date that does not exist; a typed date that is not a
+  real one says "Not a real date. Nothing was added.", and a bad date
+  already in the file is refused by Save in the scheduler's own
+  sentence. A date is Past by the scheduler's own night (up to 2 AM it
+  is still the night before). When tonight is closed by a special date,
+  the tonight card says "Closed tonight by a special date." and "Next:
+  None. Closed by a special date.", SHOW's countdown says "Special date,
+  Closed tonight", and the top line says "Closed tonight by a special
+  date." while no show is due or running. On a night with its own hours
+  the tonight card says "Tonight runs special date hours."; the top line
+  says the next show as usual. The shipped example has no exceptions
+  (it had a closed 2026-11-26 and a short 2026-12-24; both are gone): a
+  show PC already set up keeps its own schedule file, so check Special
+  dates there. Closed dates are Jeff's to set. Edits not yet saved stay in the form when the screen
   goes back to SHOW by itself (a new alert, or a minute untouched near a
   show; typing counts as a touch), and the footer says "Unsaved schedule
   edits kept"; opening Schedule again never reads the file over them. A
@@ -3296,8 +3356,7 @@ tab, and the hardware e-stop always works.
   that row is read only. Who may do what: everyone can read it; admins on
   the show PC change it and press Save who may do what. Stop, Hold and
   every disarm always work, for everyone. Audit log (show PC only): its
-  state, Check the chain now, Idle sign out, sign out after the last show,
-  and Save. Nightly upload of the audit log and the night journal (a
+  state, Check the chain now, Idle sign out, and Save. Nightly upload of the audit log and the night journal (a
   SuperUser signed in on the show PC only; for anyone else it is not
   there): server, shared token, time, days kept, Save and Send now; they
   go only to Jeff's own server, nothing else is read or sent, never a

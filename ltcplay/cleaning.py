@@ -334,6 +334,7 @@ class CleaningPanel:
         self._ended = collections.OrderedDict()
         self._confirm = None     # a stop's disarm waiting for flamesafe
         self._aborted = ""       # an Abort landed while the lock was busy
+        self._ended_at = None    # when a run last ended, by this clock
         self.runs = 0
         self.last_cut = ""
         self.last_note = ""      # a go-ahead hold that did not complete
@@ -895,6 +896,13 @@ class CleaningPanel:
         hold let go, then the disarm. The run can never carry on. True when
         a run was live."""
         with self._lock:
+            if self._run is not None:
+                # Whatever ended it (its own Stop, its watcher, a show
+                # start): a show start a moment later still waits for the
+                # disarm (start_wait_group; cold review of 2026-12-02,
+                # P1-1). Written before the run is cleared, so a read
+                # between the two never sees neither.
+                self._ended_at = self._clock()
             r, self._run = self._run, None
             self._aborted = ""
             if r is None:
@@ -974,6 +982,30 @@ class CleaningPanel:
         return 200, {"ok": True, "text": "The wave flamer cleaning is "
                                          "stopped."}
 
+    def end_for_show(self, why):
+        """A show is starting (Remote.tests_off_for_show): the Abort's
+        path, which never waits, said as `why`. The start then waits for
+        flamesafe to report the group off (Remote.purge_off_before_start).
+        The group's name when a run was live, else ""."""
+        if self._run is None:
+            return ""
+        self._abort_now(why)
+        return self.group["name"] if self.group is not None else ""
+
+    def start_wait_group(self, recent_s):
+        """The group's name while a run is live, or one ended (by
+        anything) within the last `recent_s` seconds, else "": what a show
+        start must see flamesafe report off before it goes
+        (Remote.purge_off_before_start)."""
+        if self.group is None:
+            return ""
+        if self._run is not None or self._aborted:
+            return self.group["name"]
+        at = self._ended_at
+        if at is not None and 0 <= self._clock() - at <= recent_s:
+            return self.group["name"]
+        return ""
+
     def on_abort(self, who="", screen="", what="Abort"):
         """Abort (Morning.on_abort, before the Abort's own flame disarm):
         never waits (review of #159, 4). The purge frame is dropped at once
@@ -983,6 +1015,9 @@ class CleaningPanel:
         why = f"{what} pressed by {who or screen or 'someone'}"
         if self._run is None:
             return
+        self._abort_now(why)
+
+    def _abort_now(self, why):
         self._aborted = why
         link = self._link()
         if link is not None:
@@ -1187,7 +1222,7 @@ class CleaningPanel:
 def engine_blockers(remote, link, name, arming=None):
     """Why the engine forbids the cleaning right now, in a sentence, or "":
     the Fireball page's rules (a show live or paused, an Abort standing, a
-    Hold, Run pressed, the show clock playing, live flame programming,
+    Hold, a show file starting, the show clock playing, live flame programming,
     Arrange mode, the lock state not trusted, a purge
     selected or firing, the flame link not sending), the Fireball page
     with a channel on, arming from a screen switched off, the Stream Deck
@@ -1218,9 +1253,12 @@ def engine_blockers(remote, link, name, arming=None):
                         f"{str(getattr(a, 'text', '')).rstrip('.')}. "
                         f"Deal with it and Acknowledge it first.")
         with remote._arm_lock:
+            # Live as the engine itself counts it (remote.hold_live; it
+            # was a 0.25 s literal, the hold's whole life before the slow
+            # link change, round 2 of the cold review of #303, N1).
+            now = remote.clock()
             holds = [h for h in remote._holds.values()
-                     if h.get("group") != name and
-                     remote.clock() - h["beat"] <= 0.25]
+                     if h.get("group") != name and remote.hold_live(h, now)]
         if holds:
             return (f"{holds[0]['who'] or holds[0]['device']} is holding to "
                     f"arm {holds[0]['group']}. One flame group at a time.")

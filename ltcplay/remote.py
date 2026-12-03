@@ -44,13 +44,24 @@ press of that group's key. The deck owns flamesafe's arm link and runs its
 own rules (the hold, the refractory window) and flamesafe runs all of its
 own (consent, dwell, the window after a disarm_all, the
 round-4 veto, the second-copy guard) exactly as for a finger on the deck.
-It needs a listed address (above), a page status and a
-flamesafe status no older than ARM_FRESH_S, heartbeats the engine actually
-received for SCREEN_HOLD_S, and screen_arming on in ltcplay_remote.json
+It needs a listed address (above), a page status no older than
+ARM_PAGE_FRESH_S and a flamesafe status no older than ARM_FRESH_S,
+heartbeats the engine actually received for SCREEN_HOLD_S (each gap counted
+for ARM_BEAT_CREDIT_S at most), and screen_arming on in ltcplay_remote.json
 (OFF unless the file says true; the Programming screen on the show machine
-itself turns it on and off, route screen-arming). A gap in the heartbeats,
-a Stop, a disarm or a sign out lets the hold go; an interrupted hold
-never carries on.
+itself turns it on and off, route screen-arming). A gap in the heartbeats
+longer than ARM_BEAT_GAP_S, a Stop, a disarm or a sign out lets the hold
+go; an interrupted hold never carries on. A group once armed is never
+disarmed by a page going quiet (Jeff, 2026-11-24).
+
+TAP, THEN CONFIRM (Jeff, 2026-11-27; confirmarm.py): a phone's two taps
+(arm-request, then arm-confirm with its one-use ticket, the same device
+and person, 0.3 to 5 s apart) stand in for the finger. The engine then
+makes that hold's first press itself and beats it, 0.1 s apart and for
+3 s at most, through arm_hold above with every rule above. Nothing else
+changes: the Stream Deck program and flamesafe see a screen hold. A Stop,
+a disarm, a sign out or arming switched off ends it; lifting a finger does
+not, and neither does the schedule's Hold, which cuts no hold to arm.
 
 Every refusal is said on the page in a sentence that names the reason
 (2026-10-22, Jeff: "I'm supposed to be able to enable flames via the
@@ -146,14 +157,27 @@ FLAME_STALE_S = 1.0
 # The routes this module answers, and nothing else. No "arm" among them.
 CONTROL_ROUTES = ("start-now", "hold", "resume",
                   "disarm-all", "stop", "run-off", "start-at-cue")
-# End of night (Jeff, 2026-11-14): the idle look the schedule holds after
-# the last show (after_last_show "idle") ends, to black. Anyone may press
-# it, signed in or not, like Stop (users.REMOTE_ROUTES: "safety"); the
-# page sends it only after a deliberate second tap, and the engine takes
-# it only with {"confirmed": true}.
+# End of night (Jeff, 2026-11-14 and 2026-11-28): the idle look the
+# schedule holds after the last show (after_last_show "idle") ends, to
+# black, when one is held, and EVERYONE is signed out, everywhere,
+# Tailscale included. There for a signed-in person, any role, once the
+# night's last show is over, idle look held or not; with users set up,
+# never for nobody (2026-11-28, reversing 2026-11-14's "anyone"). Never
+# while a show is live or still to come tonight. The page sends it only after a
+# deliberate second tap, and the engine takes it only with
+# {"confirmed": true}.
 END_OF_NIGHT_ROUTES = ("end-of-night",)
-END_OF_NIGHT_CONFIRM = ("Tap End of night twice to end the idle look. "
-                        "Nothing was changed.")
+END_OF_NIGHT_CONFIRM = ("Tap End of night twice. Nothing was changed.")
+END_OF_NIGHT_SIGN_IN = ("Sign in to press End of night. Nothing was "
+                        "changed.")
+END_OF_NIGHT_LIVE = ("A show is playing. End of night is for after the "
+                     "last show. Nothing was changed.")
+END_OF_NIGHT_TO_COME = ("A show is still to come tonight. End of night is "
+                        "for after the last show. Nothing was changed.")
+# The backstop: this hour, in the show's time zone, after a night that had
+# shows on the schedule, everyone signed in before it is signed out.
+SIGNOUT_BACKSTOP_HOUR = 4
+SIGNOUT_BACKSTOP_DAYS = 8
 # Stop from a screen (Jeff, 2026-10-28; review of #144, F7): the Stream
 # Deck's complete halt (Remote.halt). Since 2026-10-30 Stop leaves Run on
 # and holds the schedule instead; "run-off" is the halt with no Hold and
@@ -190,6 +214,62 @@ CONFIRM_ROUTES = frozenset(("start-now", "start-at-cue"))
 # and runs every one of its own and flamesafe's rules on it. See
 # flamesafe/CONTRACT.md, "Arming from a screen".
 ARM_ROUTES = ("arm-hold", "arm-release", "group-disarm")
+# Tap, then confirm, to arm one flame group from a phone (confirmarm.py,
+# Jeff 2026-11-27). No new way to arm: the engine beats its own arm-hold.
+CONFIRM_ARM_ROUTES = ("arm-request", "arm-confirm")
+# Tap, then confirm, for a timed purge from a phone (confirmpurge.py, Jeff
+# 2026-11-27). No new way to purge: the engine asks the Startup page's own
+# routes (morning_post) in the phone's name.
+CONFIRM_PURGE_ROUTES = ("purge-request", "purge-confirm")
+# The phone page's master DISARM (Jeff, 2026-11-27): one press, one
+# request, and the engine does every step itself. It ALWAYS disarms every
+# flame group (the fireball's is one of them): that is not a setting.
+# What else it does is this show machine's setting, phone_master_disarm in
+# ltcplay_remote.json, three switches:
+#   "hazers": true   also every hazer off
+#   "lasers": true   also every laser disarmed
+#   "stop": false    then Stop the show
+# A setting that is missing or cannot be read is hazers and lasers on,
+# Stop off (a stored Stop is not kept by a file that cannot be read: the
+# button's label says what it does either way). master-disarm is a
+# safety press, never refused. master-disarm-mode changes the switches:
+# the settings row (an admin), and never while a show plays or anything is
+# armed, so the red button never changes its meaning under someone relying
+# on it.
+PHONE_MASTER_DEFAULT = {"hazers": True, "lasers": True, "stop": False}
+# A master DISARM older than this when it arrives (a phone that lost its
+# link and kept trying) disarms everything and does not Stop.
+MASTER_STOP_FRESH_S = 10.0
+# An arm of a hazer or a laser, or a laser test, from the network that
+# carries the status it was pressed on (`seen`; the phone page and the
+# station page both send it) is refused when a Stop came, or anything of
+# that kind went off by any path, after that status was served: a request
+# delayed in flight never arms over a disarm it could not have known of.
+# Never judged for a press on this machine itself (its own screen, the
+# Stream Deck program), and a press with no `seen` is as before.
+ARM_AFTER_CUT = ("A Stop, a Hold or a Disarm was pressed after this screen "
+                 "last heard from the show PC. Nothing was armed. Tap "
+                 "again.")
+
+
+def master_switches(v, path=""):
+    """phone_master_disarm checked: a dict of the three switches, each the
+    JSON word true or false; one left out keeps its default."""
+    where = f"{path}: " if path else ""
+    if not isinstance(v, dict) or any(k not in PHONE_MASTER_DEFAULT
+                                      for k in v):
+        raise ValueError(f"{where}phone_master_disarm must be an object "
+                         f"with hazers, lasers and stop.")
+    out = dict(PHONE_MASTER_DEFAULT)
+    for k, x in v.items():
+        if x is not True and x is not False:
+            raise ValueError(f"{where}phone_master_disarm.{k} must be true "
+                             f"or false.")
+        out[k] = x
+    return out
+
+
+MASTER_ROUTES = ("master-disarm", "master-disarm-mode")
 ARM_FRESH_S = 1.0      # the page's status, and flamesafe's, no older
 # Disarm all flame groups is a plain disarm through the Stream Deck (Jeff,
 # 2026-10-23): it goes that way only while the deck read this engine within
@@ -226,10 +306,69 @@ GROUP_DISARM_STEP_S = 0.02
 # purge_off_before_start; #266 with #269, 2026-11-14): longer than the
 # Stream Deck's PURGE_STALE_GRACE_S (1 s) plus a status and the settle.
 PURGE_START_CONFIRM_S = 1.5
+_START_WAIT_LOCK = threading.Lock()   # Remote._start_wait_groups
+# A wave flamer cleaning that ended this long ago or less, by anything, is
+# still waited for at a show start (its disarm is confirmed within 1 s,
+# else Disarm all goes).
+CLEANING_END_RECENT_S = 3.0
 PURGE_STILL_ARMED = ("A purge group is still armed: press Clear, then try "
                      "again.")
-BEAT_STALE_S = 0.25    # a hold with no heartbeat for this long is let go
 SCREEN_HOLD_S = 1.0    # beat-evidenced hold before the deck may fire
+# Arming from a phone on a slow link (Jeff, 2026-11-24: "I don't think you
+# should drop the arm at all if a phone loses signal"). Over Tailscale and
+# 5G, round trips of 250 ms or more cut every hold when a gap of 0.25 s
+# between beats let it go. The proof that a finger is down is now split in
+# two, so a slow link costs time and never adds it:
+#   ARM_BEAT_GAP_S: a hold with no beat for this long is let go (was
+#     0.25 s). It covers the page's first beat, which waits for the
+#     start's answer (one round trip, up to 0.4 s plus jitter), and a 1.0 s
+#     stall of the link plus the 0.1 s beat period, with 0.4 s to spare
+#     for a lost packet's resend. It is also the bound on a dead phone or
+#     a lifted finger whose let-go never arrives: the hold ends, and the
+#     Stream Deck lets go of it, within this of the last beat.
+#   ARM_BEAT_CREDIT_S: the most of any one gap that counts toward
+#     SCREEN_HOLD_S (the old 0.25 s, the most a gap could ever count
+#     before), so a stall followed by a bunched burst counts 0.25 s.
+#   ARM_BEAT_PERIOD_S: the page's beat period (remote2.html HOLD_BEAT_MS,
+#     selftest pins the two together). The engine times beats when they
+#     ARRIVE; a link that queues (a 5G uplink) can deliver beats sent in
+#     a 0.5 s touch spread over 1.5 s (cold review of #303, F1). The page
+#     sends the first beat only once the press is answered (one round
+#     trip) and at most one a tick after it, so the Nth beat was sent at
+#     least one round trip plus (N - 1) periods after the press: a hold
+#     counts min(the gaps credited, N x ARM_BEAT_PERIOD_S). SCREEN_HOLD_S
+#     then needs 10 beats, a finger proved down for at least 0.9 s plus a
+#     round trip whatever the link does to arrival times. On a good link
+#     the gaps still decide, so a hold completes at the same beat as
+#     before (the 11th from the page, the 10th from the cleaning's own
+#     beats 0.1 s apart).
+#   ARM_PAGE_FRESH_S: how old the page's status (the `seen` it sends) may
+#     be at a press or beat of a hold (was ARM_FRESH_S, 1 s). The page
+#     reads the status every 0.25 s after the last answer, so on a 0.4 s
+#     link its status is up to two round trips, a poll gap and the
+#     engine's time old when a beat lands (about 1.2 s), and a 1.0 s stall
+#     adds to that: 2.5 s. A hold may never start from a status older than
+#     a Stop or a disarm that cut holds (ARM_CUT), whatever its age.
+# flamesafe's own status stays at ARM_FRESH_S: that is the engine's link
+# to flamesafe on the show PC, not the phone's.
+ARM_BEAT_GAP_S = 1.5
+ARM_BEAT_CREDIT_S = 0.25
+ARM_BEAT_PERIOD_S = 0.1
+# The press to its first beat (round 2 of the cold review of #303, N2):
+# the page beats only once the press's answer is back, so that gap holds
+# one whole round trip (0.4 s) more than any other, and a 1.0 s stall
+# right after the press made it 1.54 to 1.57 s. It may be ARM_BEAT_GAP_S
+# plus that round trip, with the same slack: 2.0 s. The press proves
+# nothing by itself (no beat, nothing counted), so only the bound on a
+# phone that vanishes straight after its press moves, to 2.0 s; after any
+# beat it is ARM_BEAT_GAP_S again. Every check of whether a hold is live
+# goes through Remote.hold_live.
+ARM_FIRST_GAP_S = 2.0
+ARM_PAGE_FRESH_S = 2.5
+ARM_CUT = ("A Stop or a disarm came after the status this screen is "
+           "showing. Lift your finger and hold again.")
+CONFIRM_ARM_CUT = ("A Stop or a disarm came after Arm was tapped. Tap Arm "
+                   "again. Nothing was armed.")
 # The Morning and Shutdown page (Jeff, 2026-10-17; morning.py, MORNING.md).
 # None of these touches the arm link: the purge selection is published on
 # deck-input for the Stream Deck process to act on, the fire heartbeat sets
@@ -319,7 +458,8 @@ GET_ROUTES = ("whoami", "status", "network", "tailscale", "deck-input",
     CLEANING_GET_ROUTES + PLAY_FROM_GET_ROUTES + FIREBALL_TIMELINE_GET_ROUTES
 # "alert" (alerts.py, 2026-10-12): raise and clear only from this machine
 # (the Stream Deck process, over loopback); Acknowledge from any page.
-POST_ROUTES = CONTROL_ROUTES + TRANSPORT_ROUTES + ARM_ROUTES + (
+POST_ROUTES = CONTROL_ROUTES + TRANSPORT_ROUTES + ARM_ROUTES + \
+    CONFIRM_ARM_ROUTES + CONFIRM_PURGE_ROUTES + MASTER_ROUTES + (
     "network", "tailscale", "screen-arming", "alert", "live-flame",
     "announce-output", "announce-test-tone", "preshow-audio") + \
     MORNING_POST_ROUTES + FUEL_POST_ROUTES + FIREBALL_POST_ROUTES + \
@@ -346,6 +486,12 @@ SHOWS_POST_ROUTES = ("fuel-shows",)
 POST_ROUTES = POST_ROUTES + SHOWS_POST_ROUTES + HAZE_FLUID_POST_ROUTES
 # End of night (Jeff, 2026-11-14), above with CONTROL_ROUTES.
 POST_ROUTES = POST_ROUTES + END_OF_NIGHT_ROUTES
+# Operator notes (notes.py; Jeff, 2026-11-29): GET the newest, POST one
+# more. From any screen; adding one is the checklist row (users.py).
+NOTES_GET_ROUTES = ("notes",)
+NOTES_POST_ROUTES = ("note-add",)
+GET_ROUTES = GET_ROUTES + NOTES_GET_ROUTES
+POST_ROUTES = POST_ROUTES + NOTES_POST_ROUTES
 # The Booth speaker card (boothcard.py, Jeff 2026-11-19): GET the card,
 # POST {"action": "save"} or {"action": "test"}. The show PC only
 # (LOCAL_ONLY below), the Settings row (users.py).
@@ -396,7 +542,10 @@ LOCAL_ONLY = LOCAL_ONLY | frozenset(HAZE_FLUID_POST_ROUTES)
 # Operator announcements (announce.py; Jeff, 2026-10-26): the rack screen's
 # three buttons and its Stop, and the Stream Deck's page 2 keys, which post
 # here from this machine. One press plays (no double tap). From the show
-# machine only: a public announcement is not an iPad press. Between shows
+# network too (Jeff, 2026-11-29, for the phone page's SHOW tab: before
+# that, the show machine only): a Play there is a show press like Start
+# now (users.py: the Show permission, signed in), tapped and then
+# confirmed on the phone. Between shows
 # a Play Holds the schedule first; during a show it plays over the show and
 # Holds, pauses and stops nothing. Stop ends the announcement's audio only.
 ANNOUNCE_ROUTES = ("announce-play", "announce-stop")
@@ -462,7 +611,6 @@ UPLOAD_CARD_JS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 UPLOAD_PASSWORD = "Type your password to save. Nothing was changed."
 USER_POST_ROUTES = ("signin", "signout", "my-password", "users",
                     "role-matrix", "clear-lockouts", "idle-signout",
-                    "last-show-signout",
                     "audit-settings", "audit-upload-now", "audit-verify")
 
 # Any of these on a request means something forwarded it. A browser on the
@@ -749,6 +897,42 @@ def check_show_address(text):
     return str(ip)
 
 
+# Hazer presets (Jeff, 2026-11-29: "High/Med/Low presets so it jumps to
+# pre-determined settings rather than being a specific number that we
+# click up and down", on the phone and the rack screen). One press sets a
+# hazer's Haze and Fan together. The numbers are this file's
+# "hazer_presets" (percent), these when it says nothing.
+HAZER_PRESET_IDS = ("low", "med", "high")
+HAZER_PRESET_NAMES = {"low": "LOW", "med": "MED", "high": "HIGH"}
+# Haze 30, 65 and 100 are Jeff's (2026-11-29); the Fan numbers are
+# placeholders until he gives his.
+HAZER_PRESETS_DEFAULT = {"low": {"haze": 30, "fan": 50},
+                         "med": {"haze": 65, "fan": 75},
+                         "high": {"haze": 100, "fan": 100}}
+
+
+def check_hazer_presets(v, path):
+    """ "hazer_presets" as it must be: low, med and high, each a Haze from
+    1 to 100 and a Fan from 0 to 100, whole percent. Else ValueError."""
+    if not isinstance(v, dict) or sorted(v) != sorted(HAZER_PRESET_IDS):
+        raise ValueError(f"{path}: hazer_presets must have exactly low, "
+                         f"med and high.")
+    out = {}
+    for k in HAZER_PRESET_IDS:
+        d = v[k]
+        if not isinstance(d, dict) or sorted(d) != ["fan", "haze"]:
+            raise ValueError(f"{path}: hazer_presets {k} must have a haze "
+                             f"and a fan.")
+        for f, lo in (("haze", 1), ("fan", 0)):
+            n = d[f]
+            if isinstance(n, bool) or not isinstance(n, int) or \
+                    not lo <= n <= 100:
+                raise ValueError(f"{path}: hazer_presets {k} {f} must be a "
+                                 f"whole number from {lo} to 100.")
+        out[k] = {"haze": d["haze"], "fan": d["fan"]}
+    return out
+
+
 def load_settings(folder=None):
     """{"show_network_address": str or None, "flamesafe_config": str or
     None}. A missing file is all None; a broken one raises ValueError."""
@@ -773,10 +957,13 @@ def load_settings(folder=None):
     out = {"show_network_address": None, "flamesafe_config": None,
            "screen_arming": False, "purge_arming": True, "booth_alert": None,
            "tailscale_remote": False, "tailscale_logins": [],
+           "phone_master_disarm": dict(PHONE_MASTER_DEFAULT),
            "alert_pixels": None,
            "purge_timed_max_s": TIMED_MAX_DEFAULT_S,
            "purge_timed_s": TIMED_DEFAULT_S,
            "pump_max_s": PUMP_MAX_DEFAULT_S,
+           "hazer_presets": {k: dict(d) for k, d in
+                             HAZER_PRESETS_DEFAULT.items()},
            "path": path}
     if not os.path.exists(path):
         return out
@@ -796,11 +983,17 @@ def settings_from_doc(doc, path, out=None):
         out = {"show_network_address": None, "flamesafe_config": None,
                "screen_arming": False, "purge_arming": True,
                "tailscale_remote": False, "tailscale_logins": [],
+           "phone_master_disarm": dict(PHONE_MASTER_DEFAULT),
                "booth_alert": None, "alert_pixels": None,
                "purge_timed_max_s": TIMED_MAX_DEFAULT_S,
                "purge_timed_s": TIMED_DEFAULT_S,
                "pump_max_s": PUMP_MAX_DEFAULT_S,
                "path": path}
+    out.setdefault("hazer_presets",
+                   {k: dict(d) for k, d in HAZER_PRESETS_DEFAULT.items()})
+    if isinstance(doc, dict) and "hazer_presets" in doc:
+        out["hazer_presets"] = check_hazer_presets(doc["hazer_presets"],
+                                                   path)
     if not isinstance(doc, dict):
         raise ValueError(f"{path} is not a settings object.")
     if doc.get("show_network_address"):
@@ -816,6 +1009,9 @@ def settings_from_doc(doc, path, out=None):
         if v is not True and v is not False:
             raise ValueError(f"{path}: screen_arming must be true or false.")
         out["screen_arming"] = v
+    if "phone_master_disarm" in doc:
+        out["phone_master_disarm"] = master_switches(
+            doc["phone_master_disarm"], path)
     if "tailscale_remote" in doc:
         # Only the JSON word true turns it on, as for screen_arming.
         v = doc["tailscale_remote"]
@@ -1695,6 +1891,7 @@ class FlameStatus:
 
     def __init__(self, ip, port, key, names=(), clock=time.monotonic):
         self.ip, self.port, self.key = ip, port, key
+        self.offs = 0     # groups seen going from armed to not
         self.names = list(names)
         self.clock = clock
         self.last = None
@@ -1734,6 +1931,19 @@ class FlameStatus:
     def note(self, data):
         obj = decode_status(data, self.key)
         if obj is not None:
+            # A group flamesafe reported armed and now does not: counted
+            # (never sent anywhere), so a disarm on the Stream Deck's own
+            # key, which this engine is not told of, is still a cut to
+            # the confirmed purge (Remote.purge_cut_mark).
+            try:
+                was = [str(g.get("armed", "")) == "armed"
+                       for g in (self.last or {}).get("groups") or []]
+                now = [str(g.get("armed", "")) == "armed"
+                       for g in obj.get("groups") or []]
+                self.offs += sum(1 for i, w in enumerate(was)
+                                 if w and not (i < len(now) and now[i]))
+            except Exception:                    # noqa: BLE001
+                self.offs += 1
             self.last, self.last_at = obj, self.clock()
 
     def stop(self):
@@ -2180,10 +2390,6 @@ class Remote:
         # the reason it is not checked (web._attach_mm_output).
         self.mm_output = None
         self.mm_output_why = ""
-        # The last show seen ended ({"night", "ended"}), kept so a night
-        # that closes at its 02:00 reset before the sign-out is due still
-        # gets it (review of PR #125, P2-8).
-        self._last_show_seen = None
         # madmapperwatch.MadMapperWatch, set by web.serve with MadMapper
         # configured, and its heartbeat Watchdog and HeartbeatConfig: the
         # Video lamp says whether MadMapper is running before a show plays.
@@ -2206,6 +2412,22 @@ class Remote:
         # fireball_practice.Practice, web.serve
         self.fireball_practice = None
         self.cleaning = None         # cleaning.CleaningPanel, web.serve
+        # confirmarm.ConfirmArm, built on the first Arm tap (confirm_arming).
+        # A test sets confirm_arm_threaded False and ticks it itself.
+        self.confirm_arm = None
+        self.confirm_arm_threaded = True
+        self._confirm_arm_lock = threading.Lock()
+        self._master_mode = None     # (clock, mode): read once a second
+        self._master_lock = threading.RLock()
+        self._master_last = None     # the last mode read, whatever its age
+        # Arms delayed in flight (ARM_AFTER_CUT): when each kind last went
+        # off (clock, wall), and what was armed when last looked at.
+        self._risk_cuts = {}
+        self._risk_prev = {}
+        self._risk_lock = threading.Lock()
+        # confirmpurge.ConfirmPurge, built on the first Purge tap.
+        self.confirm_purge = None
+        self.confirm_purge_threaded = True
         # hazers.Hazers, set by web.serve (Fire & Ice with a flame link),
         # and the "hazers" mismatch alert's sentence and id.
         self.hazers = None
@@ -2226,6 +2448,9 @@ class Remote:
         self.live_flame = None       # flameprog.LiveFlame, set by web.serve
         self.clock = clock
         self.wall = wall
+        # An engine start is a cut to every arm pressed on a status from
+        # the engine before it (everything starts disarmed).
+        self._risk_cut("all")
         self._log = log
         self.marks = {"a": None, "b": None}     # loop marks, show seconds
         # The Programming playhead on the show audio (playhead.py): one
@@ -2256,6 +2481,11 @@ class Remote:
         self._arm_lock = threading.Lock()
         self._holds = {}
         self._hold_ids = 0
+        # When holds were last cut (engine wall seconds), for every group
+        # ("all") and per group: a hold never starts from a page status
+        # served before that (ARM_CUT), however young ARM_PAGE_FRESH_S
+        # would call it.
+        self._arm_cut = {}
         self._disarms = collections.deque(maxlen=64)
         # Disarm ids start from the wall clock in milliseconds (review of
         # PR #97, P2-3): the Stream Deck's ScreenKeys keeps the highest id
@@ -2611,6 +2841,10 @@ class Remote:
             return cleaning_mod.route_get(self.cleaning, ctx, self.wall)
         if name in PLAY_FROM_GET_ROUTES:
             return self.play_from_get(query, ctx)
+        if name in NOTES_GET_ROUTES:
+            v = self._notes().view()
+            v["served_at"] = int(self.wall() * 1000)
+            return 200, v
         if name in FIREBALL_TIMELINE_GET_ROUTES:
             return self.fireball_timeline_get(query)
         if name in FIREBALL_PRACTICE_GET_ROUTES:
@@ -2618,7 +2852,17 @@ class Remote:
         return 404, {"error": "no such thing here"}
 
     def post(self, route, body, ctx):
-        """(code, body, extra headers)."""
+        """(code, body, extra headers). Every press is bracketed by a look
+        at what is armed (_risk_observe), before it and after it: whatever
+        a press from any screen, or the Stream Deck, took off is a cut by
+        the time the next arm is judged, with no status poll in between."""
+        self._risk_observe()
+        try:
+            return self._post(route, body, ctx)
+        finally:
+            self._risk_observe()
+
+    def _post(self, route, body, ctx):
         name = route[len("/api/remote/"):]
         body = body if isinstance(body, dict) else {}
         # The nightly upload (users.UPLOAD): a SuperUser here, or the same
@@ -2738,6 +2982,8 @@ class Remote:
                                              ctx),) + ({},)
         if name in ANNOUNCE_ROUTES:
             return (*self.announce_post(name, body, ctx),) + ({},)
+        if name in NOTES_POST_ROUTES:
+            return (*self.note_add(body, ctx),) + ({},)
         if name in HAZER_POST_ROUTES:
             return (*self.hazer_post(name, body, ctx),) + ({},)
         if name in PLAY_FROM_POST_ROUTES:
@@ -2753,14 +2999,14 @@ class Remote:
         if name in FIREBALL_PRACTICE_POST_ROUTES:
             return (*self.fireball_practice_post(body, ctx),) + ({},)
         if name in END_OF_NIGHT_ROUTES:
-            # Only takes something away (the held idle look, to black):
-            # never refused for a stale page or a sign in, from any
-            # surface; only the deliberate second tap is asked for.
+            # Never refused for a stale page; with users set up, for
+            # nobody signed in (end_of_night_press).
             stamp = getattr(self.schedule, "stamp_press", None)
             if stamp is not None:
                 stamp()
             who, screen, _surface = self._actor(ctx, body)
-            return (*self.end_of_night_press(who, screen, body),) + ({},)
+            return (*self.end_of_night_press(who, screen, body, ctx),) + (
+                {},)
         if name in CONTROL_ROUTES or name in TRANSPORT_ROUTES:
             out = self.press(name, body, ctx)
             if name in PRACTICE_ENDS_ROUTES:
@@ -2768,6 +3014,18 @@ class Remote:
                 if pr is not None:
                     pr.request_end(f"{name.capitalize()} was pressed")
             return (*out,) + ({},)
+        if name == "master-disarm":
+            return (*self.master_disarm(body, ctx),) + ({},)
+        if name == "master-disarm-mode":
+            return (*self.master_mode_set(body, ctx),) + ({},)
+        if name == "purge-request":
+            return (*self.purge_request(body, ctx),) + ({},)
+        if name == "purge-confirm":
+            return (*self.purge_confirm(body, ctx),) + ({},)
+        if name == "arm-request":
+            return (*self.arm_request(body, ctx),) + ({},)
+        if name == "arm-confirm":
+            return (*self.arm_confirm(body, ctx),) + ({},)
         if name == "arm-hold":
             return (*self.arm_hold(body, ctx),) + ({},)
         if name == "arm-release":
@@ -2890,7 +3148,11 @@ class Remote:
             return 403, {"error": "Continue anyway needs a signed-in "
                                   "operator or admin. Nothing was changed."}
         token = str(body.get("token") or "")[:64]
-        screen = ctx.screen if ctx.local else ctx.device
+        # The screen as the screen list names it ("iPad", "Phone"), from
+        # the network too: the scheduler refuses any other name, and with
+        # the device's own ("iPad at 10.20.0.44") a Continue anyway from
+        # an iPad or a phone ended in an error and no show.
+        screen = ctx.screen
         r = pr.last_failed()
         if r is None:
             return 409, {"error": "There is no failed rig check to continue "
@@ -2956,8 +3218,22 @@ class Remote:
         if aid is not None and (not isinstance(aid, int) or
                                 isinstance(aid, bool)):
             return 400, {"error": "id has to be the alert's number."}
+        # The words the page showed (alerts.Alert.view "ver"): with it,
+        # only those clear; words raised since (same id) are refused, and
+        # stay up. A count that only ticks keeps them. Without it (the
+        # deck, an older page), as before.
+        ver = body.get("ver")
+        if ver is not None and (aid is None or not isinstance(ver, int) or
+                                isinstance(ver, bool)):
+            return 400, {"error": "ver has to be the alert's version "
+                                  "number, with its id."}
         ok, text = self.alerts.clear(id=aid, action=action or "Acknowledge",
-                                     who=who, screen=screen, address=ctx.ip)
+                                     who=who, screen=screen, address=ctx.ip,
+                                     ver=ver)
+        if not ok and ver is not None and any(
+                a.id == aid for a in self.alerts.open()):
+            text = ("The alert changed since it was shown. Nothing was "
+                    "cleared.")
         if not ok:
             # A cleared alert journals itself (alerts.py). A press that
             # clears nothing (the alert already gone, a wrong id, an
@@ -3423,8 +3699,6 @@ class Remote:
                 text = u.clear_lockouts()
             elif name == "idle-signout":
                 text = u.set_idle(body.get("minutes"))
-            elif name == "last-show-signout":
-                text = u.set_last_show(body.get("minutes"))
             elif name == "audit-settings":
                 from . import auditsend
                 # Every upload change asks for the SuperUser's password
@@ -3464,7 +3738,11 @@ class Remote:
                                  name="ltcplay-audit-upload-now").start()
                 jup = getattr(self, "journal_uploader", None)
                 if jup is not None:
-                    threading.Thread(target=jup.run, kwargs={"force": True},
+                    # Send now also tries the nights the server refused
+                    # for good: it may have been updated since.
+                    threading.Thread(target=jup.run,
+                                     kwargs={"force": True,
+                                             "retry_refused": True},
                                      daemon=True,
                                      name="ltcplay-journal-upload-now"
                                      ).start()
@@ -3853,6 +4131,8 @@ class Remote:
                     close()
                 except Exception:                # noqa: BLE001
                     pass
+            # And every Tailscale sign-in ends with it, saved or not.
+            self._end_tailscale_sessions(None)
         try:
             save_settings(self.folder, tailscale_remote=on)
         except (ValueError, OSError) as e:
@@ -3873,6 +4153,15 @@ class Remote:
         return 200, dict(view, ok=True,
                          note="Saved. Restart the engine to apply." if on
                          else "Off. Tailscale is closed now.")
+
+    def _end_tailscale_sessions(self, keep_logins):
+        """users.Users.end_tailscale, never raising: taking access away
+        is never held up by it."""
+        try:
+            fn = getattr(self.users, "end_tailscale", None)
+            return fn(keep_logins) if fn is not None else []
+        except Exception:                        # noqa: BLE001
+            return []
 
     def set_tailscale_logins(self, body, ctx):
         """POST tailscale {"logins": [...]}: the allow list of Tailscale
@@ -3899,6 +4188,9 @@ class Remote:
                                   f"written ({e}). Nothing was changed."}
         self._ts_logins_cache = None
         self._ts_whois_cache = {}
+        # A login taken off the list is signed out now, not only refused
+        # at the door.
+        self._end_tailscale_sessions(logins)
         who = ctx.user or "unsigned"
         self._journal(who, ctx.screen, "tailscale logins", "saved",
                       f"{who} set the Tailscale logins allowed in: "
@@ -4331,6 +4623,7 @@ class Remote:
                     held = True
                     why = (f"{who or 'someone'} held the schedule for an "
                            f"announcement on the {screen}")
+                    self.purge_cut_now()
                     self.timed_purge_cut(why, who, screen)
                     self.live_flame_cut(why, who, screen)
                     self._lasers_disarm_now(who, screen, "announcement")
@@ -4395,16 +4688,13 @@ class Remote:
     def announce_post(self, name, body, ctx):
         """POST announce-play {"id"} and announce-stop: one press each, from
         the show machine (the rack screen, or the Stream Deck process, which
-        names itself and its chosen operator). Who is the signed-in person,
+        names itself and its chosen operator) or, since 2026-11-29, a
+        signed-in device on the show network (the phone page; the role
+        matrix's show row gates a Play before this is reached). Who is the signed-in person,
         the deck's operator, or the surface itself. Every refusal is a
         sentence; nothing here ever disarms, stops or latches anything, and
         Stop ends only the announcement's audio (the schedule's Hold, if it
         held one, stays until Resume)."""
-        if not ctx.local:
-            return 403, {"error": "Announcements are played from the show "
-                                  "machine itself (the rack screen or the "
-                                  "Stream Deck), not from here. Nothing was "
-                                  "changed."}
         ann = self.announce
         if ann is None:
             return 409, {"error": self.ANNOUNCE_OFF + " Nothing was "
@@ -5290,34 +5580,116 @@ class Remote:
                      text=f"{tests_said} {r.get('text') or ''}".strip())
         return (200 if r.get("ok") else 409), r
 
-    def end_of_night_press(self, who, screen, body):
+    def _night_still_on(self):
+        """Why End of night is not for now, or "": a show live, or one
+        still to come tonight. Anything not known counts as live."""
+        try:
+            if self.show_live_refusal():
+                return END_OF_NIGHT_LIVE
+            m = getattr(self.schedule, "machine", None)
+            if m is not None and m.waiting():
+                return END_OF_NIGHT_TO_COME
+        except Exception:                        # noqa: BLE001
+            return END_OF_NIGHT_LIVE
+        return ""
+
+    def end_of_night_offered(self, ctx, held):
+        """True while End of night would do something from this screen:
+        with users set up, someone signed in on it; with none, only an
+        idle look to end; never while a show is live or still to come
+        tonight. Never raises."""
+        try:
+            if self._night_still_on():
+                return False
+            if self.users_active():
+                return bool(getattr(ctx, "session", None))
+            return bool(held)
+        except Exception:                        # noqa: BLE001
+            return False
+
+    def end_of_night_press(self, who, screen, body, ctx=None):
         """POST end-of-night {"confirmed": true}: the schedule's held idle
-        look ends (schedule_service.Service.end_of_night), journaled by
-        the engine with who pressed it, or "signed out". (code, body)."""
-        if body.get("confirmed") is not True:
+        look ends, when one is held (schedule_service.Service.
+        end_of_night), and everyone is signed out everywhere
+        (users.Users.end_all), the person who pressed it too; each
+        one's timed purge, pump, hazer test and hold to arm is cut here,
+        as a sign out cuts it. Journaled with who. (code, body)."""
+        def refuse(code, why):
             self._journal(who, screen, "end of night", "refused",
                           f"{who or 'Someone'}'s End of night on the "
-                          f"{screen} was refused. {END_OF_NIGHT_CONFIRM}")
-            return 400, {"ok": False, "error": END_OF_NIGHT_CONFIRM,
-                         "text": END_OF_NIGHT_CONFIRM}
+                          f"{screen} was refused. {why}")
+            return code, {"ok": False, "error": why, "text": why}
+        if body.get("confirmed") is not True:
+            return refuse(400, END_OF_NIGHT_CONFIRM)
+        users_on = self.users_active()       # asked once
+        if users_on and not getattr(ctx, "session", None):
+            return refuse(403, END_OF_NIGHT_SIGN_IN)
+        live = self._night_still_on()
+        if live:
+            return refuse(409, live)
         svc = self.schedule
+        text = ""
+        state = getattr(getattr(svc, "machine", None), "state", None)
         fn = getattr(svc, "end_of_night", None)
-        if fn is None:
-            why = ("There is no scheduler running in this engine, so there "
-                   "is no idle look to end. Nothing was changed.")
-            return 409, {"ok": False, "error": why, "text": why}
+        held = getattr(getattr(svc, "machine", None), "held_look", False)
+        if held or not users_on:
+            # With no users there is nobody to sign out: only the look,
+            # and its own refusal when none is held, as before.
+            if fn is None:
+                why = ("There is no scheduler running in this engine, so "
+                       "there is no idle look to end. Nothing was changed.")
+                return 409, {"ok": False, "error": why, "text": why}
+            try:
+                r = fn(who, screen)
+            except Exception as e:               # noqa: BLE001
+                why = (f"End of night did NOT go ({type(e).__name__}: {e}). "
+                       f"Press Stop to take the pixels dark. Nobody was "
+                       f"signed out.")
+                self._journal(who, screen, "end of night", "fault", why,
+                              fault=True)
+                return 500, {"ok": False, "error": why, "text": why}
+            if r.get("ok"):
+                text, state = str(r.get("text") or ""), r.get("state")
+            elif not users_on:
+                return 409, {"ok": False, "error": r.get("text"),
+                             "text": r.get("text")}
+            # Users on, and the look turned out not to be held after all:
+            # everyone is still signed out below.
+        if not users_on:
+            return 200, {"ok": True, "state": state, "signed_out": 0,
+                         "text": text or "End of night."}
+        why = (f"End of night, pressed by {who or 'someone'} on the "
+               f"{screen}")
         try:
-            r = fn(who, screen)
+            gone = self.users.end_all(why)
         except Exception as e:                   # noqa: BLE001
-            why = (f"End of night did NOT go ({type(e).__name__}: {e}). "
-                   f"Press Stop to take the pixels dark.")
-            self._journal(who, screen, "end of night", "fault", why,
+            said = (f"{text} Signing everyone out did NOT go "
+                    f"({type(e).__name__}).").strip()
+            self._journal(who, screen, "end of night", "fault", said,
                           fault=True)
-            return 500, {"ok": False, "error": why, "text": why}
-        if not r.get("ok"):
-            return 409, {"ok": False, "error": r.get("text"),
-                         "text": r.get("text")}
-        return 200, r
+            return 500, {"ok": False, "error": said, "text": said}
+        # What a sign out cuts, cut now for everyone (each has its own
+        # check on every send as the belt): no hold to arm, timed purge,
+        # pump run or hazer test outlives the sign-in that started it.
+        for cut in ([lambda: self.cancel_holds(why)] + [
+                f for g in gone for f in (
+                    lambda g=g: self.timed_purge_cut(
+                        why, g["name"], g["source"], token=g["token"]),
+                    lambda g=g: self.pump_after_signout(
+                        why, g["name"], g["source"], g["token"]),
+                    lambda g=g: self.hazer_test.end_for_token(
+                        g["token"], why, g["name"], g["source"])
+                    if self.hazer_test is not None else None)]):
+            try:
+                cut()
+            except Exception:                    # noqa: BLE001
+                pass
+        said = "Everyone is signed out."
+        self._journal(who, screen, "end of night", "done",
+                      f"{who or 'Someone'} pressed End of night on the "
+                      f"{screen}. {said}")
+        return 200, {"ok": True, "state": state, "signed_out": len(gone),
+                     "text": f"{text} {said}".strip()}
 
     # -- Start at a cue (play_from.py part 2) -----------------------------
     def start_at_cue(self, body):
@@ -5514,6 +5886,27 @@ class Remote:
                           f"{label}'s {name} on the {screen} was refused. "
                           f"{why}")
             return 409, {"error": why}
+        # The wave flamer cleaning (it may run with a show file loaded,
+        # Jeff 2026-11-29): nothing plays while it runs or has just
+        # ended, so the show's flame cues never meet its armed group
+        # (cold review of 2026-12-02, P1-3). What stops or quiets a play
+        # is never refused: Pause, Follow (it stops the show audio and
+        # zeroes the flame cues), the loop off, the marks.
+        if name in ("play-from", "jump", "continue") or \
+                (name == "loop" and body.get("on") is True):
+            cl = getattr(self, "cleaning", None)
+            try:
+                busy = cl is not None and bool(
+                    cl.start_wait_group(CLEANING_END_RECENT_S))
+            except Exception:                    # noqa: BLE001
+                busy = True
+            if busy:
+                why = ("The wave flamer cleaning is running or has just "
+                       "stopped. Stop it, wait a moment, then play.")
+                self._journal(who, screen, name, "refused",
+                              f"{label}'s {name} on the {screen} was "
+                              f"refused. {why}")
+                return 409, {"error": why}
         c = self.control
         p = c.session.player
         tl = c.session.tl
@@ -5725,6 +6118,59 @@ class Remote:
                         f"arm it. Unlock one there first.")
         return ""
 
+    def hold_live(self, h, now=None):
+        """True while screen arm hold `h` is live: its last beat within
+        ARM_BEAT_GAP_S, or ARM_FIRST_GAP_S while it has had no beat since
+        its press. The one answer to "is someone holding to arm" for the
+        engine, the Stream Deck's fresh, the status and the cleaning."""
+        if not isinstance(h, dict):
+            return False
+        if now is None:
+            now = self.clock()
+        try:
+            bound = ARM_FIRST_GAP_S if not int(h.get("beats") or 0) \
+                else ARM_BEAT_GAP_S
+            return now - float(h["beat"]) <= bound
+        except (KeyError, TypeError, ValueError):
+            return False
+
+    @staticmethod
+    def _hold_held(h):
+        """What a hold has proved toward SCREEN_HOLD_S: the gaps between
+        the beats received, each counted ARM_BEAT_CREDIT_S at most, and
+        never more than beats received x ARM_BEAT_PERIOD_S (see
+        ARM_BEAT_PERIOD_S). The one reader of a hold's progress: a record
+        without the counts (an older shape) has proved nothing."""
+        try:
+            credit = float(h.get("held") or 0.0)
+            beats = int(h.get("beats") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+        return max(0.0, min(credit, max(0, beats) * ARM_BEAT_PERIOD_S))
+
+    def _arm_cut_since(self, i, seen_s):
+        """True when every hold, or group i's, was cut (a Stop, a Hold, a
+        disarm, arming off) after the status `seen_s` was served, inside
+        ARM_PAGE_FRESH_S of now: a press sent before the cut and landing
+        after it, on a slow link, never starts a hold. How long ago is
+        the monotonic clock's (round 2 of the cold review of #303, N4: a
+        wall clock stepped back after the cut never turns the mark off);
+        before or after is the wall clock's, as served_at is. So a step
+        back AFTER the cut refuses a press it need not (2.5 s at most),
+        but a step back BETWEEN the status being served and the cut
+        stamps the cut earlier than that status, and a press from before
+        the Stop can then start a hold (round 3 of the cold review). Not a
+        regression (the 1 s age rule before 2026-11-24 let the same press
+        through for a 0.5 s step), accepted: a hold started so still needs
+        10 more beats with the finger down before anything arms."""
+        mono = self.clock()
+        with self._arm_lock:
+            cuts = (self._arm_cut.get("all"), self._arm_cut.get(i))
+        # served_at is whole milliseconds: one served in the cut's own
+        # millisecond is not before it.
+        return any(c is not None and 0 <= mono - c[0] <= ARM_PAGE_FRESH_S
+                   and seen_s + 0.001 < c[1] for c in cuts)
+
     def _drop_hold(self, i, token=None):
         with self._arm_lock:
             h = self._holds.get(i)
@@ -5740,6 +6186,7 @@ class Remote:
         with self._arm_lock:
             if device is None:
                 gone, self._holds = self._holds, {}
+                self._arm_cut["all"] = (self.clock(), self.wall())
             else:
                 gone = {i: h for i, h in self._holds.items()
                         if h["token"] == device}
@@ -5785,9 +6232,13 @@ class Remote:
             seen = float(body.get("seen"))
         except (TypeError, ValueError):
             seen = None
-        if seen is None or abs(self.wall() - seen / 1000.0) > ARM_FRESH_S:
-            return refuse(409, "The page's status is more than 1 s old. "
-                               "Wait for it to be live, then hold again.")
+        if seen is None or \
+                abs(self.wall() - seen / 1000.0) > ARM_PAGE_FRESH_S:
+            return refuse(409, f"The page's status is more than "
+                               f"{ARM_PAGE_FRESH_S:g} s old. Wait for it "
+                               f"to be live, then hold again.")
+        if self._arm_cut_since(i, seen / 1000.0):
+            return refuse(409, ARM_CUT)
         fl = self.flame_status.view() if self.flame_status else None
         if not fl or fl["stale"] or fl["age_ms"] is None or \
                 fl["age_ms"] > ARM_FRESH_S * 1000:
@@ -5823,7 +6274,7 @@ class Remote:
                         self._deck_refused.pop(h["id"], None)
                 if mine and wait:
                     return 200, {"ok": True, "hold_id": h["id"],
-                                 "held_s": round(h["beat"] - h["start"], 3),
+                                 "held_s": round(self._hold_held(h), 3),
                                  "needs_s": SCREEN_HOLD_S}
                 if mine:
                     if took:
@@ -5832,7 +6283,7 @@ class Remote:
                                 f"when it is armed.")
                         what = (f"{who}'s hold to arm {gname} on the "
                                 f"{device} was taken by the Stream Deck "
-                                f"after {h['beat'] - h['start']:.1f} s.")
+                                f"after {self._hold_held(h):.1f} s.")
                     else:
                         text = (f"{gname} is asked for. flamesafe's lamp "
                                 f"shows when it is armed.")
@@ -5844,7 +6295,7 @@ class Remote:
                                   "taken" if took else "ended", what)
                     return 200, {"ok": True, "armed": True, "taken": took,
                                  "hold_id": h["id"], "text": text,
-                                 "held_s": round(h["beat"] - h["start"], 3),
+                                 "held_s": round(self._hold_held(h), 3),
                                  "needs_s": SCREEN_HOLD_S}
             return refuse(409, f"{gname} is already armed or asked for.")
         why = self.arm_refusal(gname, ctx.device)
@@ -5862,20 +6313,26 @@ class Remote:
                 b["code"] = code
                 return c, b
             # A heartbeat for a hold already under way. If that hold is not
-            # the live one any more (a gap longer than BEAT_STALE_S, an
+            # the live one any more (a gap longer than ARM_BEAT_GAP_S, an
             # Abort, a disarm, a restart), it is over: a hold that was
             # interrupted never carries on, the finger has to come up and
-            # go down again.
+            # go down again. A live one is credited with the gap since its
+            # last beat, never more than ARM_BEAT_CREDIT_S of it.
             with self._arm_lock:
                 h = self._holds.get(i)
                 live = (h is not None and h["token"] == token and
                         h["id"] == body.get("hold_id") and
-                        now - h["beat"] <= BEAT_STALE_S and
+                        self.hold_live(h, now) and
                         "wanted_at" not in h)
                 if live:
-                    h["beat"] = now
+                    # `now` was read before the lock: a beat answered out
+                    # of order never moves the last beat back.
+                    h["held"] = float(h.get("held") or 0.0) + max(
+                        0.0, min(now - h["beat"], ARM_BEAT_CREDIT_S))
+                    h["beats"] = int(h.get("beats") or 0) + 1
+                    h["beat"] = max(h["beat"], now)
                     return 200, {"ok": True, "hold_id": h["id"],
-                                 "held_s": round(now - h["start"], 3),
+                                 "held_s": round(self._hold_held(h), 3),
                                  "needs_s": SCREEN_HOLD_S}
             if h is not None and h["token"] == token and \
                     h["id"] == body.get("hold_id") and "wanted_at" in h:
@@ -5889,15 +6346,26 @@ class Remote:
             # A live hold is nobody else's to take over or restart: not
             # another device's, and with no sign-in not another tab's on
             # the same device either (Jeff, 2026-10-07). Only one hold at a
-            # time, and a new one starts only once it has gone.
-            if h is not None and now - h["beat"] <= BEAT_STALE_S:
+            # time, and a new one starts only once it has gone: another
+            # device's while it is live (ARM_BEAT_GAP_S). The same
+            # device's only while it is beating (ARM_BEAT_CREDIT_S): its
+            # own press after a lift can land before its let go on a slow
+            # link, and must not be refused for 1.5 s. That replaces the
+            # hold in its gap (said in the journal); the new one starts
+            # from nothing, with a new id the deck starts again on.
+            replaced = None
+            if self.hold_live(h, now) and \
+                    (h["token"] != token or
+                     now - h["beat"] <= ARM_BEAT_CREDIT_S):
                 theirs = h["who"]
                 h = "busy"
             else:
+                if self.hold_live(h, now):
+                    replaced = h
                 self._hold_ids += 1
                 h = {"token": token, "who": who, "device": device,
                      "group": gname, "start": now, "beat": now,
-                     "id": self._hold_ids}
+                     "held": 0.0, "beats": 0, "id": self._hold_ids}
                 self._holds[i] = h
         if h == "busy":
             why = (f"{theirs} is already holding {gname}. Only one hold at "
@@ -5906,6 +6374,12 @@ class Remote:
                           f"{who}'s hold to arm {gname} on the {device} was "
                           f"refused. {why}")
             return 409, {"error": why, "let_go": True}
+        if replaced is not None:
+            self._journal(who, device, "arm hold", "replaced",
+                          f"{replaced['who']}'s hold to arm {gname} on the "
+                          f"{replaced['device']} was let go: a new press "
+                          f"from the same {device} came while it was in a "
+                          f"gap.")
         self._journal(who, device, "arm hold", "started",
                       f"{who} started holding to arm {gname} on the "
                       f"{device}. The Stream Deck arms it only if the hold "
@@ -5920,11 +6394,588 @@ class Remote:
             return 200, {"ok": True}
         h = self._drop_hold(i, ctx.device)
         if h is not None:
-            held = h["beat"] - h["start"]
+            held = self._hold_held(h)
             self._journal(h["who"], h["device"], "arm hold", "let go",
                           f"{h['who']} let go of {gname} on the "
                           f"{h['device']} after {held:.1f} s.")
         return 200, {"ok": True}
+
+    # -- tap, then confirm, to arm (confirmarm.py, Jeff 2026-11-27) --------
+    def confirm_arm_refusal(self, i, gname, ctx, seen, since=None):
+        """Why a tap to arm group i could not become a hold right now, in
+        a sentence, or "". Everything arm_hold checks before it starts a
+        hold, asked at the Arm tap and again at the Confirm; arm_hold then
+        checks it all once more on every beat. `since` (the engine's
+        clock at the Arm tap): a Stop, a Hold or a disarm that cut holds
+        after it refuses the Confirm, whatever the page has read since."""
+        if not self.arming_enabled():
+            return ARMING_OFF
+        try:
+            seen = float(seen)
+        except (TypeError, ValueError):
+            seen = None
+        if seen is None or \
+                abs(self.wall() - seen / 1000.0) > ARM_PAGE_FRESH_S:
+            return (f"The page's status is more than {ARM_PAGE_FRESH_S:g} s "
+                    f"old. Wait for it to be live, then tap Arm again.")
+        cut = self._arm_cut_since(i, seen / 1000.0)
+        if not cut and since is not None:
+            with self._arm_lock:
+                cuts = (self._arm_cut.get("all"), self._arm_cut.get(i))
+            cut = any(c is not None and c[0] >= since for c in cuts)
+        if cut:
+            return CONFIRM_ARM_CUT
+        fl = self.flame_status.view() if self.flame_status else None
+        if not fl or fl["stale"] or fl["age_ms"] is None or \
+                fl["age_ms"] > ARM_FRESH_S * 1000:
+            return ("flamesafe has not reported in the last second, so its "
+                    "real armed state is not known. Nothing can arm from "
+                    "here until it does.")
+        g = fl["groups"][i]
+        if g["armed"] == "armed" or g["wanted"]:
+            return f"{gname} is already armed or asked for."
+        why = self.arm_refusal(gname, ctx.device)
+        if why:
+            return why
+        with self._arm_lock:
+            h = self._holds.get(i)
+            if self.hold_live(h):
+                return (f"{h['who']} is already holding {gname}. Only one "
+                        f"hold at a time.")
+        return ""
+
+    def confirm_arming(self):
+        """The engine's one confirmarm.ConfirmArm, built on first use."""
+        ca = self.confirm_arm
+        if ca is None:
+            from . import confirmarm
+
+            def release(i, token):
+                self._drop_hold(i, token)
+
+            def session_live(ctx):
+                # With users on, the sign-in of the Confirm must still
+                # stand: signing out ends it (as for the cleaning).
+                if not self.users_active():
+                    return True
+                token = getattr(ctx, "token", "")
+                return bool(token) and \
+                    self.users.session(token) is not None
+            def cut_since(i, since):
+                with self._arm_lock:
+                    cuts = (self._arm_cut.get("all"), self._arm_cut.get(i))
+                return any(c is not None and c[0] >= since for c in cuts)
+
+            def asked(i):
+                fl = self.flame_status.view() if self.flame_status else None
+                try:
+                    g = fl["groups"][i]
+                except (TypeError, KeyError, IndexError):
+                    return False
+                return g.get("armed") == "armed" or bool(g.get("wanted"))
+            with self._confirm_arm_lock:
+                # One only: two first taps at once never build two.
+                if self.confirm_arm is None:
+                    self.confirm_arm = confirmarm.ConfirmArm(
+                        self.arm_hold, release, self.confirm_arm_refusal,
+                        session_live=session_live, cut_since=cut_since,
+                        asked=asked, journal=self._journal,
+                        clock=self.clock, wall=self.wall,
+                        threaded=self.confirm_arm_threaded)
+                ca = self.confirm_arm
+        return ca
+
+    def _confirm_arm_actor(self, body, ctx):
+        """(who, screen, i, gname) as arm_hold names them, or ValueError."""
+        who, device = ctx.device, ctx.screen
+        if self.users_active():
+            who = self.signed_in_name(ctx, body)
+        i, gname = self._group_index(body)
+        return who, device, i, gname
+
+    def arm_request(self, body, ctx):
+        """The Arm tap: every rule checked, a one-use ticket answered.
+        Nothing is armed or held."""
+        if not self.arming_enabled():
+            return 403, {"error": ARMING_OFF, "arming_off": True}
+        try:
+            who, device, i, gname = self._confirm_arm_actor(body, ctx)
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        return self.confirm_arming().request(i, gname, ctx, who, device,
+                                             body.get("seen"))
+
+    def arm_confirm(self, body, ctx):
+        """The Confirm tap: the ticket, the same device and person, every
+        rule again, then the engine holds the group's key itself."""
+        if not self.arming_enabled():
+            return 403, {"error": ARMING_OFF, "arming_off": True}
+        try:
+            who, device, i, gname = self._confirm_arm_actor(body, ctx)
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        return self.confirm_arming().confirm(i, gname, ctx, who, device,
+                                             body.get("seen"),
+                                             body.get("ticket"))
+
+    # -- the phone page's master DISARM ------------------------------------
+    def master_mode(self):
+        """What the master DISARM does besides the flames: the three
+        switches, read at most once a second. Missing or unreadable: hazers
+        and lasers on, Stop off. Never raises, and never waits on a save
+        or another read under way (a slow disk): then the last value
+        read, or hazers and lasers on (third review, B-P1-2)."""
+        c = self._master_mode
+        now = self.clock()
+        if c is not None and 0 <= now - c[0] < 1.0:
+            return dict(c[1])
+        if not self._master_lock.acquire(timeout=0.05):
+            c = self._master_mode or self._master_last
+            return dict(c[1]) if c is not None else \
+                dict(PHONE_MASTER_DEFAULT)
+        try:
+            c = self._master_mode
+            if c is not None and 0 <= now - c[0] < 1.0:
+                return dict(c[1])
+            try:
+                v = master_switches(load_settings(self.folder)
+                                    ["phone_master_disarm"])
+            except Exception:                        # noqa: BLE001
+                v = dict(PHONE_MASTER_DEFAULT)
+            self._master_mode = self._master_last = (now, v)
+            return dict(v)
+        finally:
+            self._master_lock.release()
+
+    def master_disarm(self, body, ctx):
+        """Every step of the master DISARM, each through its own route
+        with all its rules, in one request. The flames always, and FIRST,
+        before anything is read: no setting and no file stands between
+        the press and the flame disarm. Never stops at a step that
+        failed: each one is tried, and the answer names any that failed.
+        A step for something this engine does not have (no hazers, no
+        Startup page) is not a failure; the flame step not being there
+        is. A press that took longer than MASTER_STOP_FRESH_S to arrive
+        (the page says how old it is) still disarms everything, and does
+        not stop a show that may have started since."""
+        done, failed, skipped = [], [], []
+
+        def step(name, extra, what):
+            try:
+                code, out, _h = self.post("/api/remote/" + name,
+                                          dict(extra, seen=body.get("seen")),
+                                          ctx)
+            except Exception as e:                   # noqa: BLE001
+                code, out = 500, {"error": f"it could not be done "
+                                           f"({type(e).__name__})."}
+            out = out if isinstance(out, dict) else {}
+            if code == 404 and name != "disarm-all":
+                return                   # not in this engine
+            said = str(out.get("error") or out.get("text") or "")
+            if 200 <= code < 300 and not out.get("error"):
+                done.append(what)
+            else:
+                failed.append(f"{what}: {said or 'refused'}")
+        step("disarm-all", {}, "Flames")
+        try:
+            mode = self.master_mode()
+        except Exception:                            # noqa: BLE001
+            mode = dict(PHONE_MASTER_DEFAULT)
+        if mode["hazers"]:
+            step("hazers-off", {}, "Hazers")
+        if mode["lasers"]:
+            step("laser-arm", {"all": True, "on": False}, "Lasers")
+        if mode["stop"]:
+            age = self._press_age_s(body)
+            if age > MASTER_STOP_FRESH_S:
+                skipped.append(f"Stop: this press took "
+                               f"{'over 999' if age > 999 else int(age)} s "
+                               f"to arrive, so the show was not stopped. "
+                               f"Press Stop.")
+            else:
+                step("stop", {}, "Stop")
+        who, screen, _surface = self._actor(ctx, body)
+        on = ["flames"] + [k for k in ("hazers", "lasers", "stop")
+                           if mode[k]]
+        if failed:
+            why = ("NOT ALL DISARMED. " + " ".join(failed + skipped) +
+                   " Check every lamp, and use Stop.")
+            try:
+                self._journal(who, screen, "master disarm", "fault",
+                              f"{who or 'Someone'}'s master DISARM on the "
+                              f"{screen} ({', '.join(on)}): {why}",
+                              fault=True)
+            except Exception:                        # noqa: BLE001
+                pass
+            return 500, {"ok": False, "mode": mode, "done": done,
+                         "failed": failed, "skipped": skipped, "error": why}
+        text = "Disarm sent: " + ", ".join(done) + "."
+        if skipped:
+            text += " " + " ".join(skipped)
+        try:
+            self._journal(who, screen, "master disarm", "done",
+                          f"{who or 'Someone'} pressed the master DISARM on "
+                          f"the {screen} ({', '.join(on)}). {text}")
+        except Exception:                            # noqa: BLE001
+            pass
+        return 200, {"ok": True, "mode": mode, "done": done,
+                     "skipped": skipped, "text": text}
+
+    def _press_age_s(self, body):
+        """How old a press is when it arrives, in seconds: the larger of
+        what the page says (age_ms, counted from the tap; a phone asleep
+        stops counting) and how long ago the status it was pressed on was
+        served (seen, this engine's own clock, so time in flight counts
+        too). Anything that is not a plain number is 0: a press that
+        says nothing is fresh. Never raises."""
+        best = 0.0
+        try:
+            a = body.get("age_ms")
+            if isinstance(a, (int, float)) and not isinstance(a, bool) \
+                    and math.isfinite(a) and a > 0:
+                best = a / 1000.0
+            sn = body.get("seen")
+            if isinstance(sn, (int, float)) and not isinstance(sn, bool) \
+                    and math.isfinite(sn) and sn > 0:
+                best = max(best, self.wall() - sn / 1000.0)
+        except Exception:                            # noqa: BLE001
+            pass
+        return best
+
+    def master_mode_locked(self):
+        """Why the master DISARM's meaning may not be changed right now,
+        or "": a show playing (the schedule's, or the show clock playing
+        a cue with no schedule or in Programming), or anything armed,
+        asked for or not known. Anything that cannot be read counts as
+        armed."""
+        try:
+            if self.show_live_refusal():
+                return "A show is playing."
+            fl = self.flame_status.view() if self.flame_status else None
+            if fl is not None and any(
+                    g.get("armed") != "disarmed" or g.get("wanted")
+                    for g in fl.get("groups") or []):
+                return "A flame group is armed or not known."
+            hz = self.hazers
+            if hz is not None and any(
+                    h.get("armed") for h in hz.view().get("hazers") or []):
+                return "A hazer is armed."
+            m = self.morning
+            if m is not None and m.laser_arm.armed_ids():
+                return "A laser is armed."
+        except Exception as e:                       # noqa: BLE001
+            return f"The rig's state could not be read ({type(e).__name__})."
+        return ""
+
+    def master_mode_set(self, body, ctx):
+        """Change one or more of the three switches. The flames are not
+        one of them: a body that names them is refused. With no users set
+        up (the role matrix then lets every press through) only the show
+        PC itself may change it. One change at a time, and the answer is
+        what the next press does."""
+        want = {k: body[k] for k in ("hazers", "lasers", "stop")
+                if k in body}
+        if not want or "flames" in body or any(
+                v is not True and v is not False for v in want.values()):
+            return 400, {"error": "Say hazers, lasers or stop, each true or "
+                                  "false. The flames are always disarmed. "
+                                  "Nothing was changed."}
+        if not self.users_active() and not getattr(ctx, "local", False):
+            return 403, {"error": "With no users set up, the master DISARM "
+                                  "is changed on the show PC only. Nothing "
+                                  "was changed."}
+        locked = ("The master DISARM is changed only with no show playing "
+                  "and nothing armed. Nothing was changed.")
+        who, screen, _surface = self._actor(ctx, body)
+        with self._master_lock:
+            why = self.master_mode_locked()
+            if why:
+                return 409, {"error": f"{why} {locked}"}
+            self._master_mode = None
+            old = self.master_mode()
+            new = dict(old, **want)
+            def now_reads():
+                # What the file holds after a save that raised (it can
+                # raise after writing): read again, never assumed.
+                self._master_mode = None
+                try:
+                    return master_switches(load_settings(self.folder)
+                                           ["phone_master_disarm"])
+                except Exception:                    # noqa: BLE001
+                    return dict(PHONE_MASTER_DEFAULT)
+
+            def said(mode):
+                return ", ".join(["flames"] + [
+                    k for k in ("hazers", "lasers", "stop") if mode[k]])
+            try:
+                save_settings(self.folder, phone_master_disarm=new)
+            except (ValueError, OSError) as e:
+                got = now_reads()
+                if got == old:
+                    return 409, {"error": f"Not changed: {e}",
+                                 "mode": got}
+                why = (f"The master DISARM could not be saved cleanly "
+                       f"({e}). It now does: {said(got)}.")
+                self._journal(who, screen, "master disarm mode", "fault",
+                              why, fault=True)
+                return 500, {"ok": False, "error": why, "mode": got}
+            self._master_mode = self._master_last = (self.clock(),
+                                                     dict(new))
+            # Something armed while it was being saved: put it back.
+            why = self.master_mode_locked()
+            if why:
+                try:
+                    save_settings(self.folder, phone_master_disarm=old)
+                    self._master_mode = self._master_last = (
+                        self.clock(), dict(old))
+                    return 409, {"error": f"{why} {locked}"}
+                except (ValueError, OSError) as e:
+                    got = now_reads()
+                    if got == old:
+                        return 409, {"error": f"{why} {locked}"}
+                    # Not put back: said as the fault it is, never as a
+                    # plain change (third review, B-P1-1).
+                    bad = (f"{why} The master DISARM was changed while "
+                           f"that happened and could NOT be put back "
+                           f"({e}). It now does: {said(got)}. Check it "
+                           f"before relying on it.")
+                    self._journal(who, screen, "master disarm mode",
+                                  "fault", bad, fault=True)
+                    return 500, {"ok": False, "error": bad, "mode": got}
+        on = ["flames"] + [k for k in ("hazers", "lasers", "stop") if new[k]]
+        text = (f"{who} set the phone page's master DISARM on the {screen}: "
+                f"{', '.join(on)}.")
+        self._journal(who, screen, "master disarm mode", "done", text)
+        return 200, {"ok": True, "mode": new, "text": text}
+
+    # -- tap, then confirm, for a timed purge (confirmpurge.py) -------------
+    def purge_confirm_refusal(self, ctx, ids, seconds, seen):
+        """(why, whole seconds): why a tap to purge these machines for this
+        long could not go ahead right now, or "". What can be known before
+        anything is selected; purge-select and purge-timed then apply
+        every rule of their own, on every step."""
+        from . import morning as morning_mod
+        m = self.morning
+        if m is None:
+            return "The Startup page is not set up in this engine.", None
+        if not self.purge_enabled(ctx.local):
+            return ("Arming a purge from here is switched off "
+                    "(purge_arming, and from the show network "
+                    "screen_arming, in ltcplay_remote.json)."), None
+        try:
+            deck_alive = self.clock() - (self._deck_seen or -1e9) <= \
+                self.DECK_QUIET_S
+        except Exception:                            # noqa: BLE001
+            deck_alive = False
+        if not deck_alive:
+            return ("The Stream Deck program has not read this engine in "
+                    "the last 2 s, and it is what arms a group for the "
+                    "purge. Nothing was armed."), None
+        ts = self.timed_purge_settings()
+        if ts["error"]:
+            return f"No timed purge: {ts['error']}", None
+        secs, swhy = morning_mod.timed_seconds(seconds, ts["max_s"])
+        if swhy:
+            return swhy, None
+        if not isinstance(ids, list) or not ids or len(ids) > 64 or \
+                not all(isinstance(x, str) and x for x in ids) or \
+                len(set(ids)) != len(ids):
+            return "Name the machines to purge. Nothing was changed.", None
+        unknown = [x for x in ids if x not in m.cfg.by_id]
+        if unknown:
+            return (f"There is no machine called {unknown[0]}. Nothing was "
+                    f"changed."), None
+        for x in ids:
+            mach = m.cfg.by_id[x]
+            if m.lockout.is_locked("machine", x):
+                return (f"{mach.name} is locked out. Unlock it, or leave "
+                        f"it out. Nothing was changed."), None
+        # This screen's last tap on a machine (a purge just ended or
+        # stopped counts) starts the purge's own 2 s double tap window:
+        # said here, in its own words, before a ticket is given (second
+        # review of #310, P2-2).
+        try:
+            now = m.purge._clock()
+            wait = max((morning_mod.TAP_IGNORE_S - (now - t)
+                        for x in ids
+                        for t in [m.purge._taps.get((ctx.device, x))]
+                        if t is not None and
+                        0 <= now - t < morning_mod.TAP_IGNORE_S),
+                       default=0.0)
+        except Exception:                            # noqa: BLE001
+            wait = 0.0
+        if wait > 0:
+            return (f"A purge on this screen ended under "
+                    f"{morning_mod.TAP_IGNORE_S:g} s ago. Wait a moment, "
+                    f"then tap Purge again. Nothing was changed."), None
+            never = m.cfg.purge_refusal(mach)
+            if never:
+                return f"{mach.name}: {never}", None
+        try:
+            seen_ok = abs(self.wall() - float(seen) / 1000.0) <= 1.0
+        except (TypeError, ValueError):
+            seen_ok = False
+        why = m.purge._refusal(ctx.device, seen_ok)
+        if why:
+            return why, None
+        try:
+            why = m.fire_arrange_refusal() or ""
+        except Exception as e:                       # noqa: BLE001
+            why = (f"Arrange mode could not be read ({type(e).__name__}). "
+                   f"Nothing was changed.")
+        if why:
+            return why, None
+        if m.device_arranging(ctx.device):
+            return (f"{ctx.device} is in Arrange mode on the Startup page. "
+                    f"Nothing was changed."), None
+        p = m.purge
+        with p._lock:
+            busy = bool(p.selected) or p.fire is not None or \
+                p.timed_hold is not None
+            owner = p.owner
+        if busy:
+            return ((f"{owner} has a purge selected or running. "
+                     if owner else "A purge is selected or running. ") +
+                    "One purge at a time: Clear it first."), None
+        why = self.timed_purge_blockers(None)
+        if why:
+            return f"No timed purge: {why}", None
+        return "", secs
+
+    def confirm_purging(self):
+        """The engine's one confirmpurge.ConfirmPurge, built on first use."""
+        cp = self.confirm_purge
+        if cp is None:
+            from . import confirmpurge
+
+            def armed(ids):
+                m = self.morning
+                fl = self.flame_status.view() if self.flame_status else None
+                if m is None or not fl or fl["stale"] or \
+                        fl["age_ms"] is None or \
+                        fl["age_ms"] > ARM_FRESH_S * 1000:
+                    return False
+                on = {g["name"] for g in fl["groups"]
+                      if g.get("armed") == "armed"}
+                try:
+                    return all(m.cfg.by_id[x].group in on for x in ids)
+                except KeyError:
+                    return False
+
+            def selected(ids, device):
+                # Exactly the ticket's machines, this device's: one added
+                # or taken off by anyone ends the run (the cold review of
+                # #310: a machine added after Confirm was fired too).
+                m = self.morning
+                if m is None:
+                    return False
+                with m.purge._lock:
+                    return m.purge.owner == device and \
+                        set(ids) == set(m.purge.selected)
+
+            def clear(device, why):
+                # The system's clear (a page that closed), never an
+                # operator's Clear: the purge's groups stay remembered
+                # until flamesafe reports them off, so a show start still
+                # waits for that (#266, #269). Only this device's own.
+                m = self.morning
+                if m is None:
+                    return
+                with m.purge._lock:
+                    mine = m.purge.owner == device
+                if mine:
+                    m.purge.clear(why)
+
+            def stop(why):
+                m = self.morning
+                if m is not None:
+                    m.purge.stop(why)
+
+            def running():
+                m = self.morning
+                return m is not None and m.purge.timed_running()
+
+            def last():
+                m = self.morning
+                return getattr(m.purge, "timed_last", "") if m else ""
+
+            def session_live(ctx):
+                # Still signed in, and still allowed to arm: the
+                # watcher's own steps never pass the web layer's role
+                # check, so it is asked here on every pass.
+                if not self.users_active():
+                    return True
+                # session_check never waits on the users' lock (a
+                # password hash runs under it): Stop purge waits on this
+                # watcher's lock, so the watcher waits on nothing. Busy:
+                # asked again on the next pass, 0.1 s on.
+                token = getattr(ctx, "token", "")
+                how, s = self.users.session_check(token) if token \
+                    else ("gone", None)
+                if how in ("busy", "off"):
+                    return True
+                return s is not None and \
+                    self.users.may(s.get("role"), "arm") is True
+            with self._confirm_arm_lock:
+                if self.confirm_purge is None:
+                    self.confirm_purge = confirmpurge.ConfirmPurge(
+                        self.morning_post, self.purge_confirm_refusal,
+                        armed, selected, running, clear=clear, stop=stop,
+                        last=last,
+                        session_live=session_live, journal=self._journal,
+                        clock=self.clock, wall=self.wall,
+                        threaded=self.confirm_purge_threaded,
+                        cut_mark=self.purge_cut_mark)
+                cp = self.confirm_purge
+        return cp
+
+    def purge_cut_mark(self):
+        """A value that changes at every Stop and Hold (_halt_seq) and at
+        every Disarm, of all groups or of one (_arm_cut): confirmpurge
+        voids a Purge tap, and a run that has not fired, across any of
+        them. A plain read."""
+        with self._arm_lock:
+            cuts = tuple(sorted((str(k), v[0])
+                                for k, v in self._arm_cut.items()))
+        # And the presses that are none of those here: the show PC page's
+        # own Stop, an announcement's Hold, an operator's Clear
+        # (purge_cut_now), and a group that went from armed to not at
+        # flamesafe (a disarm on the Stream Deck's own key).
+        return (getattr(self, "_halt_seq", 0), cuts,
+                getattr(self, "_purge_cuts", 0),
+                getattr(self.flame_status, "offs", 0))
+
+    def purge_cut_now(self):
+        """A press that must void a pending Purge tap and end a confirmed
+        purge that has not fired, and is not a Stop, Hold or Disarm of
+        this module's own. Never raises."""
+        try:
+            self._purge_cuts = getattr(self, "_purge_cuts", 0) + 1
+        except Exception:                        # noqa: BLE001
+            pass
+
+    def _confirm_purge_actor(self, body, ctx):
+        who, device = ctx.device, ctx.screen
+        if self.users_active():
+            who = self.signed_in_name(ctx, body)
+        return who, device
+
+    def purge_request(self, body, ctx):
+        """The Purge tap: the rules checked, a one-use ticket answered.
+        Nothing is selected, armed or fired."""
+        who, device = self._confirm_purge_actor(body, ctx)
+        return self.confirm_purging().request(
+            ctx, who, device, body.get("machines"), body.get("seconds"),
+            body.get("group") if isinstance(body.get("group"), str) else "",
+            body.get("seen"))
+
+    def purge_confirm(self, body, ctx):
+        """The Confirm tap: the ticket, the same device and person, the
+        rules again, then the engine runs the whole timed purge."""
+        who, device = self._confirm_purge_actor(body, ctx)
+        return self.confirm_purging().confirm(ctx, who, device,
+                                              body.get("ticket"),
+                                              body.get("seen"))
 
     def group_disarm(self, body, ctx, confirm=True):
         """Disarm one group: handed to the Stream Deck process, which owns
@@ -5978,6 +7029,7 @@ class Remote:
                              f"on the {device}", who, device, group=gname)
         self._drop_hold(i)
         with self._arm_lock:
+            self._arm_cut[i] = (self.clock(), self.wall())
             self._disarm_ids += 1
             self._disarms.append({"id": self._disarm_ids, "group": i,
                                   "name": gname, "who": who,
@@ -6132,6 +7184,7 @@ class Remote:
         now = self.clock()
         self._deck_seen = now
         self._deck_reads += 1
+        self._start_wait_sweep()
         self.users_file_check()
         self._deck_usb_ms = deck_usb_ms(query)
         self._deck_usb_fail = deck_usb_fail(query)
@@ -6147,12 +7200,12 @@ class Remote:
         with self._arm_lock:
             for i, h in list(self._holds.items()):
                 age = now - h["beat"]
-                if age > 10 * BEAT_STALE_S:
+                if age > 2 * ARM_BEAT_GAP_S:
                     del self._holds[i]          # long gone; tidy up
                     continue
                 holds.append({"group": i, "id": h["id"],
-                              "held_s": round(h["beat"] - h["start"], 3),
-                              "fresh": age <= BEAT_STALE_S,
+                              "held_s": round(self._hold_held(h), 3),
+                              "fresh": self.hold_live(h, now),
                               "who": h["who"], "device": h["device"]})
             # What the deck would not take, kept for the hold's next
             # heartbeat to say (only for holds still here).
@@ -6563,6 +7616,7 @@ class Remote:
         and audit lines on a thread of their own. Never raises, never
         waits."""
         hz = self.hazers
+        self._risk_cut("hazers")
         if hz is None:
             return False
         try:
@@ -6577,6 +7631,108 @@ class Remote:
         except Exception:                        # noqa: BLE001
             return False
 
+    def _risk_cut(self, kind):
+        """Something of `kind` was taken away now: "all" (a Stop),
+        "hazers", "lasers" (a Hold's disarm included) or "lasertest". Kept
+        on both clocks. A Hold leaves the hazers armed, so it is no cut to
+        them. Never raises."""
+        try:
+            self._risk_cuts[kind] = (self.clock(), self.wall())
+        except Exception:                        # noqa: BLE001
+            pass
+
+    def _risk_observe(self):
+        """What is armed now against what was armed when this last
+        looked: a hazer, a laser or a laser test that was on and is not
+        is a cut, however it went off (a press, the Stream Deck, the
+        conductor's Hold or Stop, the laser arm's own watch, the flame
+        link's disarm, the night closing). Looked at on every status
+        served and before every arm is judged, so no path that disarms
+        has to remember to say so. A state that cannot be read counts as
+        a cut. Never raises."""
+        try:
+            with self._risk_lock:
+                # The PC's clock was set (it moved against the clock that
+                # never steps): `seen` and a cut can no longer be put in
+                # order, so everything pressed before now is cut once.
+                try:
+                    off = self.wall() - self.clock()
+                    was_off = self._risk_prev.get("clock")
+                    if was_off is not None and abs(off - was_off) > 0.05:
+                        self._risk_cut("all")
+                    self._risk_prev["clock"] = off
+                except Exception:                # noqa: BLE001
+                    self._risk_cut("all")
+                now = {}
+                try:
+                    m = self.morning
+                    now["lasers"] = frozenset(
+                        m.laser_arm.armed_ids()) if m is not None else \
+                        frozenset()
+                    now["lasertest"] = frozenset(
+                        list(getattr(m.lasers, "on", None) or ())) \
+                        if m is not None else frozenset()
+                except Exception:                # noqa: BLE001
+                    now["lasers"] = now["lasertest"] = None
+                try:
+                    # the flame link's own set, which cannot raise
+                    hz = self.hazers
+                    now["hazers"] = frozenset(hz.on()) \
+                        if hz is not None else frozenset()
+                except Exception:                # noqa: BLE001
+                    now["hazers"] = None
+                for kind, cur in now.items():
+                    was = self._risk_prev.get(kind, frozenset())
+                    if cur is None or was - cur:
+                        self._risk_cut(kind)
+                    if cur is not None:
+                        # a look that could not read keeps what the last
+                        # good one saw, so the next still sees it go off
+                        self._risk_prev[kind] = cur
+        except Exception:                        # noqa: BLE001
+            pass
+
+    def risk_cut_since(self, kinds, seen):
+        """True when a Stop, or something of one of `kinds` going off, came
+        after the status a press says it was made on (`seen`, the wall
+        clock ms that status was served at). Judged by age, the cut's on
+        the clock that never steps: a PC clock set back or forward after
+        a cut refuses nothing for longer than it should. A press that
+        says nothing, or no finite number: False. Anything that cannot be
+        judged: True (refused)."""
+        try:
+            if isinstance(seen, bool) or not isinstance(seen, (int, float)) \
+                    or not math.isfinite(seen):
+                return False
+            self._risk_observe()
+            kinds = (kinds,) if isinstance(kinds, str) else tuple(kinds)
+            seen_age = self.wall() * 1000.0 - seen
+            if seen_age < -1.0:
+                # a status from this clock's future: the PC's clock was set
+                # back while the press was in flight. Not judged: refused.
+                return True
+            now = self.clock()
+            for k, (mono, _wall) in list(self._risk_cuts.items()):
+                if k != "all" and k not in kinds:
+                    continue
+                # the cut is newer than the status by a millisecond or
+                # more: a press made on the very status that showed it is
+                # a fresh press
+                if (now - mono) * 1000.0 < seen_age - 1.0:
+                    return True
+            return False
+        except Exception:                        # noqa: BLE001
+            return True
+
+    def arm_after_cut(self, ctx, kinds, seen):
+        """ARM_AFTER_CUT, or "", for an arm from `ctx`. Only a press from
+        the network is judged: a request is delayed in flight there, never
+        on this machine itself (its own screen, and the Stream Deck
+        program, whose `seen` is its own press time)."""
+        if getattr(ctx, "local", False):
+            return ""
+        return ARM_AFTER_CUT if self.risk_cut_since(kinds, seen) else ""
+
     def hazer_post(self, name, body, ctx):
         """POST hazer {"hazer": name, "on": true|false} (arm or disarm),
         hazers-off, and hazer-level {"hazer": name or "all", "haze": 0 to
@@ -6588,6 +7744,19 @@ class Remote:
         if hz is None:
             return 404, {"error": "There are no hazers in this engine."}
         who, device, _surface = self._actor(ctx, body)
+        def late():
+            # after every check of its own, just before it would arm
+            why = self.arm_after_cut(ctx, "hazers", body.get("seen"))
+            if why:
+                self._journal(who, device, name, "refused",
+                              f"{who or 'Someone'}'s hazer arm from the "
+                              f"{device} was refused. {why}")
+            return why
+        if name == "hazers-off" or (name == "hazer" and
+                                    body.get("on") is not True):
+            # the press itself is a cut, armed or not: a disarm that found
+            # nothing armed still outranks an arm pressed before it
+            self._risk_cut("hazers")
         if name == "hazers-off":
             ht = self.hazer_test
             testing = self._ht_running()
@@ -6614,6 +7783,9 @@ class Remote:
                               f"{who or 'Someone'}'s Arm all hazers from "
                               f"the {device} was refused. {why}")
                 return 403, {"error": why}
+            if late():
+                return 409, {"error": ARM_AFTER_CUT,
+                             "code": "arm_after_cut"}
             ok, text, armed, missed = hz.arm_all(who=who, screen=device)
             out = {"ok": ok, "text": text, "armed": armed,
                    "not_armed": [{"name": n, "why": w} for n, w in missed]}
@@ -6644,17 +7816,58 @@ class Remote:
                           f"{device} was refused. {why}")
             return 403, {"error": why}
         if name == "hazer-level":
-            ok, text = hz.set_levels(hname, body.get("haze"),
-                                     body.get("fan"), who=who, screen=device)
+            haze, fan = body.get("haze"), body.get("fan")
+            if "preset" in body:
+                # A preset is the engine's own pair of numbers, never the
+                # page's: Haze and Fan together.
+                pre = self.hazer_presets().get(body.get("preset")) \
+                    if isinstance(body.get("preset"), str) else None
+                if pre is None:
+                    return 400, {"error": "That is not a hazer preset "
+                                          "(low, med or high). Nothing "
+                                          "was changed."}
+                haze, fan = pre["haze"], pre["fan"]
+            ok, text = hz.set_levels(hname, haze, fan, who=who,
+                                     screen=device)
             if not ok:
                 return 400, {"error": text}
             return 200, {"ok": True, "text": text}
+        if on and late():
+            return 409, {"error": ARM_AFTER_CUT, "code": "arm_after_cut"}
         ok, text = hz.set(hname, on, who=who, screen=device)
         if not ok:
             return 409, {"error": text}
         return 200, {"ok": True, "text": text}
 
     # -- the hazer test (hazertest.py) ----------------------------------------
+    # -- operator notes (notes.py) --------------------------------------------
+    def _notes(self):
+        n = getattr(self, "_notes_store", None)
+        if n is None:
+            from . import notes as notes_mod
+            n = self._notes_store = notes_mod.Notes(self.folder, self.wall)
+        return n
+
+    def note_add(self, body, ctx):
+        """POST note-add {"text"}: one note more, stamped with the engine's
+        time, the signed-in person and the screen; journaled. Never edits
+        or removes one. Nothing else changes."""
+        who, screen, _surface = self._actor(ctx, body)
+        try:
+            note = self._notes().add((body or {}).get("text"), who, screen)
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        except OSError as e:
+            return 500, {"error": f"The note could not be saved ({e}). "
+                                  f"Nothing was saved."}
+        try:
+            self._journal(who or screen, screen, "note", "saved",
+                          f"Note from {who or screen} on the {screen}: "
+                          f"{note['text']}")
+        except Exception:                        # noqa: BLE001
+            pass
+        return 200, {"ok": True, "note": note, "text": "Note saved."}
+
     def hazer_test_cut(self, reason, who="", screen=""):
         """Stop or Abort: the hazer test OFF at the flame link now, the
         journal and audit lines on a thread of their own. Never raises,
@@ -6674,11 +7887,17 @@ class Remote:
 
     def hazer_test_show_busy(self):
         """Why a show owns the hazers now (the hazer test is refused, and
-        one running ends), or "": the scheduled show playing, or show
-        control on or starting (the timed purge's own test). Hold (between
-        shows, after a Stop, or a show paused mid show) and no schedule at
-        all are not busy (Jeff, 2026-11-14: hazers like flames); Resume
-        ends the test first (tests_off_for_show). Fails closed."""
+        one running ends), or "": only while a show is actively playing
+        (Jeff, 2026-11-29: "It's not supposed to lock out if show control
+        is running. It's supposed to lock out only if a show is actively
+        playing"). That is the scheduled show playing (SHOW), the show
+        clock playing a cue (a show file's cue outside the schedule), and
+        the seconds a show is starting or a Stop is being carried out.
+        Show control merely being on, between shows, refuses nothing; nor
+        does a Hold (between shows, after a Stop, or a show paused mid
+        show) or no schedule at all. A test that is running ends when a
+        show starts playing (this is asked on every beat of it), and
+        Resume ends it first (tests_off_for_show). Fails closed."""
         try:
             # Read here, not through hazer_show_state (which reads an error
             # as idle): an error is busy (fail closed).
@@ -6691,37 +7910,21 @@ class Remote:
             why = self.start_underway()
             if why:
                 return why
-            if self._on_hold_for_tests():
-                # On Hold (Jeff, 2026-11-14): show control stays on in a
-                # real night and does not refuse the test then; a show
-                # file starting still does.
-                try:
-                    starting = (self.control.state() or {}).get("starting")
-                except Exception:                # noqa: BLE001
-                    return ("show control's state could not be read, so "
-                            "the test is refused")
-                if starting:
-                    return ("a show file is starting; wait for it, or turn "
-                            "show control off first")
-                return ""
-            # Stop leaves show control on (#231): the way out is to turn
-            # it off (End rehearsal in a rehearsal), as the timed purge says.
-            if getattr(getattr(self.control, "session", None), "running",
-                       False):
-                return ("show control is on; turn show control off first "
-                        "(End rehearsal in a rehearsal)")
+            clock = self._ht_clock()
+            if clock == "playing":
+                return "a show is playing, and the show drives the hazers"
+            if clock == "unknown":
+                return ("show control is on with a show file that follows "
+                        "incoming timecode, so a show can play at any "
+                        "moment; turn show control off first")
             try:
-                cs = self.control.state() or {}
+                starting = (self.control.state() or {}).get("starting")
             except Exception:                    # noqa: BLE001
-                # Fail closed: not known is busy, never off.
-                return "show control's state could not be read"
-            # Starting or running is on here, stricter than the status's
-            # show_control_on (which reads a starting file under a Run gate
-            # as off): the test never runs while show control may be on.
-            if cs.get("starting") or cs.get("running") or \
-                    self.show_control_on(cs):
-                return ("show control is on; turn show control off first "
-                        "(End rehearsal in a rehearsal)")
+                # Fail closed: not known is busy.
+                return ("show control's state could not be read, so the "
+                        "test is refused")
+            if starting:
+                return "a show file is starting; wait for it"
         except Exception as e:                   # noqa: BLE001
             return f"the engine's state could not be read ({type(e).__name__})"
         return ""
@@ -6760,19 +7963,40 @@ class Remote:
 
     def hazer_test_gate(self):
         """The flame link's per-frame gate for the hazer test: True only
-        with no show playing or held and show control's session not
-        running (plain reads, no locks). False on any error."""
+        with no show playing (the scheduled show, or the show clock
+        playing a cue). Show control being on, between shows, does not
+        shut it (Jeff, 2026-11-29). Plain reads, no locks. False on any
+        error."""
         try:
             if self._ht_state() != "idle":
                 return False
-            if self._on_hold_for_tests():
-                return True
-            if getattr(getattr(self.control, "session", None), "running",
-                       False):
+            if self._ht_clock() != "idle":
                 return False
             return True
         except Exception:                        # noqa: BLE001
             return False
+
+    def _ht_clock(self):
+        """Is show control's show file playing, for the hazer test:
+        "playing", "idle" or "unknown". Only a show clock that says so
+        (the audio master's `playing`) is believed. A session running a
+        show file with no clock, or one that follows incoming timecode,
+        cannot say whether a show plays, so off a Hold it is "unknown"
+        and the test is refused as before 2026-11-29 (cold review of
+        #323, P1). Plain reads, no locks; raises on an error (the callers
+        fail closed)."""
+        s = getattr(self.control, "session", None)
+        if s is None:
+            return "idle"
+        clk = getattr(s, "clock", None)
+        p = getattr(clk, "playing", None) if clk is not None else None
+        if p is True:
+            return "playing"
+        if p is False:
+            return "idle"
+        if getattr(s, "running", False) and not self._on_hold_for_tests():
+            return "unknown"
+        return "idle"
 
     def hazer_test_signed_out(self, token, who):
         """As pump_signed_out, for the hazer test. Never raises."""
@@ -7563,6 +8787,15 @@ class Remote:
         return 200, {"ok": True, "text": text, "entry": entry,
                      "warning": warn}
 
+    def hazer_presets(self):
+        """The hazer presets, {"low" | "med" | "high": {"haze", "fan"}} in
+        percent: the settings file's, or the defaults when it cannot be
+        read. Never raises."""
+        try:
+            return dict(load_settings(self.folder)["hazer_presets"])
+        except Exception:                        # noqa: BLE001
+            return {k: dict(d) for k, d in HAZER_PRESETS_DEFAULT.items()}
+
     def hazers_view(self, fl):
         """The status's "hazers": hazers.Hazers.view, and the display only
         "hazers" alert while flamesafe's list and this engine's differ.
@@ -7575,6 +8808,20 @@ class Remote:
         except Exception as e:                   # noqa: BLE001
             return {"available": False, "hazers": [],
                     "down": f"{type(e).__name__}: {e}"}
+        try:
+            # The presets and which one each hazer is on now (its Haze and
+            # Fan both equal to a preset's), for the pages' three buttons.
+            pre = self.hazer_presets()
+            v["presets"] = [{"id": k, "name": HAZER_PRESET_NAMES[k],
+                             "haze": pre[k]["haze"], "fan": pre[k]["fan"]}
+                            for k in HAZER_PRESET_IDS]
+            for h in v.get("hazers") or []:
+                h["preset"] = next(
+                    (k for k in HAZER_PRESET_IDS
+                     if h.get("haze_pct") == pre[k]["haze"] and
+                     h.get("fan_pct") == pre[k]["fan"]), None)
+        except Exception:                        # noqa: BLE001
+            v["presets"] = []
         try:
             mine = sorted((n, list(sl)) for n, sl in hz.slots().items())
             theirs = hz.flamesafe_list(fl)
@@ -7781,19 +9028,83 @@ class Remote:
             names = sorted(m.purge.purge_groups()) if m is not None else []
         except Exception:                        # noqa: BLE001
             names = []
+        Remote._cleaning_start_wait(self)
+        cleaned = sorted(getattr(self, "_start_wait_groups", ()) or ())
+        whose = "purge's groups" if names or not cleaned else \
+            "wave flamer cleaning's group"
+        names = sorted(set(names) | set(cleaned))
         why = self.purge_off_before_start(label, "", "engine")
         if why:
             try:
                 self.alerts.raise_(
                     "flames", f"{label}: flamesafe did not confirm the "
-                              f"purge's groups ({', '.join(names)}) off "
+                              f"{whose} ({', '.join(names)}) off "
                               f"before the show started; it started "
                               f"anyway. Check those flame groups now.")
             except Exception:                    # noqa: BLE001
                 pass
         return said
 
-    def purge_off_before_start(self, what, who="", screen="", seq0=None):
+    def _cleaning_start_wait(self):
+        """The wave flamer cleaning's group joins the groups a start waits
+        for while a cleaning runs or ended a moment ago, WHATEVER ended it
+        (its watcher seeing the show go live, its own Stop pressed just
+        before Start now: cold review of 2026-12-02, P1-1). A name is
+        never let go by time: only flamesafe reporting the group off
+        does it (the start's own wait, or _start_wait_sweep).
+        Never raises: a cleaning that cannot be read is waited for."""
+        cl = getattr(self, "cleaning", None)
+        name = ""
+        if cl is not None:
+            try:
+                name = cl.start_wait_group(CLEANING_END_RECENT_S) or ""
+            except Exception:                    # noqa: BLE001
+                name = str((getattr(cl, "group", None) or {}).get("name")
+                           or "")
+        if not name:
+            return
+        fs = getattr(self, "flame_status", None)
+        try:
+            at = fs.clock()
+        except Exception:                        # noqa: BLE001
+            at = None
+        with _START_WAIT_LOCK:
+            cur = set(getattr(self, "_start_wait_groups", ()) or ())
+            cur.add(name)
+            self._start_wait_groups = cur
+            self._start_wait_at = at
+
+    def _start_wait_sweep(self):
+        """A group a start was left waiting for (flamesafe did not confirm
+        it off in time) is let go the moment a fresh flamesafe status,
+        received GROUP_DISARM_SETTLE_S or more after it was last added,
+        reports it disarmed and not wanted: armed again after that, it is
+        the operator's, as for any show, and refuses no start. Never by
+        time (second cold review of 2026-12-02, P1-A). Called on every
+        status and Stream Deck read. Never raises."""
+        try:
+            if not getattr(self, "_start_wait_groups", None):
+                return
+            fs = self.flame_status
+            # The time first, then the status: a newer status arriving
+            # between the two reads can only make this one look older.
+            got = fs.last_at
+            v = fs.view()
+            with _START_WAIT_LOCK:
+                cur = set(getattr(self, "_start_wait_groups", ()) or ())
+                at0 = getattr(self, "_start_wait_at", None)
+                if not cur or not v or v.get("stale") or got is None or \
+                        at0 is None or got - at0 < GROUP_DISARM_SETTLE_S:
+                    return
+                by = {g.get("name"): g for g in v.get("groups") or []}
+                self._start_wait_groups = {
+                    n for n in cur
+                    if not ((by.get(n) or {}).get("armed") == "disarmed"
+                            and not (by.get(n) or {}).get("wanted"))}
+        except Exception:                        # noqa: BLE001
+            pass
+
+    def purge_off_before_start(self, what, who="", screen="", seq0=None):  # noqa: C901
         """"" once every group the purge asked to arm (morning.Purge.
         purge_groups) is confirmed off, within PURGE_START_CONFIRM_S: by
         flamesafe (disarmed and not wanted, in a fresh status received
@@ -7828,6 +9139,17 @@ class Remote:
             groups = purge.purge_groups() if purge is not None else set()
         except Exception:                        # noqa: BLE001
             groups = set()
+        # The wave flamer cleaning a show start ended (tests_off_for_show)
+        # armed its group by a hold, not through the purge: it is waited
+        # for the same way, by flamesafe only (the Stream Deck's read of
+        # a cleared purge says nothing about it). Its name is kept until
+        # flamesafe reports it off, so a second press after a refusal
+        # waits again (second cold review of #328, P1), whichever press
+        # ended the cleaning.
+        Remote._cleaning_start_wait(self)
+        with _START_WAIT_LOCK:
+            extra = set(getattr(self, "_start_wait_groups", ()) or ())
+        groups = set(groups) | extra
         if not groups:
             return ""
         fs = self.flame_status
@@ -7843,18 +9165,23 @@ class Remote:
             if halted():
                 return refuse(stopped)
             try:
+                got = fs.last_at          # before the status, as above
                 v = fs.view()
                 stale = not v or bool(v.get("stale"))
-                got = fs.last_at
                 if not stale and at0 is not None and got is not None and \
                         got - at0 >= GROUP_DISARM_SETTLE_S:
                     by = {g.get("name"): g for g in v.get("groups") or []}
                     if all((by.get(n) or {}).get("armed") == "disarmed" and
                            not (by.get(n) or {}).get("wanted")
                            for n in groups):
-                        purge.purge_groups_forget(groups)
+                        if purge is not None:
+                            purge.purge_groups_forget(groups)
+                        with _START_WAIT_LOCK:
+                            self._start_wait_groups = set(getattr(
+                                self, "_start_wait_groups", ())) - extra
                         return ""
-                if stale and getattr(self, "_deck_reads", 0) - reads0 >= 2:
+                if stale and not extra and \
+                        getattr(self, "_deck_reads", 0) - reads0 >= 2:
                     purge.purge_groups_forget(groups)
                     try:
                         self._journal(
@@ -7879,6 +9206,12 @@ class Remote:
         if halted():
             return refuse(stopped)
         names = ", ".join(sorted(groups))
+        if extra:
+            return refuse(f"The wave flamer cleaning was stopped, but "
+                          f"flamesafe has not reported {names} off. Disarm "
+                          f"the flame groups, then try again: the start "
+                          f"goes once flamesafe reports them off. The show "
+                          f"stays held.")
         if stale:
             return refuse(f"flamesafe is not answering and the Stream Deck "
                           f"is not reading this engine, so nothing can "
@@ -7937,6 +9270,31 @@ class Remote:
                 ended.append("the laser tests")
         except Exception:                        # noqa: BLE001
             pass
+        # The wave flamer cleaning (Jeff, 2026-11-29: it may run with show
+        # control on, so a show start ends it here): its Abort path, which
+        # never waits (the frame dropped at once, the stop and its disarm
+        # on a thread of their own).
+        cl = getattr(self, "cleaning", None)
+        try:
+            cl_on = cl is not None and bool(cl.active())
+        except Exception:                        # noqa: BLE001
+            cl_on = True
+        if cl_on:
+            # Its group is waited for like the purge's before the show
+            # goes (purge_off_before_start; cold review of #328, P1-1).
+            try:
+                name = cl.end_for_show(why)
+                if name:
+                    with _START_WAIT_LOCK:
+                        self._start_wait_groups = set(getattr(
+                            self, "_start_wait_groups", ())) | {name}
+                        try:
+                            self._start_wait_at = self.flame_status.clock()
+                        except Exception:        # noqa: BLE001
+                            self._start_wait_at = None
+                ended.append("the wave flamer cleaning")
+            except Exception:                    # noqa: BLE001
+                pass
         if not ended:
             return ""
         text = (f"Tests turned off for {what}: "
@@ -8102,6 +9460,34 @@ class Remote:
                                   "set up in this engine."}
         who, screen, _surface = self._actor(ctx, body)
         device = ctx.device
+        if name == "purge-clear":
+            # An operator's Clear voids a Purge tap still waiting for its
+            # Confirm (third review, A-P1-2).
+            self.purge_cut_now()
+        if name == "purge-stop":
+            # A tap-and-confirm purge (confirmpurge.py) has no finger to
+            # lift: Stop purge, from any screen, ends it at any step,
+            # before a flame as well as during one, whoever owns the
+            # selection (the cold review of #310, P0). First, before the
+            # owner rule can refuse the press.
+            cp = self.confirm_purge
+            if cp is not None and cp.cancel(
+                    f"Stop purge was pressed on the {screen}."):
+                # Said from what is true now, never assumed (second
+                # review, P2-3).
+                _p = getattr(m, "purge", None)
+                _left = list(getattr(_p, "selected", None) or [])
+                _on = bool(_p is not None and _p.timed_running())
+                if _left or _on:
+                    why = ("Stop purge did NOT clear everything"
+                           + (": the purge is still running" if _on else "")
+                           + (f": still selected: {', '.join(_left)}"
+                              if _left else "")
+                           + ". Press Stop.")
+                    return 500, {"ok": False, "error": why, "text": why}
+                return 200, {"ok": True, "text": "Purge stopped. Nothing "
+                                                 "more is fired, and the "
+                                                 "selection is cleared."}
         try:
             seen = float(body.get("seen"))
             seen_ok = abs(self.wall() - seen / 1000.0) <= 1.0
@@ -8182,6 +9568,9 @@ class Remote:
                                       "network screen_arming, in "
                                       "ltcplay_remote.json).",
                              "let_go": True}
+        if name in ("laser-arm", "laser-test") and body.get("on") is not True:
+            # the press itself is a cut, armed or not
+            self._risk_cut("lasers" if name == "laser-arm" else "lasertest")
         if ((name == "lock" and body.get("on") is False) or
                 (name == "laser-test" and body.get("on") is True) or
                 (name == "laser-arm" and body.get("on") is True)) and \
@@ -8192,6 +9581,15 @@ class Remote:
                          " from a device on the show network needs "
                          "screen_arming true in ltcplay_remote.json. Do it on "
                          "the show machine itself."}
+        if name in ("laser-arm", "laser-test") and body.get("on") is True:
+            _why = self.arm_after_cut(
+                ctx, ("lasers", "lasertest") if name == "laser-test"
+                else "lasers", body.get("seen"))
+            if _why:
+                self._journal(who, screen, name, "refused",
+                              f"{who or 'Someone'}'s {name} from the "
+                              f"{screen} was refused. {_why}")
+                return 409, {"error": _why, "code": "arm_after_cut"}
         if (name == "purge-select" and body.get("on") is not False) or \
                 timed_start:
             try:
@@ -8253,8 +9651,9 @@ class Remote:
 
     def timed_purge_blockers(self, t):
         """morning.Purge's engine checks for a timed purge, at its start
-        (`t` None) and on every send while it runs: Stop under way, Run
-        pressed or starting, the flame link not sending or alarmed, and
+        (`t` None) and on every send while it runs: Stop under way, a
+        show playing or starting (never show control merely being on),
+        the flame link not sending or alarmed, and
         (running) the starter's sign-in gone. "" or why. A show live is
         the Morning page's own check (show_live_refusal). Plain reads;
         fails closed."""
@@ -8267,22 +9666,32 @@ class Remote:
                 return "Stop is under way."
             if self.start_underway():
                 return "a show is starting (Resume or Start now is under way)."
-            # On Hold show control stays on in a real night; it does not
-            # refuse the timed purge then (Jeff, 2026-11-14).
-            held = self._on_hold_for_tests()
-            if not held and getattr(getattr(self.control, "session", None),
-                                    "running", False):
-                return ("Show control is on (a show file is running), so "
-                        "the show file owns the flame channels; turn show "
-                        "control off first (End rehearsal in a rehearsal).")
+            # Show control being on refuses nothing (Jeff, 2026-11-29:
+            # "Everything that can be tested or purged needs to work when
+            # show control is on. The only refusal is if a show is
+            # actually running"): only a show playing does. That is the
+            # scheduled show (SHOW), the show clock playing a cue, a show
+            # file starting, and a running show file that cannot say
+            # whether it plays (it follows incoming timecode: _ht_clock).
+            if getattr(getattr(svc, "machine", None), "state", None) == \
+                    "SHOW":
+                return ("A show is playing, and the show file owns the "
+                        "flame channels.")
+            clock = self._ht_clock()
+            if clock == "playing":
+                return ("A show is playing (the show clock is playing a "
+                        "cue), and the show file owns the flame channels.")
+            if clock == "unknown":
+                return ("Show control is on with a show file that follows "
+                        "incoming timecode, so a show can play at any "
+                        "moment; turn show control off first.")
             try:
-                cs = self.control.state() or {}
+                starting = (self.control.state() or {}).get("starting")
             except Exception:                    # noqa: BLE001
-                cs = {}
-            if cs.get("starting") or (cs.get("running") and not held):
-                return ("Show control is on (a show file is running), so "
-                        "the show file owns the flame channels; turn show "
-                        "control off first (End rehearsal in a rehearsal).")
+                return ("Show control's state could not be read, so the "
+                        "timed purge is refused.")
+            if starting:
+                return "A show file is starting; wait for it."
             m = self.morning
             link = m._link_get() if m is not None else None
             if link is not None:
@@ -8426,6 +9835,8 @@ class Remote:
         this thread: no lock taken, nothing journaled, no disk touched.
         ok is None when no flame link is connected in this engine."""
         fn = self._disarm_fn()
+        # the flame link's disarm takes every hazer off too
+        self._risk_cut("hazers")
         if fn is None:
             return None, ("No flame link is connected in this engine, so no "
                           "disarm could be sent from here. Disarm from the "
@@ -8448,6 +9859,7 @@ class Remote:
         thread, at once. Never raises; nothing when there is no Morning
         page (and so no laser arm) in this engine."""
         m = self.morning
+        self._risk_cut("lasers")
         fn = getattr(m, "lasers_disarm_now", None)
         if fn is None:
             return
@@ -8464,55 +9876,56 @@ class Remote:
         except Exception:                        # noqa: BLE001
             pass
 
-    def last_show_over(self):
-        """For users.Users.last_show (sign everyone out after the last
-        show, Jeff, 2026-10-26): {"night", "ended"} once the night's last
-        show has ended, else None.
+    def signout_backstop(self):
+        """For users.Users.backstop (Jeff, 2026-11-28): the wall clock
+        seconds of the latest SIGNOUT_BACKSTOP_HOUR (4 AM) in the show's
+        time zone that ended a night with shows on the schedule: the
+        night of the date before, or shows of its own date that were
+        over by then (a night written after midnight). Looked for over
+        the last SIGNOUT_BACKSTOP_DAYS, so one held back past a dark
+        day's 4 AM is not forgotten. A dark day's 4 AM is never it:
+        nobody is signed out by one. None when there is none.
 
-        The night is the schedule's own (schedule.night_of: until it hands
-        over to the next, 2 AM or later while a show of it still runs),
-        and "ended" is when the last show of it that really ran ended (a
-        slot's ended_at; a restart's assumed end does not count). A show
-        started by hand (Start now) counts, but only on a night that had a
-        show on the schedule: without one, never (review of PR #125, P2-8).
-        A night whose last show ended shortly before the 02:00 reset still
-        gets its sign-out after the reset (remembered here).
-
-        None with no schedule, while a show is live, paused or on Hold,
-        while a show is still to come or waiting after a Hold, while the
-        show clock plays, and while anything is
-        going on at the rig (rig_busy with armed: a hold to arm, a purge,
-        a laser test, an armed laser or flame group): it waits until that
-        is clear (P2-5). Plain reads, never a lock."""
+        None too with no schedule or one that cannot be read, while a
+        show is live, paused, on Hold or still to come tonight, while the
+        show clock plays, and while anything is going on at the rig
+        (rig_busy with armed: a hold to arm, a purge, a laser test, an
+        armed laser or flame group): it waits until that is clear, and
+        then still signs out everyone from before that 4 AM. Plain reads,
+        never a lock."""
         svc = self.schedule
-        m = getattr(svc, "machine", None)
-        if m is None:
+        rule = getattr(svc, "rule", None)
+        if rule is None:
             return None
         try:
-            if self.show_live_refusal():
-                return None
+            import datetime as _dt
+            from . import schedule as sch
+            tz = getattr(rule, "tz", None) or sch.zone(rule.timezone)
+            now = _dt.datetime.fromtimestamp(self.wall(), tz)
+            m = getattr(svc, "machine", None)
             cond = getattr(svc, "conductor", None)
-            if getattr(m, "state", None) in ("SHOW", "PAUSED", "HOLD") or \
+            if self.show_live_refusal() or \
+                    getattr(m, "state", None) in ("SHOW", "PAUSED",
+                                                  "HOLD") or \
                     getattr(cond, "_look", None) == "HELD" or \
                     getattr(m, "running", 0):
                 return None
+            if m is not None and m.waiting():
+                return None
             if self.rig_busy(armed=True):
                 return None
-            slots = list(getattr(m, "slots", ()) or ())
-            ends = [s.ended_at for s in slots
-                    if getattr(s, "ended_at", None) is not None]
-            scheduled = any(getattr(s, "origin", "rule") != "operator"
-                            for s in slots)
-            if ends and scheduled:
-                self._last_show_seen = {"night": str(m.date),
-                                        "ended": max(ends).timestamp()}
-                if not m.waiting():
-                    return dict(self._last_show_seen)
-            seen = self._last_show_seen
-            if seen is not None and seen["night"] != str(m.date):
-                # That night closed at its reset (nothing of it can still
-                # run), so its last show is over whatever tonight holds.
-                return dict(seen)
+            for back in range(SIGNOUT_BACKSTOP_DAYS):
+                day = now.date() - _dt.timedelta(days=back)
+                at = _dt.datetime.combine(
+                    day, _dt.time(SIGNOUT_BACKSTOP_HOUR), tzinfo=tz)
+                if at > now:
+                    continue
+                if sch._night_span(rule, day - _dt.timedelta(days=1))[0] \
+                        is not None:
+                    return at.timestamp()
+                own_end = sch._night_span(rule, day)[1]
+                if own_end is not None and own_end <= at:
+                    return at.timestamp()
             return None
         except Exception:                        # noqa: BLE001
             return None
@@ -8860,6 +10273,7 @@ class Remote:
         what = "Stop" if hold else "Show control off"
         # A start waiting for the purge's groups never outlives a Stop
         # (purge_off_before_start): Stop wins.
+        self._risk_cut("all")
         self._halt_seq = getattr(self, "_halt_seq", 0) + 1
         out = {"flames": None, "lasers": None, "lasers_blank": None,
                "show": None, "show_ended": False, "hold": None,
@@ -9306,6 +10720,7 @@ class Remote:
     def _drop_holds_all(self):
         with self._arm_lock:
             self._holds.clear()
+            self._arm_cut["all"] = (self.clock(), self.wall())
 
     @staticmethod
     def _timer(seconds, fn):
@@ -11253,13 +12668,41 @@ class Remote:
             self._journal("system", "engine", "users", "fault", text,
                           fault=True)
 
+    @staticmethod
+    def _tonight_special(svc, tn):
+        """{"date", "closed", "words"} when tonight's date is a date
+        exception in the schedule the scheduler runs (closed by it, or
+        with its own hours), else None. Read only: the rule is the
+        scheduler's own loaded copy, and nothing here starts, stops or
+        changes a show."""
+        try:
+            rule = getattr(svc, "rule", None)
+            exc = getattr(rule, "exceptions", None)
+            day = str((tn or {}).get("date") or "")
+            if not isinstance(exc, dict) or not day:
+                return None
+            from datetime import date as _date
+            d = _date.fromisoformat(day)
+            if d not in exc:
+                return None
+            closed = exc[d] is None
+            return {"date": day, "closed": closed,
+                    "words": ("Closed tonight by a special date." if closed
+                              else "Tonight runs special date hours.")}
+        except Exception:                        # noqa: BLE001
+            return None
+
     def status(self, ctx):
         self.users_file_check()
+        self._risk_observe()
+        self._start_wait_sweep()
         out = {"served_at": int(self.wall() * 1000), "fresh_s": FRESH_S,
                "me": self.whoami(ctx), "version": self.version_line()}
         svc = self.schedule
         if svc is None:
-            out["schedule"] = {"attached": False}
+            out["schedule"] = {
+                "attached": False,
+                "end_of_night": self.end_of_night_offered(ctx, False)}
         else:
             try:
                 st = svc.state_view(journal=8)
@@ -11274,9 +12717,13 @@ class Remote:
                     "conductor": cv.get("attached", False),
                     "lit": cv.get("lit") is True,
                     "stop_held": cv.get("stop_held") is True,
-                    # The idle look held after the last show: the SHOW
-                    # tab's End of night is there only while this is true.
+                    # The idle look held after the last show.
                     "held_look": st.get("held_look") is True,
+                    # End of night would be taken from this screen now
+                    # (end_of_night_press): the button is there only
+                    # while this is true.
+                    "end_of_night": self.end_of_night_offered(
+                        ctx, st.get("held_look") is True),
                     "trouble": cv.get("trouble"),
                     "next": st.get("next"), "delayed": st.get("delayed"),
                     "dry_run": st.get("dry_run"),
@@ -11284,6 +12731,14 @@ class Remote:
                     "run_warning": st.get("run_warning"),
                     "run_warning_urgent": st.get("run_warning_urgent"),
                     "slots": tn.get("slots", [])}
+                # A special date tonight (Jeff, Thanksgiving 2026: the
+                # show did not run and nothing said why): closed by one,
+                # or its own hours. Said only; it starts nothing.
+                out["schedule"]["special"] = self._tonight_special(svc, tn)
+                # The night the scheduler is on (its own night rule: up to
+                # 2 AM it is still the night before), so the page marks a
+                # special date Past by the same rule.
+                out["schedule"]["night"] = tn.get("date")
             except Exception as e:
                 out["schedule"] = {"attached": True, "ok": False,
                                    "error": f"{type(e).__name__}: {e}"}
@@ -11390,13 +12845,25 @@ class Remote:
         tok = ctx.device
         with self._arm_lock:
             holds = [{"group": i, "who": h["who"], "device": h["device"],
-                      "held_s": round(h["beat"] - h["start"], 2),
+                      "held_s": round(self._hold_held(h), 2),
                       "mine": h["token"] == tok}
                      for i, h in self._holds.items()
-                     if now - h["beat"] <= BEAT_STALE_S]
+                     if self.hold_live(h, now)]
         out["arming"] = {"enabled": self.arming_enabled(),
-                         "needs_s": SCREEN_HOLD_S, "fresh_s": ARM_FRESH_S,
+                         "needs_s": SCREEN_HOLD_S,
+                         "fresh_s": ARM_PAGE_FRESH_S,
                          "holds": holds}
+        # Tap, then confirm (confirmarm.py): the runs under way or just
+        # ended and who is waiting on a Confirm. Display only.
+        ca = self.confirm_arm
+        out["arming"]["confirm"] = ca.view(tok) if ca is not None else None
+        cp = self.confirm_purge
+        out["arming"]["purge"] = cp.view(tok) if cp is not None else None
+        # The phone page's master DISARM: what it covers on this show
+        # machine, and why that may not be changed right now ("" when it
+        # may).
+        out["phone"] = {"master": self.master_mode(),
+                        "master_locked": self.master_mode_locked()}
         self.artnet_alert()
         out["artnet_note"] = self.artnet_note()
         out["config_changed"] = self.config_changed_view(ctx)
@@ -11415,6 +12882,10 @@ class Remote:
             # Operator announcements: the rack screen's block (announce.py).
             out["announce"] = self.announce_view()
             out["preshow_audio"] = self.preshow_audio_view()
+        else:
+            # The phone page's SHOW tab (Jeff, 2026-11-29), under its own
+            # key so the station page on an iPad draws nothing new.
+            out["announce_net"] = self.announce_view()
         # The lock banner and the purge, on every screen (morning.py).
         m = self.morning
         if m is not None:

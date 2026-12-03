@@ -675,6 +675,31 @@ each message ltcplay sent; BEYOND itself never sent anything back.
    message when a cue is clicked in BEYOND itself is not known (the bench
    never tried it); do not rely on it.
 
+**The test brightness (Jeff, 2026-11-29).** Between shows this program
+keeps BEYOND dark with its master brightness at 0
+(`/beyond/master/livecontrol/brightness`), and a grid cue started at 0
+runs but draws nothing (found on the show PC, BEYOND 5.5 build 2061). So
+while any calibration test is on, the brightness is 10: it is sent after
+the grid's own `on` messages (once for Calibrate all lasers), and the
+lasers panel says "Lasers at 10% for calibration". When the last test
+goes off the brightness goes back to 0. Any laser blank (Hold, Stop,
+Abort, a disarm, a show ending, the night closing) ends every test,
+sends each grid's `off` messages and leaves the brightness at 0. No 10
+is ever sent while a show is live or an Abort stands, and none after a
+show's own brightness 100. To check it on the bench, watch BEYOND's OSC
+Monitor: `brightness ,f 10.0` after a test ON, `,f 0.0` after the last
+OFF. With `beyond_blank` set to `"timecode"` the brightness is not this
+program's to set and is left alone.
+
+**BEYOND's grid has to be on Multi cue.** In One Cue mode each grid cue
+replaces the one before it, so Calibrate all lasers leaves only the last
+laser's grid running. BEYOND does not seem to keep this setting in the
+workspace file and went back to One Cue after a restart (2026-11-27), so
+check it every morning. No OSC address for it is verified in this repo,
+so this program sends none. Put it in the morning checklist in
+`ltcplay_morning.json` on the show PC, for example
+`{"id": "beyond-multi-cue", "text": "BEYOND grid on Multi cue"}`.
+
 ### Checklists: append-only, hash-chained, exported
 
 Every tick, untick and note is one record in

@@ -47,8 +47,8 @@ The rules
     the link before its first copy), a Hold press (hazer_test_cut) and
     a Hold's zero, Hazers off, the page that started it going quiet for
     PAGE_QUIET_S (its beat), Resume, Start now and Continue anyway at the
-    press (remote.tests_off_for_show), a show starting, show control
-    turning on, live flame programming, flamesafe's status not
+    press (remote.tests_off_for_show), a show starting, a show file
+    starting, live flame programming, flamesafe's status not
     fresh, the flame link not sending, or any error (fail closed: OFF, and
     said).
   - ON names its hazers (validated against the engine's own hazer list; a
@@ -58,8 +58,8 @@ The rules
     (remote.may_act_from), every check that turning a hazer On has today
     (hazers.Hazers.refusal), no show playing (on Hold, between shows,
     after a Stop or during a show, and with no schedule loaded it may run:
-    Jeff, 2026-11-14), show control off (on any Hold show control stays
-    on and does not refuse it: remote._on_hold_for_tests),
+    Jeff, 2026-11-14; show control being on never refuses it, only a
+    show playing does: Jeff, 2026-11-29, remote.hazer_test_show_busy),
     and a Haze level above 0 on each selected hazer.
   - OFF: always, anyone, signed in or not; for the named hazers, or all.
     An OFF naming a hazer the engine does not have turns every one off.

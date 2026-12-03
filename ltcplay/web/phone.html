@@ -1,0 +1,1925 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="LTC Phone">
+<title>LTC Phone</title>
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
+<meta name="theme-color" content="#15110d">
+<style>
+@font-face{font-family:"Playfair Display";font-weight:900;font-style:normal;font-display:swap;src:url(/brand/PlayfairDisplay-900.woff2) format("woff2")}
+@font-face{font-family:"Cinzel";font-weight:700;font-style:normal;font-display:swap;src:url(/brand/Cinzel-700.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-weight:400;font-style:normal;font-display:swap;src:url(/brand/Inter-400.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-weight:700;font-style:normal;font-display:swap;src:url(/brand/Inter-700.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-weight:800;font-style:normal;font-display:swap;src:url(/brand/Inter-800.woff2) format("woff2")}
+/* Layout: one-screen shell. Top strip, a 30px status line, the tab bar (56px, at the top, nowhere near anything that disarms), the Confirm strip (one fixed place, always the same
+   height, Confirm or not), the panel, the transport row (SHOW tab only), then the master DISARM bar
+   pinned last, in its own zone (a gap and a divider line above it). Nothing in the shell changes size with state. */
+:root{
+  color-scheme:dark;
+  --bg:#070605; --panel:#15110d; --panel2:#1f1a14; --bronze:#2C2418; --line:#4a3f2e;
+  --gold:#D4A84A; --champagne:#F6E3AE; --cream:#EFE3C6; --muted:#B99B5C;
+  --green:#28BE5A; --green-hi:#4BE07C; --violet:#9B8CFF; --green-ink:#04150a; --amber:#F5A01E; --amber-ink:#1e1000;
+  --red:#E61E18; --red-hi:#FF5A50; --red-deep:#9E1016; --white:#fff;
+  --sans:"Inter",-apple-system,"Segoe UI",system-ui,sans-serif;
+  --serif:"Playfair Display",Georgia,serif;
+  --caps:"Cinzel","Trajan Pro",Georgia,serif;
+  --gl:max(16px, env(safe-area-inset-left, 0px)); --gr:max(16px, env(safe-area-inset-right, 0px));
+  --tap:3.5rem; --r:10px;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow-x:hidden;overscroll-behavior:none}
+html{background:var(--panel);font-size:16px;-webkit-text-size-adjust:100%}
+body{background:var(--bg);color:var(--cream);font-family:var(--sans);font-size:1rem;
+  font-variant-numeric:tabular-nums lining-nums;overflow:hidden;touch-action:pan-y;
+  -webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+button{font:inherit;color:inherit;border:0;background:none;margin:0;padding:0;cursor:pointer;touch-action:manipulation;text-align:center}
+button:focus-visible{outline:3px solid var(--champagne);outline-offset:2px}
+button:disabled{opacity:.35;cursor:default}
+input{font:inherit}
+#app{height:100%;max-width:520px;margin:0 auto;display:grid;grid-template:"top" auto "link" 30px "master" auto "bar" auto "main" minmax(0,1fr) "tx" auto "tabs" auto / minmax(0,1fr);overflow:hidden}
+
+#top{grid-area:top;display:flex;align-items:center;gap:10px;padding:max(8px, env(safe-area-inset-top, 0px)) var(--gr) 8px var(--gl);background:var(--panel);min-width:0}
+#top img{height:34px;width:auto;flex:none}
+#top .st{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.1;overflow:hidden}
+.cap{font-family:var(--caps);font-weight:700;letter-spacing:.14em;font-size:.6875rem;color:var(--gold);text-transform:uppercase}
+#top .st span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#top .clk{font-weight:800;font-size:clamp(1.125rem,6vw,1.5rem);color:var(--champagne)}
+.pill{flex:none;font-weight:800;font-size:.8125rem;letter-spacing:.04em;padding:6px 10px;border-radius:99px;background:var(--bronze);color:var(--champagne);white-space:nowrap}
+.pill.on{background:var(--green);color:var(--green-ink)}
+.pill.warn{background:var(--amber);color:var(--amber-ink)}
+#gear{flex:none;width:44px;height:44px;border-radius:var(--r);border:1px solid var(--line);display:grid;place-items:center}
+#gear.out{border-color:var(--gold);box-shadow:inset 0 0 0 2px var(--gold)}
+#gear svg{width:22px;height:22px;stroke:var(--gold);fill:none;stroke-width:2}
+
+#link{grid-area:link;position:relative;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:0 var(--gr) 0 var(--gl);height:30px;font-weight:800;font-size:.875rem;letter-spacing:.08em;border-bottom:1px solid var(--line);white-space:nowrap;z-index:5}
+#link.ok{background:var(--panel2);color:var(--muted)}
+#link i{display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:8px}
+#link.slow{background:var(--amber);color:var(--amber-ink)}
+#link.lost{background:var(--red);color:var(--white)}
+#link.out{background:var(--amber);color:var(--amber-ink)}
+#so{position:relative;border:0;background:none;color:inherit;font:inherit;letter-spacing:inherit;padding:0;height:30px}
+#so::after{content:"";position:absolute;inset:-7px -12px}
+#alerts{flex:none;height:22px;line-height:22px;white-space:nowrap;overflow:visible;margin:0;padding:0 10px;border-radius:var(--r);font-weight:800;font-size:.8125rem;letter-spacing:.06em;min-width:44px;position:relative;z-index:6}
+.card:not(.all) .nm,.un{text-transform:capitalize}
+#alerts::after{content:"";position:absolute;inset:-11px 0}
+.hd.in{padding:0;flex:1;min-width:0}
+#alerts.fault{background:var(--red);color:var(--white);box-shadow:0 0 0 2px var(--white)}
+#alerts.warning{background:var(--amber);color:var(--amber-ink);box-shadow:0 0 0 2px var(--amber-ink)}
+#link.lost #alerts{box-shadow:0 0 0 2px var(--white)}
+
+#mainw{grid-area:main;position:relative;min-height:0;min-width:0;overflow:hidden}
+#main{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;overscroll-behavior:contain;padding:12px var(--gr) 12px var(--gl);display:flex;flex-direction:column;gap:12px}
+#main>*{flex:none;min-width:0}
+#main>.show{flex:1 0 auto;padding-bottom:0}
+#main>.bands{flex:1 0 auto}
+#main.stale .card,#main.stale .hero,#main.stale>.seg,#main.stale .tile{filter:saturate(.25) brightness(.8)}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:0;border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.seg button{min-height:var(--tap);font-weight:800;font-size:.9375rem;letter-spacing:.03em;background:var(--panel);color:var(--muted);border-left:1px solid var(--line);padding:0 4px;overflow-wrap:anywhere}
+.seg button:first-child{border-left:0}
+.seg button small{display:block;font-size:.6875rem;font-weight:700;opacity:.85}
+.seg .sel{background:var(--bronze);color:var(--champagne);box-shadow:inset 0 -3px 0 var(--gold)}
+.seg .locked{background:var(--amber);color:var(--amber-ink)}
+.seg .noans{background:var(--amber);color:var(--amber-ink)}
+.seg .partlock{color:var(--amber);box-shadow:inset 0 0 0 2px var(--amber)}
+.seg .unk{color:var(--amber)}
+.seg button:disabled.locked,.seg button:disabled.unk{opacity:1}
+.seg .asking{box-shadow:inset 0 0 0 3px var(--gold)}
+.seg.sm button{min-height:2.875rem;font-size:.8125rem}
+.seg.sm .sel{box-shadow:none}
+
+/* ARM: three columns side by side, one per kind (FLAMES, LASERS, HAZERS), in one grid for the whole panel so the rows line up. Each column: its
+   caption, its state tiles stacked one per row, and its action buttons pinned on the two bottom rows (ARM ALL then DISARM / OFF). A state tile is a
+   rounded square: name, then the state word (the big line). An action button is a pill, not a tile. A kind with an empty list has no column. */
+.bands{--ag:8px;--abh:46px;flex:1 0 auto;display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));grid-template-rows:auto repeat(var(--tr),minmax(44px,1fr)) repeat(var(--ar),var(--abh));gap:var(--ag);min-height:0}
+.band{display:contents}
+.band .bcap{margin-bottom:-4px;line-height:1;align-self:end;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0;min-height:0;padding:2px 3px;border-radius:var(--r);border:1px solid var(--line);
+  background:var(--panel);color:var(--champagne);overflow:hidden;text-align:center;font-weight:800}
+.tile .nm{flex:0 1 auto;min-height:0;max-width:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:.8125rem;font-weight:700;line-height:1.1;overflow-wrap:anywhere;text-transform:uppercase;letter-spacing:.02em}
+.tile .st{flex:none;max-width:100%;font-size:min(1.1875rem,5vw);font-weight:800;line-height:1.1;letter-spacing:.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile .st svg{width:.85em;height:.85em;margin-right:.3em;vertical-align:-.1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tile.armed,.tile.part{background:var(--bronze);color:var(--green-hi);box-shadow:inset 0 0 0 2px var(--green)}
+.tile.lz.armed,.tile.lz.part{color:var(--violet);box-shadow:inset 0 0 0 2px var(--violet)}
+.tile.safe{background:var(--bronze);box-shadow:inset 0 0 0 2px var(--gold)}
+.tile.wait{background:var(--bronze);color:var(--amber);box-shadow:inset 0 0 0 2px var(--amber)}
+.tile.locked,.tile.noans{background:var(--amber);color:var(--amber-ink);border-color:var(--amber)}
+.tile.unk{color:var(--amber);box-shadow:inset 0 0 0 2px var(--amber)}
+.tile:disabled{opacity:.5}
+.tile:disabled.locked,.tile:disabled.unk,.tile:disabled.noans{opacity:1}
+.tile:active{filter:brightness(1.3)}
+.tile.asking{background:#5b4a28;color:var(--champagne);box-shadow:inset 0 0 0 4px var(--gold)}
+/* an action button: a flat pill, 46 px, one line; ARM ALL outlined and neutral, DISARM and OFF the one red */
+.tile.ab{flex-direction:row;min-height:0;border-radius:23px;background:transparent;border:2px solid var(--cream);box-shadow:none;color:var(--champagne);padding:0 4px}
+.tile.ab .nm{display:block;max-width:100%;font-size:min(.875rem,3.5vw);font-weight:800;letter-spacing:.04em;line-height:1.1;white-space:normal;text-wrap:balance;text-transform:none}
+.tile.ab.offb{background:var(--red);border-color:var(--red);color:var(--white)}
+.tile.ab.noans{background:var(--amber);border-color:var(--amber);color:var(--amber-ink)}
+.tile.ab:disabled{opacity:.45}
+.tile.ab:disabled.noans{opacity:1}
+.tile.ab.asking{background:#5b4a28;box-shadow:0 0 0 4px var(--gold)}
+@media (max-height:780px){
+  .bands{--ag:6px;--abh:44px}
+  .tile .nm{font-size:.75rem}
+}
+
+.card{border:1px solid var(--line);border-radius:var(--r);background:var(--panel);display:flex;flex-direction:column;min-width:0}
+.card.all{border:2px solid var(--gold);background:var(--bronze)}
+.card.all>.hd{background:linear-gradient(#F0CF7A,#C9953A);border-radius:7px 7px 0 0;margin-bottom:12px;padding:8px 12px}
+.card.all .nm{font-family:var(--caps);font-weight:700;letter-spacing:.16em;font-size:.9375rem;text-transform:uppercase}
+.card.all>.hd .nm{color:var(--bg)}
+.card.all>.seg button{min-height:4.25rem;font-size:1.0625rem;background:var(--bg)}
+.card.all>.seg .locked{background:var(--amber)}
+.card.all>.seg .noans{background:var(--amber)}
+.card.all>.row .btn{min-height:4rem;background:var(--bg)} .card.all>.row .btn.amber{background:var(--amber)}
+.hd{display:flex;align-items:center;gap:8px;padding:10px 12px 8px;min-height:44px;width:100%;text-align:left}
+.hd .nm{flex:1;min-width:0;font-weight:800;font-size:1.125rem;color:var(--champagne);overflow-wrap:anywhere}
+.hd .chev{flex:none;width:22px;height:22px;stroke:var(--gold);fill:none;stroke-width:2.5;transition:transform .15s}
+.open>.hd .chev{transform:rotate(180deg)}
+.hd .pill{font-size:.6875rem;padding:4px 8px}
+.card>.seg{margin:0 12px 10px}
+.units{border-top:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:10px;background:var(--panel2);border-radius:0 0 var(--r) var(--r)}
+.unit{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:center}
+.unit .un{font-weight:700;font-size:.9375rem;overflow-wrap:anywhere;min-width:0}
+.unit.lk .un{color:var(--amber)}
+
+.lvp button{min-height:var(--tap)}
+.lvr{text-align:center;font-weight:800;font-size:.875rem;color:var(--champagne);margin:0 12px 10px;min-width:0;overflow-wrap:anywhere}
+.lv{display:grid;grid-template-columns:var(--tap) minmax(0,1fr) var(--tap);gap:8px;align-items:center;margin:0 12px 12px}
+.lv .cap{grid-column:1/-1;font-weight:800;font-size:.8125rem;letter-spacing:.03em;color:var(--muted)}
+.lv+.lv{margin-top:-4px}
+.lv .val{text-align:center;font-weight:800;font-size:clamp(1rem,6vw,1.375rem);color:var(--champagne);min-width:0;overflow-wrap:anywhere}
+.lv .val.small{font-size:.875rem}
+.step{height:var(--tap);min-width:var(--tap);min-height:var(--tap);border-radius:var(--r);background:var(--bronze);border:1px solid var(--line);font-weight:800;font-size:1.75rem;color:var(--champagne)}
+.step:disabled{opacity:.45}
+.step:active{filter:brightness(1.3)}
+.btn:active,.seg button:active{filter:brightness(1.3)}
+
+.btn{min-height:var(--tap);border-radius:var(--r);font-weight:800;font-size:1rem;letter-spacing:.03em;padding:0 12px;background:var(--bronze);color:var(--champagne);border:1px solid var(--line);overflow-wrap:anywhere}
+.btn small{display:block;font-size:.6875rem;font-weight:700}
+.btn.green{background:var(--green);color:var(--green-ink);border-color:var(--green)}
+.btn.amber{background:var(--amber);color:var(--amber-ink);border-color:var(--amber)}
+.btn.red{background:var(--red);color:var(--white);border-color:var(--red)}
+.btn.gold{background:linear-gradient(#F0CF7A,#C9953A);color:var(--bg);border-color:#C9953A}
+.row{display:flex;align-items:center;gap:10px}
+.row .nm{flex:1;min-width:0;font-weight:800;font-size:1.0625rem;color:var(--champagne);overflow-wrap:anywhere}
+.row .btn{flex:none;min-width:6.5rem;max-width:45%}
+.card>.row{padding:10px 12px}
+h2{margin:6px 0 -4px;font-family:var(--caps);font-weight:700;font-size:.8125rem;letter-spacing:.2em;color:var(--gold);display:flex;align-items:center;gap:10px}
+h2::after{content:"";flex:1;height:1px;background:var(--line)}
+.none{font-family:var(--caps);font-weight:700;letter-spacing:.2em;color:var(--muted);text-align:center;padding:16px 0}
+
+.show{display:flex;flex-direction:column;gap:14px;justify-content:space-between;min-height:min-content}
+.show>.btn.wide{width:100%}
+.anng{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:center}
+.anng .btn{min-width:0;max-width:none;min-height:44px;height:44px;padding:0 3px;font-size:min(.75rem,3.1vw);line-height:1.05;letter-spacing:0}
+.anng .btn small{font-size:.625rem}
+.ann h2{margin:0 0 4px;font-size:.6875rem;line-height:1}
+.anng .btn.playing{opacity:1;background:var(--green);color:var(--green-ink);border-color:var(--green)}
+.anng .btn.red{grid-column:1/-1}
+.show.hasann{gap:6px}
+.show.hasann .hero{gap:2px;padding-top:0}
+.show.hasann .hero .big{font-size:clamp(1.75rem,9vw,2.25rem)}
+.show.hasann .hero .name{font-size:1rem;min-height:1.3em}
+.show.hasann .times span{padding:3px 10px;font-size:.875rem}
+.hero{text-align:center;display:flex;flex-direction:column;gap:6px;align-items:center;padding-top:8px;min-width:0;width:100%}
+.hero .cap{font-size:.8125rem;letter-spacing:.3em;overflow-wrap:anywhere}
+.hero .big{font-weight:800;font-size:clamp(2rem,17vw,6.5rem);line-height:1;color:var(--champagne);letter-spacing:-.02em;max-width:100%}
+.hero .big.live{color:var(--green)} .hero .big.held{color:var(--amber)}
+.hero .name{font-family:var(--serif);font-weight:900;font-size:1.375rem;color:var(--champagne);text-wrap:balance;overflow-wrap:anywhere;min-height:1.6em;max-width:100%}
+.prog{width:100%;height:8px;border-radius:4px;background:var(--bronze);overflow:hidden}
+.prog i{display:block;height:100%;background:var(--green)}
+.of{font-weight:700;color:var(--muted);font-size:.9375rem}
+.times{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.times span{font-weight:700;font-size:.9375rem;padding:6px 12px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
+.times .nx{border-color:var(--gold);color:var(--champagne)}
+.times .rn{border-color:var(--green);color:var(--green)}
+.times .dn{opacity:.45;text-decoration:line-through}
+.transport{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+#tx{grid-area:tx;position:relative;z-index:10;padding:8px var(--gr) 8px var(--gl);background:var(--panel);border-top:1px solid var(--line)}
+#tx[hidden]{display:none}
+#master,[data-act="hold"],[data-act="stop"],#main.fit .tile{touch-action:none}
+#tx .cap.bad{display:block;text-align:center;margin-bottom:6px;color:var(--red-hi)}
+.ph{min-height:4rem}
+.transport .btn{min-height:5.25rem;font-size:1.0625rem;padding:0 4px;letter-spacing:0}
+.hero .cap.bad{color:var(--red-hi)} .hero .cap.good{color:var(--green)}
+.hero .big.chkw{font-size:clamp(2.1rem,12vw,3.75rem);color:var(--amber);letter-spacing:.02em;padding:14px 0}
+.prog.chk{height:12px;border-radius:6px}
+.prog.chk i{background:var(--amber)}
+.checks{list-style:none;margin:4px 0 0;padding:0;width:100%;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);text-align:left}
+.checks li{display:flex;align-items:center;gap:10px;padding:9px 12px;border-top:1px solid var(--line);font-size:1rem;min-width:0}
+.checks li:first-child{border-top:0}
+.checks b{flex:1;min-width:0;font-weight:700;overflow-wrap:anywhere}
+.checks svg{flex:none;width:20px;height:20px;fill:none;stroke-width:3.5;stroke:var(--green)}
+.checks svg.no{stroke:var(--red-hi)} .checks svg.wn{stroke:var(--amber)}
+.checks li.no{background:rgba(230,30,24,.14)} .checks li.no b{color:var(--white);font-weight:800}
+.checks li.wn b{color:var(--amber)}
+.checks li span{flex:none;max-width:45%;font-weight:800;font-size:.8125rem;color:var(--red-hi);letter-spacing:.03em;overflow-wrap:anywhere}
+.checks li.wn span{color:var(--amber)}
+.btn.wide{min-height:4rem;font-size:1.125rem}
+
+/* the Confirm strip: one fixed place directly above the panel, on every tab, the same height with a Confirm or a line
+   showing or not, so nothing on the page sits under it and nothing moves when it opens. A Confirm in it: the action's
+   words on one line, then CANCEL in the left third and CONFIRM in the right two thirds. */
+#sheet{grid-area:bar;position:relative;z-index:8;height:calc(4.125rem + 8px);overflow:hidden;padding:0 var(--gr) 0 var(--gl);background:var(--bg);border-bottom:2px solid var(--line)}
+#sheet.cf{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);grid-template-rows:1.125rem 3rem;gap:2px 8px;align-content:center;background:var(--panel2);border-bottom-color:var(--gold)}
+#sheet .what{grid-column:1/-1;font-weight:800;font-size:.9375rem;line-height:1.125rem;color:var(--champagne);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#sheet .btn{min-height:3rem;height:3rem;font-size:min(1.25rem,5vw);letter-spacing:.02em;padding:0 4px;white-space:nowrap;overflow-wrap:normal;min-width:0}
+#sheet .x{grid-column:1;grid-row:2}
+#sheet [data-act="ok"]{grid-column:2;grid-row:2}
+#sheet.rest{display:flex;align-items:center;justify-content:center;background:var(--panel);border-bottom-color:var(--line);color:var(--muted);font-weight:700;font-size:min(.8125rem,3.4vw);letter-spacing:.04em;white-space:pre;overflow:hidden;pointer-events:none;user-select:none;-webkit-user-select:none}
+#sheet .t{position:absolute;left:0;top:0;height:2px;background:var(--bg);right:0;transform-origin:right}
+#sheet.line{padding:0;background:var(--red-deep);border-bottom-color:var(--red-hi)}
+#sheet.line.warn{background:#5a3a00;border-bottom-color:var(--amber)}
+#sheet.line.ok{background:#0c3a1c;border-bottom-color:var(--green)}
+#sheet .ln{display:flex;align-items:center;width:100%;height:100%;overflow-y:auto;padding:6px var(--gr) 6px var(--gl);text-align:left;font-weight:700;font-size:.9375rem;line-height:1.35;color:var(--white);overflow-wrap:anywhere;user-select:text}
+
+#tabs{grid-area:tabs;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line);background:var(--panel);padding:16px var(--gr) max(2px, env(safe-area-inset-bottom, 0px)) var(--gl)}
+#tabs button{height:68px;min-height:68px;font-family:var(--caps);font-weight:800;font-size:min(1rem,4.2vw);letter-spacing:.06em;color:var(--cream);border-bottom:4px solid transparent;min-width:0}
+#tabs .sel{color:var(--bg);background:var(--gold);border-bottom-color:var(--champagne)}
+#masterw{grid-area:master;padding:4px var(--gr) 4px var(--gl);background:var(--panel);border-bottom:1px solid var(--line)}
+#master{width:100%;min-height:4.25rem;border-radius:var(--r);background:var(--red);color:var(--white);font-weight:800;font-size:1.375rem;letter-spacing:.06em;border:2px solid #ff8a80}
+#master.long{font-size:1rem;letter-spacing:.02em}
+#master:active{background:var(--red-deep)}
+#master.done{background:var(--bronze);border-color:var(--gold);color:var(--champagne)}
+#master.send{background:var(--red-deep);border-color:var(--amber)}
+#master.noans{background:var(--amber);border-color:var(--amber-ink);color:var(--amber-ink)}
+
+/* short screens (a small phone with its bars, or on its side): the pinned bars give height back so the ARM grid still fits and the master DISARM stays whole */
+@media (max-height:600px){.tile .nm{font-size:.6875rem}.band .bcap{font-size:.625rem}.bands{--ag:3px}#main.arm{padding-top:4px;padding-bottom:4px}#master{min-height:3.5rem}}
+@media (max-height:520px){.transport .btn{min-height:3.5rem}}
+
+#cfg{position:fixed;left:0;right:0;top:var(--st,0px);bottom:var(--sb,0px);z-index:20;background:rgba(7,6,5,.86);display:flex;align-items:flex-end;justify-content:center;
+  padding:env(safe-area-inset-top,0px) var(--gr) 12px var(--gl)}
+#cfg[hidden]{display:none}
+#cfg.top{align-items:flex-start}
+#cfg .box{width:100%;max-width:480px;max-height:100%;overflow-y:auto;overflow-x:hidden;background:var(--panel);border:1px solid var(--gold);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:12px;touch-action:pan-y}
+#cfg .opt{display:flex;flex-direction:column;gap:8px}
+#cfg .opt .btn{display:flex;align-items:center;gap:12px;text-align:left;padding:0 14px}
+#cfg .opt .btn i{flex:none;width:22px;height:22px;border-radius:5px;border:2px solid var(--gold)}
+#cfg .opt .btn.sel{border-color:var(--gold)}
+#cfg .opt .btn.sel i{background:var(--gold);box-shadow:inset 0 0 0 3px var(--panel)}
+#cfg .opt .btn.sel:disabled{opacity:.7}
+.who{display:flex;justify-content:space-between;align-items:center;gap:10px;font-weight:700;min-width:0}
+.who span{min-width:0;overflow-wrap:anywhere}
+.names{display:flex;flex-direction:column;gap:8px}
+.names .btn.sel{border-color:var(--gold);background:linear-gradient(#F0CF7A,#C9953A);color:var(--bg)}
+.nbox{display:flex;flex-direction:column;gap:10px;padding:12px}
+.note{border-top:1px solid var(--line);padding:8px 12px;min-width:0}
+.note .nh{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:.8125rem;color:var(--muted)}
+.note .nh b{color:var(--champagne)}
+.note .nx{margin-top:2px;font-size:1rem;overflow-wrap:anywhere;word-break:break-word;white-space:pre-wrap;user-select:text;-webkit-user-select:text}
+.field{width:100%;min-height:3.5rem;border-radius:var(--r);border:1px solid var(--line);background:var(--bg);color:var(--cream);padding:0 14px;font-size:1.125rem;user-select:text;-webkit-user-select:text}
+.alrow{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);min-width:0}
+.alrow:first-of-type{border-top:0}
+.alrow .tx{flex:1;min-width:0;font-weight:700;overflow-wrap:anywhere}
+.alrow.fault .tx{color:var(--red-hi)} .alrow.warning .tx{color:var(--amber)}
+.alrow .btn{flex:none;min-width:5rem}
+.rep{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--line);min-width:0}
+.rep b{flex:none;max-width:45%;overflow-wrap:anywhere;color:var(--champagne)}
+.rep span{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:700}
+.rep.good span{color:var(--green)} .rep.bad span{color:var(--red-hi)} .rep.warn span{color:var(--amber)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <img src="/brand/logo_small.png" alt="Jeff Holmes Presents">
+    <div class="st"><span class="cap" id="t-word"></span><span class="clk" id="t-clk">--:--:--</span></div>
+    <span class="pill" id="t-arm">UNKNOWN</span>
+    <button id="gear" data-act="gear" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
+  </header>
+  <div id="link" class="lost"><span id="link-t"></span><button id="alerts" data-act="alerts" hidden></button></div>
+  <nav id="tabs"></nav>
+  <div id="sheet"></div>
+  <div id="mainw">
+    <main id="main"></main>
+  </div>
+  <div id="tx" hidden></div>
+  <div id="masterw"><button id="master" data-act="master">DISARM ALL</button></div>
+</div>
+<div id="cfg" hidden></div>
+<!-- purge: its own safety PR -->
+<div id="purge-mount" hidden></div>
+
+<script>
+"use strict";
+/* ---------- plumbing ---------- */
+const WINDOW_ID = "w-" + Math.random().toString(36).slice(2, 8);
+const PAGE_ID = "pg-" + Math.random().toString(36).slice(2, 10);
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const mono = () => performance.now();
+const wall = () => Date.now();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const p2 = x => String(x).padStart(2, "0");
+const mmss = t => { t = Math.max(0, Math.round(t)); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60; return (h ? p2(h) + ":" : "") + p2(m) + ":" + p2(s); };
+const hms = t => { t = Math.max(0, Math.round(t)); return p2(Math.floor(t / 3600)) + ":" + p2(Math.floor(t % 3600 / 60)) + ":" + p2(t % 60); };
+function clock12(hm){ const m = /^(\d{1,2}):(\d{2})/.exec(String(hm || "")); if(!m) return String(hm || ""); let h = +m[1]; const ap = h >= 12 ? "PM" : "AM"; h = h % 12 || 12; return h + ":" + m[2] + " " + ap; }
+function short(t, n){ t = String(t || "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + "\u2026" : t; }
+
+// A long name keeps both ends: two names that differ only in their last word must never read the same.
+function midCut(t, n){ t = String(t || "").replace(/\s+/g, " ").trim(); if(t.length <= n) return t; const h = Math.ceil((n - 1) / 2); return t.slice(0, h).trimEnd() + "\u2026" + t.slice(t.length - (n - 1 - h)).trimStart(); }
+function whatFit(t){ let fs = 16; try{ fs = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16; }catch(e){} return midCut(t, Math.max(14, Math.floor((window.innerWidth - 32) / (0.72 * fs)))); }
+async function getJSON(p, ms){
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms || 1500);
+  try{
+    const r = await fetch(p, {cache:"no-store", credentials:"same-origin", signal:ctl.signal});
+    const j = await r.json().catch(() => null);
+    if(!j || typeof j !== "object" || Array.isArray(j)) throw new Error("not an engine answer");
+    if(!r.ok){ const e = new Error(j.error || r.statusText); e.status = r.status; throw e; }
+    return j;
+  } finally { clearTimeout(t); }
+}
+// A POST that never throws: {net:true} when nothing answered, else {status, j}.
+async function post(p, body, ms){
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms || 4000);
+  try{
+    const r = await fetch("/api/remote/" + p, {method:"POST", credentials:"same-origin", cache:"no-store",
+      headers:{"Content-Type":"application/json", "X-LTC-Window":WINDOW_ID}, body:JSON.stringify(body || {}), signal:ctl.signal});
+    // a captive portal's page, a proxy's error page: anything not a JSON object is no answer
+    const j = await r.json().catch(() => null);
+    if(!j || typeof j !== "object" || Array.isArray(j)) return {net:true, ok:false, status:0, j:{}};
+    return {net:false, ok:r.ok, status:r.status, j};
+  }catch(e){ return {net:true, ok:false, status:0, j:{}}; }
+  finally{ clearTimeout(t); }
+}
+const seenNow = () => ST ? ST.served_at : null;
+const words = r => String((r && r.j && (r.j.error || r.j.text)) || "Refused. Nothing was changed.");
+
+/* ---------- state ---------- */
+let ST = null, LAST_OK = null, LOST_SINCE = mono(), SEQ = 0, EPOCH = 0, CD = null, PR_AT = null;
+let MO = null, MO_AT = 0, MO_BUSY = false;
+const UI = {tab:"show", open:{}, stopAt:0, flash:0, alSeen:[], sign:{names:null, name:"", msg:"", need:false}, notes:{draft:"", list:null, max:500, err:false, busy:false, loading:false}};
+let BAR = null;          // the Confirm or a line, drawn in the strip above the panel
+let SHEET = null;        // "cfg" | "alerts" | "report"
+let REPORT = null;
+const PEND = {};         // key -> {state:"sending"|"pending"|"noans", at}
+const WAITS = [];        // things waiting on a newer status
+const RETRY = {};        // key -> true while a safe press is being retried
+let HZ = {run:null, timer:null, until:0};
+let TAPN = 0;            // counts touches outside the bar: a late reply is dropped if the operator has touched since
+let T_LAST = -1e9, T_PREV = -2e9;   // the last two touches anywhere: a Confirm counts only after 700 ms with no touch
+let P_LAST = null;       // where the last touch landed
+let AWAY = 0;            // counts times the page was hidden: a bounded retry (Stop, Hold) ends with it
+let DOWNK = null;        // the button the last touch went down on: {a, n, id}
+const stampNow = () => ({tab:UI.tab, n:TAPN, p:P_LAST});
+// a Confirm opened by a reply: its opening touch is the one that sent the request
+function opened(b, stamp){ if(b && stamp && stamp.p){ b.at0 = stamp.p; render(); } return b; }
+const stampOk = s => s.tab === UI.tab && s.n === TAPN && !(BAR && BAR.kind === "confirm");
+const num = x => (typeof x === "number" || (typeof x === "string" && x.trim() !== "")) && isFinite(+x) ? +x : null;
+// The master DISARM always disarms the flames. What else it does is the
+// show machine's setting, the same on every phone: hazers, lasers, stop.
+// Not known yet: hazers and lasers too, no Stop.
+function masterMode(){
+  const m = ((ST || {}).phone || {}).master || {};
+  return {hazers:m.hazers !== false, lasers:m.lasers !== false, stop:m.stop === true};
+}
+function masterWords(){
+  const m = masterMode();
+  const t = m.hazers && m.lasers ? "DISARM ALL" : "DISARM FLAMES" + (m.hazers ? " + HAZERS" : "") + (m.lasers ? " + LASERS" : "");
+  return t + (m.stop ? " + STOP" : "");
+}
+function masterLocked(){ return String(((ST || {}).phone || {}).master_locked || ""); }
+function masterConfigurable(){ return !!(ST && ST.phone) && !!ME().user && may("settings"); }
+
+/* ---------- derived facts ---------- */
+function linkAge(){ return LAST_OK == null ? mono() - LOST_SINCE : mono() - LAST_OK; }
+function linkState(){ if(LAST_OK == null) return "lost"; const a = mono() - LAST_OK; return a > 5000 ? "lost" : a > 2000 ? "slow" : "ok"; }
+const lost = () => linkState() === "lost";
+// The page is behind (no status for 2 s): a column's button reads DISARM, never ARM, until it has caught up.
+const behind = () => linkState() !== "ok";
+const ME = () => (ST && ST.me) || {};
+function may(row){ const m = ME().may; return !(m && m[row] === false); }
+const usersOut = () => !!(ME().users_active && !ME().user);
+const sch = () => (ST && ST.schedule) || {};
+const live = () => { const s = sch().state; return s === "SHOW" || s === "PAUSED"; };
+const heldNow = () => { const s = sch(); return s.state === "PAUSED" || s.state === "HOLD" || s.held === true || !!(ST && ST.alert_hold && ST.alert_hold.held); };
+function flamesKnown(){ const f = ST && ST.flames; return !lost() && !!(f && f.connected === true && f.stale !== true); }
+const fgroups = () => (ST && ST.flames && ST.flames.groups) || [];
+const lockedNames = () => new Set((ST && ST.morning && ST.morning.locked_machines) || []);
+function groupKey(map, name){ if(!map) return null; if(name in map) return name; const l = String(name).toLowerCase(); return Object.keys(map).find(k => k.toLowerCase() === l) || null; }
+function machinesOf(name){
+  // The engine's machine list names each machine's flamesafe group. (Its
+  // "groups" are the Startup page's rows by machine kind, not these.)
+  if(!MO || !Array.isArray(MO.machines)) return null;
+  const l = String(name).toLowerCase();
+  return MO.machines.filter(m => String(m.group || "").toLowerCase() === l);
+}
+function gcount(name){
+  const gm = ST && ST.morning && ST.morning.group_machines;
+  const k = groupKey(gm, name);
+  if(k != null) return {n:gm[k].machines, k:gm[k].locked};
+  const ms = machinesOf(name); if(!ms) return null;
+  const ln = lockedNames(); return {n:ms.length, k:ms.filter(m => ln.has(m.name)).length};
+}
+// A flame group is "on" when it is not disarmed or is asked for (wanted): the engine's own rule.
+// Only disarmed and not asked for is safe; armed is armed; asked for and not there yet is waiting; anything else is not known.
+const gOn = g => !!g && (g.armed !== "disarmed" || g.wanted === true);
+function gview(g){
+  const c = gcount(g.name) || {n:0, k:0};
+  let st = "unknown";
+  if(flamesKnown()) st = g.armed === "armed" ? "armed" : (g.armed === "held" || g.wanted === true) ? "held" : g.armed === "disarmed" ? "safe" : "unknown";
+  return {name:g.name, st, n:c.n, k:c.k, full:c.n > 0 && c.k >= c.n, part:c.k > 0 && c.k < c.n};
+}
+function hazList(){ return (ST && ST.hazers && ST.hazers.hazers) || []; }
+function hazDown(){ const h = ST && ST.hazers; return !!(h && h.down); }
+const hazUnk = () => lost() || hazDown();
+function lasers(){ const la = ST && ST.laser_arm; return la && !la.error && Array.isArray(la.lasers) ? la.lasers : null; }
+function laserBad(){ const la = ST && ST.laser_arm; return !!(la && la.error); }
+
+/* ---------- pending presses ---------- */
+// A press reads PENDING until a status newer than the press shows the change,
+// NO ANSWER after 3 s, or the engine's refusal. Never what was tapped.
+function track(key, test, tmo, onFail){
+  const w = {key, test, t0:mono(), seq:SEQ, tmo:tmo || 3000, onFail};
+  for(let i = WAITS.length - 1; i >= 0; i--) if(WAITS[i].key === key) WAITS.splice(i, 1);
+  WAITS.push(w); PEND[key] = {state:"pending", at:mono()};
+  return w;
+}
+function waitFor(test, tmo){
+  return new Promise(res => { WAITS.push({key:null, test, t0:mono(), seq:SEQ, tmo:tmo || 4000, res}); });
+}
+function evalWaits(){
+  for(let i = WAITS.length - 1; i >= 0; i--){
+    const w = WAITS[i]; let r = false;
+    if(SEQ > w.seq && ST){ try{ r = w.test(ST); }catch(e){ r = false; } }
+    if(r && r.fail){ WAITS.splice(i, 1); finish(w, "fail", r.text); continue; }
+    if(r){ WAITS.splice(i, 1); finish(w, "ok"); continue; }
+    if(mono() - w.t0 > w.tmo){ WAITS.splice(i, 1); finish(w, "timeout"); }
+  }
+}
+function finish(w, how, text){
+  if(w.res){ w.res({how, text}); return; }
+  if(how === "ok") delete PEND[w.key];
+  else if(how === "timeout") PEND[w.key] = {state:"noans", at:mono()};
+  else { delete PEND[w.key]; if(w.onFail) w.onFail(text); else if(text) line(text, "bad"); }
+}
+function pendLabel(key, normal){
+  const p = PEND[key]; if(!p || p.state === "ticket") return null;     // "ticket": the Confirm is on its way, the tile reads CONFIRM
+  return p.state === "sending" ? "SENDING" : p.state === "noans" ? "NO ANSWER" : "PENDING";
+}
+function expirePends(){
+  let ch = false;
+  for(const k in PEND){ if(PEND[k].state === "noans" && mono() - PEND[k].at > 4000){ delete PEND[k]; ch = true; } }
+  return ch;
+}
+// A press that is safe to repeat (disarm, Stop, Hold, off): tried again every
+// second until the engine answers at all.
+// opt.max: Stop and Hold are tried for that long only, then NOT SENT (a Stop
+// that lands a minute late would stop the next show). bodyFn gets the ms since the tap.
+async function sendSafe(key, route, bodyFn, onAnswer, opt){
+  if(RETRY[key]) return;
+  RETRY[key] = true; PEND[key] = {state:"sending", at:mono()};
+  const t0 = mono(), w0 = wall(), away0 = AWAY;
+  // a bounded send (Stop, Hold) ends at its time on either clock (the monotonic one stops while a phone sleeps) and when the page is hidden
+  const over = () => !!(opt && opt.max) && (mono() - t0 > opt.max || wall() - w0 > opt.max || AWAY !== away0);
+  let r;
+  for(;;){
+    const el = Math.max(mono() - t0, wall() - w0);
+    r = await post(route, bodyFn(Math.round(el)), opt && opt.max ? Math.max(500, Math.min(3500, opt.max - el)) : 3500);
+    if(!r.net) break;
+    if(over()) break;
+    PEND[key] = {state:"sending", at:mono()}; render();
+    await sleep(1000);
+    if(over()) break;
+  }
+  delete RETRY[key]; delete PEND[key];
+  // no answer: it may or may not have landed, so it is not called "not sent"; said on the button too
+  if(r.net && opt && opt.max){ PEND[key] = {state:"noans", at:mono()}; line(opt.fail, "bad"); return; }
+  render();
+  return onAnswer ? onAnswer(r) : r;
+}
+
+/* ---------- the bar ---------- */
+// An ok line (a green statement) lasts 4 s; the engine has not said it again.
+// A reply dropped because the operator touched something meanwhile: said, unless a Confirm or another line is up.
+function dropped(){ if(!BAR) line("TAP AGAIN", "warn"); else render(); }
+// A line appearing voids every reply still out (TAPN), and a line that takes a Confirm's place cancels it.
+function line(text, tone, onTap){
+  TAPN++;
+  const f = BAR && BAR.kind === "confirm" && BAR.onCancel;
+  BAR = {kind:"line", text:String(text || ""), tone:tone || "bad", onTap, at:mono(), exp:tone === "ok" ? mono() + 4000 : 0};
+  if(f){ try{ f(); }catch(e){} }
+  render(); return BAR;
+}
+// Never replaces a live confirm bar (a late reply must not put a flame Confirm under the finger).
+function ask(what, tone, minMs, lifeMs, onConfirm, onCancel, key){
+  if(BAR && BAR.kind === "confirm") return null;
+  const now = mono();
+  // taking the place of a line the operator may be about to tap: not live for 1.5 s
+  if(BAR && BAR.kind === "line") minMs = Math.max(minMs, 1500);
+  minMs = Math.max(minMs, 700);          // never live before a separate tap could count (ACT.ok)
+  BAR = {kind:"confirm", at0:P_LAST, what, tone, minAt:now + minMs, endAt:now + lifeMs, endW:wall() + lifeMs, life:lifeMs, onConfirm, onCancel, key};
+  render();
+  return BAR;
+}
+function endBar(){ BAR = null; }
+function barClose(){ const f = BAR && BAR.kind === "confirm" && BAR.onCancel; endBar(); if(f) f(); render(); }
+function barGone(b){ return mono() > b.endAt || wall() > b.endW; }
+
+/* ---------- polling ---------- */
+let POLLING = false;
+function startPolling(){
+  if(POLLING) return; POLLING = true;
+  const loop = async () => {
+    try{
+      const ep = EPOCH; let got = null;
+      try{ got = await getJSON("/api/remote/status", 1500); }catch(e){}
+      if(got && typeof got.served_at === "number" && ep === EPOCH){
+        ST = got; LAST_OK = mono(); SEQ++;
+        try{ CD = anchor(CD, got.countdown, mono()); }catch(e){ CD = null; }
+        const pr = got.preroll; PR_AT = pr && typeof pr.age_s === "number" ? {age:pr.age_s, at:mono()} : null;
+        onStatus();
+      }
+    }catch(e){}
+    finally{ setTimeout(loop, 250); }
+  };
+  loop();
+}
+const CD_SLACK = 1500;
+function anchor(prev, c, now){
+  if(!c || typeof c.s !== "number" || !isFinite(c.s)) return null;
+  const s = Math.max(0, c.s);
+  if(!c.running) return {kind:c.kind, length:c.length, running:false, s, at:null};
+  let at = now + s * 1000;
+  if(prev && prev.running && prev.kind === c.kind && at <= prev.at + CD_SLACK) at = Math.min(prev.at, at);
+  return {kind:c.kind, length:c.length, running:true, s, at};
+}
+function cdRead(){ if(!CD) return null; return {kind:CD.kind, length:CD.length, s:CD.running ? Math.max(0, (CD.at - mono()) / 1000) : CD.s}; }
+function onStatus(){
+  for(const f of [evalWaits, purgeWatch, hazBeat, maybeMorning]) try{ f(); }catch(e){}
+  render();
+}
+async function maybeMorning(force){
+  const need = force || !MO || ((UI.tab === "arm" || UI.tab === "service") && mono() - MO_AT > 5000) || mono() - MO_AT > 30000;
+  if(!need || MO_BUSY) return;
+  MO_BUSY = true;
+  try{ const m = await getJSON("/api/remote/morning", 3000); MO = m; MO_AT = mono(); }catch(e){ MO_AT = mono() - 3000; }
+  MO_BUSY = false; render();
+}
+
+/* ---------- renderers ---------- */
+function setHTML(el, h){ if(el.__h !== h){ el.__h = h; el.innerHTML = h; } }
+function setText(el, t){ if(el.textContent !== t) el.textContent = t; }
+function setCls(el, c){ if(el.className !== c) el.className = c; }
+const chev = '<svg class="chev" viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg>';
+function B(attrs, cls, txt, dis){
+  return `<button ${attrs} class="${cls || ""}"${dis ? " disabled" : ""}>${txt}</button>`;
+}
+// One segment button. key = pending key; lit = css class for the engine's state.
+function segBtn(act, data, key, label, lit, dis, extra){
+  const pl = pendLabel(key);
+  let cls = lit || "", txt = label, d = dis;
+  if(pl){ txt = pl; cls = pl === "NO ANSWER" ? "noans" : ""; d = (pl === "PENDING" && !/^dis/.test(act)) ? true : dis; }
+  if(extra && !pl) txt += extra;
+  if(BAR && BAR.kind === "confirm" && BAR.key === key && !pl) cls += " asking";
+  return B(`data-act="${act}" ${data}`, cls, txt, d);
+}
+const seg = (cls, inner) => `<div class="seg ${cls || ""}">${inner}</div>`;
+const dn = (s) => `data-n="${esc(s)}"`;
+
+// One renderer failing (a field of the wrong type) must not freeze the others.
+function renderAll(){
+  const bad = {top:() => { setText($("t-word"), "PAGE ERROR"); setText($("t-clk"), "--:--"); setText($("t-arm"), "UNKNOWN"); setCls($("t-arm"), "pill warn"); },
+    main:() => { const m = $("main"); m.__tab = null; setHTML(m, `<div class="none">PAGE ERROR</div>`); },
+    tx:() => { setHTML($("tx"), `<span class="cap bad">PAGE ERROR</span><div class="transport">${B('data-act="go"', "btn green", "START NOW", true)}${B('data-act="hold"', "btn amber", "HOLD")}${B('data-act="stop"', "btn red", "STOP<small>TAP TWICE</small>")}</div>`); }};
+  for(const [n, f] of [["top", renderTop], ["link", renderLink], ["tabs", renderTabs], ["main", renderMain], ["tx", renderTx], ["bar", renderBar], ["master", renderMaster], ["sheet", renderSheet], ["fit", fitSheet]]){
+    try{ f(); }catch(e){ try{ if(bad[n]) bad[n](); }catch(e2){} }
+  }
+}
+let RQ = false;
+function render(){ if(RQ) return; RQ = true; queueMicrotask(() => { RQ = false; renderAll(); }); }
+
+function stateWord(){
+  const s = sch(), sh = (ST && ST.show) || {}, pr = (ST && ST.preroll) || {};
+  if(!ST) return {w:"NO DATA", short:"NO DATA", cls:""};
+  if(lost()) return {w:"NO CONTACT", short:"NO CONTACT", cls:"bad", dead:true};
+  if(pr.state === "queued" || pr.state === "checking") return {w:"RIG CHECK", short:"RIG CHECK", cls:"", chk:true};
+  const fc = failedChoice();
+  if(fc) return {w:"RIG CHECK FAILED", short:"CHECK FAILED", cls:"bad", fail:true};
+  if(live() && s.state === "SHOW" && !heldNow()) return {w:"PLAYING", short:"PLAYING", cls:"live"};
+  if(live() || s.state === "HOLD" || heldNow()) return {w:"HELD", short:"HELD", cls:"held"};
+  if(sh.show_control_on === false) return {w:"SHOW CONTROL OFF", short:"CONTROL OFF", cls:"bad"};
+  const nx = s.next;
+  if((s.state === "STANDBY" || s.state === "IDLE") && nx && nx.start) return {w:"NEXT SHOW " + clock12(nx.start), short:"NEXT " + clock12(nx.start), cls:""};
+  const m = {BOOT:"STARTING", IDLE:"IDLE", STANDBY:"STANDBY", CLOSING:"CLOSING", OFF:"OFF"};
+  const t = m[s.state] || (s.attached === false ? "NO SCHEDULE" : "IDLE");
+  return {w:t, short:t, cls:""};
+}
+function clockText(){
+  if(lost()) return "--:--";
+  const c = cdRead();
+  if(!c) return "--:--:--";
+  if(c.kind === "left" && typeof c.length === "number") return mmss(c.length - c.s);
+  if(c.kind === "left") return mmss(c.s);
+  return hms(c.s);
+}
+function counts(){
+  let a = 0, n = 0;
+  const gs = fgroups(); n += gs.length; a += gs.filter(gOn).length;
+  const hs = hazList(); n += hs.length; a += hs.filter(h => h.armed).length;
+  const ls = lasers() || []; n += ls.length; a += ls.filter(l => l.armed).length;
+  return {a, n};
+}
+function renderTop(){
+  const w = stateWord();
+  setText($("t-word"), w.short);
+  $("t-word").style.color = w.cls === "bad" ? "var(--red-hi)" : "";
+  const el = $("t-clk");
+  setText(el, clockText());
+  el.style.color = w.cls === "live" ? "var(--green)" : w.cls === "held" ? "var(--amber)" : "";
+  const c = counts(), p = $("t-arm");
+  // the flames, the hazer link and the laser list must all be known: one unknown makes the whole word unknown
+  const unk = !ST || lost() || !flamesKnown() || laserBad() || hazDown() || fgroups().some(g => gview(g).st === "unknown");
+  const testing = ST && ((ST.hazer_test && ST.hazer_test.on) || ((ST.morning || {}).laser_tests_on || []).length);
+  let t, cls = "pill";
+  if(unk){ t = "UNKNOWN"; cls += " warn"; }
+  else if(c.a){ t = c.a + " ARMED"; cls += " on"; }
+  else if(testing){ t = "TEST"; cls += " warn"; }
+  else t = "SAFE";
+  setText(p, t); setCls(p, cls);
+  setCls($("gear"), usersOut() ? "out" : "");
+}
+function renderLink(){
+  const s = linkState(), l = $("link");
+  // signed out while the engine answers: said here, in the link row, and a tap opens the sign in (bench, 2026-12-01:
+  // a sign in that had ended looked like buttons that did nothing). No contact is still said first.
+  const out = s !== "lost" && usersOut();
+  setCls(l, out ? "out" : s);
+  const t = s === "lost" ? "NO CONTACT " + mmss(linkAge() / 1000) : s === "slow" ? "SLOW LINK" : "LINK OK";
+  setHTML($("link-t"), out ? `<button id="so" data-act="gear"><i></i>SIGNED OUT</button>` : `<i></i>${t}`);
+  const al = (ST && ST.alerts) || [], b = $("alerts");
+  if(!al.length){ b.hidden = true; }
+  else{
+    b.hidden = false;
+    const f = al.some(a => a.severity === "fault");
+    setCls(b, f ? "fault" : "warning");
+    setText(b, al.length + (al.length === 1 ? " ALERT" : " ALERTS"));
+  }
+}
+function renderTabs(){
+  setHTML($("tabs"), [["show","SHOW"],["arm","ARM"],["haze","HAZE"],["service","SERVICE"]].map(([k, t]) => B(`data-act="tab" data-n="${k}"`, UI.tab === k ? "sel" : "", t)).join(""));
+}
+function renderMaster(){
+  const b = $("master");
+  const key = "master", pl = pendLabel(key);
+  let t = masterWords(), cls = t.length > 17 ? "long" : "";
+  if(pl){ t = pl; cls = pl === "SENDING" ? "send" : pl === "NO ANSWER" ? "noans" : "send"; }
+  else if(mono() < UI.flash){ t = "DISARMED"; cls = "done"; }
+  setText(b, t); setCls(b, cls);
+}
+
+/* ----- SHOW ----- */
+function failedChoice(){
+  const p = (ST && ST.preroll) || {}, s = sch();
+  if(!p || p.continued) return null;
+  if(live()) return null;
+  if(p.show_check && Array.isArray(p.show_check.items)) return {items:p.show_check.items, off:p.show_check.off || [], cont:true};
+  if(p.state === "failed" && !p.manual && typeof p.age_s === "number" && p.age_s < 600) return {items:p.items || [], off:[], cont:true};
+  return null;
+}
+const mk = ok => `<svg viewBox="0 0 24 24" class="${ok === true ? "ok" : ok === "wn" ? "wn" : "no"}"><path d="${ok === true ? "M4 12.5l5 5L20 6.5" : ok === "wn" ? "M12 5v9M12 18.5v.5" : "M5 5l14 14M19 5L5 19"}"/></svg>`;
+function offOf(fc){ return fc.off.length ? fc.off : fc.items.filter(i => !i.ok && i.required !== false).map(i => i.name); }
+function vShow(){
+  const s = sch(), sh = (ST && ST.show) || {}, pr = (ST && ST.preroll) || {};
+  const w = stateWord(), dead = !!w.dead, fc = dead ? null : failedChoice();
+  let mid = "";
+  if(dead){
+    mid = `<span class="big" id="big"></span>`;
+  }else if(fc){
+    mid = `<ul class="checks">` + fc.items.map(i => {
+      const bad = !i.ok && i.required !== false, wn = !i.ok && i.required === false;
+      return `<li class="${bad ? "no" : wn ? "wn" : ""}">${mk(i.ok ? true : wn ? "wn" : false)}<b>${esc(i.name)}</b>${bad ? `<span>${esc(short(i.text, 28))}</span>` : wn ? `<span>${esc(short(i.text, 28))}</span>` : ""}</li>`;
+    }).join("") + `</ul>`;
+  }else if(w.chk){
+    mid = `<span class="big chkw">CHECKING</span><span class="prog chk"><i id="ck" style="width:100%"></i></span>`;
+  }else{
+    // the clock text is written by renderLive, never by this markup
+    const c = cdRead();
+    mid = `<span class="big ${w.cls === "live" ? "live" : w.cls === "held" ? "held" : ""}" id="big"></span>`;
+    if(live() && c && c.kind === "left" && typeof c.length === "number" && c.length > 0)
+      mid += `<span class="prog"><i id="pg" style="width:0%"></i></span><span class="of">${esc(mmss(c.length))}</span>`;
+    const cn = pr.continued;
+    if(cn && live() && Array.isArray(cn.off) && cn.off.length) mid += `<span class="pill warn">${esc("OFF " + cn.off.join(", "))}</span>`;
+  }
+  const name = sh.show && !dead ? esc(sh.show) : "&nbsp;";
+  // The next five show times, from the one playing or next (Jeff,
+  // 2026-11-27): a night of 15 minute shows is over twenty chips.
+  const all = Array.isArray(s.slots) ? s.slots : [];
+  let from = all.findIndex(x => x.status === "RUNNING" || x.status === "NEXT");
+  if(from < 0) from = all.findIndex(x => x.status === "PENDING");
+  if(from < 0) from = Math.max(0, all.length - 5);
+  const slots = all.slice(from, from + 5).map(x => {
+    const c = dead ? "" : x.status === "NEXT" ? "nx" : x.status === "RUNNING" ? "rn" : (x.status === "PENDING" ? "" : "dn");
+    return `<span class="${c}">${esc(clock12(x.start).replace(/ (AM|PM)$/, ""))}</span>`;
+  }).join("");
+  // CONTINUE ANYWAY sits in the scrolling part: the pinned row below never moves
+  let cont = "";
+  if(fc && fc.cont){
+    const cpl = pendLabel("cont"), off = offOf(fc);
+    cont = B(`data-act="cont"`, "btn amber wide", cpl || `CONTINUE ANYWAY${off.length ? `<small>${esc(short("WITHOUT " + off.join(", ").toUpperCase(), 40))}</small>` : ""}`, !may("show") || cpl === "PENDING");
+  }
+  const ann = vAnn(dead);
+  return `<div class="show${ann ? " hasann" : ""}"><div class="hero"><span class="cap ${w.cls === "bad" ? "bad" : ""}">${esc(w.w)}</span>${mid}` +
+    `<span class="name">${name}</span><div class="times">${slots}</div></div>${cont}${ann}</div>`;
+}
+// ANNOUNCE (Jeff, 2026-11-29): the engine's recordings, on the SHOW tab only. A recording is a tap, then Confirm;
+// STOP SOUND is one tap and never disabled. The names and what is playing are the engine's.
+function annV(){ return (ST && (ST.announce_net || ST.announce)) || {}; }
+function vAnn(dead){
+  const an = annV(), items = Array.isArray(an.items) ? an.items : [];
+  if(!an.configured || !items.length) return "";
+  const p = an.playing, nope = dead || !!an.stale || !may("show");
+  const bs = items.map(i => {
+    const pl = pendLabel("ann:" + i.id), on = !!(p && p.id === i.id), nm = esc(short(String(i.name || "").toUpperCase(), 18));
+    const sub = on ? "PLAYING" : i.missing ? "MISSING" : !i.available ? "NOT READY" : "";
+    return B(`data-act="ann" data-id="${esc(i.id)}"`, "btn" + (on ? " green playing" : ""), pl || nm + (sub ? `<small>${sub}</small>` : ""), nope || !i.available || !!p || pl === "PENDING");
+  }).join("");
+  return `<div class="ann"><h2>ANNOUNCE</h2><div class="anng">${bs}${B('data-act="ann-stop"', "btn red", pendLabel("ann-stop") || "STOP SOUND", false)}</div></div>`;
+}
+// STOP, HOLD and START: a fixed row above the tabs, never in the scroller, never moved by state.
+function vTx(){
+  const s = sch(), sh = (ST && ST.show) || {};
+  const w = stateWord(), dead = !!w.dead;
+  const onOff = sh.show_control_on === false;
+  const held = heldNow() && !w.chk;
+  const chkOn = w.chk;
+  const goLabel = held ? "RESUME" : "START NOW";
+  let goOk;
+  const blocked = s.start_blocked;
+  if(held) goOk = may("show") && !dead && s.state !== "OFF";
+  else goOk = may("show") && !dead && !onOff && !live() && !chkOn && !!s.attached && !(blocked && !blocked.loading) && !!ST;
+  const pl = pendLabel("go");
+  let go;
+  if(pl) go = B(`data-act="go"`, "btn green" + (pl === "NO ANSWER" ? " amber" : ""), pl, pl === "PENDING");
+  else go = B(`data-act="go"`, "btn green", chkOn ? `<span style="font-size:.8125rem">CHECKING</span>` : goLabel, !goOk);
+  const hpl = pendLabel("hold");
+  // Hold is never disabled: the engine takes it at any time, and the page may be behind
+  const hold = hpl ? B(`data-act="hold"`, "btn amber", hpl, false) : B(`data-act="hold"`, "btn amber", "HOLD", false);
+  const spl = pendLabel("stop"), armed = mono() < UI.stopAt;
+  const stop = spl && !armed ? B(`data-act="stop"`, "btn red", spl, false) : B(`data-act="stop"`, "btn red", armed ? "TAP AGAIN" : "STOP<small>TAP TWICE</small>", false);
+  return `<div class="transport">${go}${hold}${stop}</div>`;
+}
+function renderTx(){
+  const t = $("tx");
+  // START, HOLD and STOP are on the SHOW tab only; the master DISARM is on every tab
+  t.hidden = UI.tab !== "show";
+  if(t.hidden) return;
+  if(pressing() && t.innerHTML) return;      // never redrawn under a finger
+  setHTML(t, vTx());
+}
+
+/* ----- ARM: one grid, no scrolling ----- */
+// Three bands, each on its own row: FLAMES, LASERS, HAZERS. A band is a caption, its state tiles three across (name and state word) and one action row (ARM ALL, DISARM / OFF). A band whose list is empty is not
+// drawn. A tile that would DISARM when tapped is a dis* action, so it goes through the touch-up path; a tile that would
+// ARM is an arm* action and only opens a Confirm. Every state is the engine's; with no contact every state reads UNKNOWN.
+// a Confirm is open for this key, or its ticket is on the way: the tile reads CONFIRM and is outlined
+function askingKey(key){ const p = PEND[key]; return !!((BAR && BAR.kind === "confirm" && BAR.key === key) || (p && p.state === "ticket")); }
+// a small line icon before the state word (not before a long word, which would then not fit): a flame, a beam (laser) or a cloud (haze); drawn here, decoration only
+const ICONS = {
+  flame: "M12 3c1 4 5 6 5 11a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-4-1-6 1-10z",
+  laser: "M3 12h14M13 7l5 5-5 5",
+  haze: "M6 17h11a3.5 3.5 0 0 0 .5-7 5 5 0 0 0-9.6-1A4 4 0 0 0 6 17z"
+};
+function tileIcon(key){
+  const m = /^(?:arm|dis):(flame|laser|haze):/.exec(String(key));
+  return m ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[m[1]]}"/></svg>` : "";
+}
+function tileBtn(act, data, key, name, word, cls, dis){
+  const asking = askingKey(key);
+  // data-slot: what this button is about, whichever way it acts now (ARM or DISARM)
+  return `<button data-act="${act}" ${data || ""} data-slot="${esc(String(key).replace(/^(arm|dis):/, ""))}" class="tile ${/^(?:arm|dis):laser:/.test(key) ? "lz " : ""}${cls || ""}${asking ? " asking" : ""}"${dis ? " disabled" : ""}><b class="nm">${esc(midCut(name, 24))}</b>${word ? `<span class="st">${String(word).length > 6 ? "" : tileIcon(key)}${esc(word)}</span>` : ""}</button>`;
+}
+// A tile for a thing that is armed, waiting or not known disarms; one that is safe arms. pendLabel() puts SENDING,
+// PENDING or NO ANSWER in the state line while a press is out.
+function stTile(armAct, disAct, data, kind, name, st, canArm, full){
+  const ak = "arm:" + kind, dk = "dis:" + kind, ap = pendLabel(ak), dp = pendLabel(dk);
+  if(st === "safe"){
+    // an arm that is out may land: the tile is a live DISARM until the engine says which (never a dead tile)
+    if(ap) return tileBtn(disAct, data, dk, name, dp || ap, (dp || ap) === "NO ANSWER" ? "noans" : "wait", false);
+    if(full) return tileBtn(armAct, data, ak, name, "LOCKED", "locked", true);
+    if(askingKey(ak)) return tileBtn(armAct, data, ak, name, "CONFIRM", "safe", !canArm);
+    return tileBtn(armAct, data, ak, name, "SAFE", "safe", !canArm);
+  }
+  const word = st === "armed" ? "ARMED" : st === "wait" || st === "held" ? "WAITING" : "UNKNOWN";
+  const cls = st === "armed" ? "armed" : st === "unknown" ? "unk" : "wait";
+  return tileBtn(disAct, data, dk, name, dp || word, dp === "NO ANSWER" ? "noans" : cls, false);
+}
+function flameTile(g, canArm){ return stTile("arm", "dis", dn(g.name), "flame:" + g.name, g.name, g.st, canArm, g.full); }
+function hazTile(h, canArm){ return stTile("arm-haze", "dis-haze", dn(h.name), "haze:" + h.name, h.name, hazState(h), canArm, false); }
+function hasLasers(){ return laserBad() || (lasers() || []).length > 0; }
+function laserTile(canArm){
+  const ls = lasers() || [], n = ls.length, a = ls.filter(l => l.armed).length;
+  const ak = "arm:laser:*", dk = "dis:laser:*", ap = pendLabel(ak), dp = pendLabel(dk);
+  // not readable (no contact, or the list in error): UNKNOWN, and a live DISARM
+  if(lost() || laserBad()) return tileBtn("dis-all-laser", "", dk, "LASERS", dp || "UNKNOWN", dp === "NO ANSWER" ? "noans" : "unk", false);
+  // armed, or some armed: one tap disarms all of them
+  if(a) return tileBtn("dis-all-laser", "", dk, "LASERS", dp || (a === n ? "ARMED" : a + "/" + n), dp === "NO ANSWER" ? "noans" : a === n ? "armed" : "part", false);
+  if(ap) return tileBtn("dis-all-laser", "", dk, "LASERS", dp || ap, (dp || ap) === "NO ANSWER" ? "noans" : "wait", false);
+  if(n > 0 && ls.every(l => l.locked)) return tileBtn("arm-all-laser", "", ak, "LASERS", "LOCKED", "locked", true);
+  if(askingKey(ak)) return tileBtn("arm-all-laser", "", ak, "LASERS", "CONFIRM", "safe", !canArm);
+  return tileBtn("arm-all-laser", "", ak, "LASERS", "SAFE", "safe", !canArm);
+}
+// An action button: one line, a pill. While a press is out the line says SENDING, PENDING or NO ANSWER instead.
+function actTile(act, key, name, cls, dis){
+  const pl = pendLabel(key), asking = askingKey(key);
+  return `<button data-act="${act}" data-slot="${esc(String(key).replace(/^(arm|dis):/, ""))}" class="tile ab ${cls || ""}${pl === "NO ANSWER" ? " noans" : ""}${asking ? " asking" : ""}"${(pl === "PENDING" && act.indexOf("dis") !== 0 ? true : dis) ? " disabled" : ""}><b class="nm">${esc(pl || name)}</b></button>`;
+}
+// one band: --tt is its rows when the action row stands alone, --tc when the actions take the free cells (a short screen)
+// one column: its caption on row 1, its tiles on the rows below, its action buttons on the two bottom rows (every column shares the row lines)
+function band(cap, tiles, acts, col, tr){
+  const at = (h, r) => h.replace(/^<(\w+) /, `<$1 style="grid-area:${r}/${col}" `);
+  return `<section class="band" data-band="${esc(cap)}">${at(`<div class="cap bcap">${esc(cap)}</div>`, 1)}${tiles.map((t, i) => at(t, 2 + i)).join("")}${acts.map((t, i) => at(t, 2 + tr + i)).join("")}</section>`;
+}
+function vArm(){
+  const known = flamesKnown(), canArm = may("arm") && !lost();
+  const gs = fgroups().map(gview), hs = hazList(), cols = [];
+  if(gs.length){
+    // ARM ALL: every group that is safe and not wholly locked out; DISARM is always live
+    const targets = gs.filter(g => g.st === "safe" && !g.full);
+    // one button at the foot of the column: ARM ALL while nothing in it is armed or could be, DISARM ALL (never disabled) otherwise
+    const anyOut = !known || behind() || !!pendLabel("arm:flame:*") || gs.some(g => g.st !== "safe" || pendLabel("arm:flame:" + g.name));
+    cols.push(["FLAMES", gs.map(g => flameTile(g, canArm)), [anyOut ? actTile("dis-all", "dis:flame:*", "DISARM FLAMES", "offb", false)
+      : actTile("arm-all", "arm:flame:*", "ARM FLAMES", "", !canArm || !targets.length)]]);
+  }
+  if(hasLasers()){
+    const ls = lasers() || [], bad = behind() || laserBad();
+    const anyOut = bad || !!pendLabel("arm:laser:*") || ls.some(l => l.armed);
+    const allLocked = ls.length > 0 && ls.every(l => l.locked);
+    cols.push(["LASERS", [laserTile(canArm)], [anyOut ? actTile("dis-all-laser", "dis:laser:*", "DISARM LASERS", "offb", false)
+      : actTile("arm-all-laser", "arm:laser:*", "ARM LASERS", "", !canArm || allLocked)]]);
+  }
+  if(hs.length){
+    const anyOut = hazUnk() || behind() || !!pendLabel("arm:haze:*") || hs.some(h => hazState(h) !== "safe" || pendLabel("arm:haze:" + h.name));
+    cols.push(["HAZERS", hs.map(h => hazTile(h, canArm)), [anyOut ? actTile("dis-all-haze", "dis:haze:*", "DISARM HAZE", "offb", false)
+      : actTile("arm-all-haze", "arm:haze:*", "ARM HAZE", "", !canArm)]]);
+  }
+  if(!cols.length) return `<div class="none">${flamesKnown() ? "NONE" : "UNKNOWN"}</div>`;
+  const tr = Math.max(...cols.map(c => c[1].length)), ar = Math.max(...cols.map(c => c[2].length));
+  return `<div class="bands" style="--cols:${cols.length};--tr:${tr};--ar:${ar}">${cols.map((c, i) => band(c[0], c[1], c[2], i + 1, tr)).join("")}</div>`;
+}
+// the resting strip's one line: armed over total for each kind the engine lists, "?" where the state is not known
+function restLine(){
+  const out = [], q = (k, tot, n) => out.push(k + " " + (tot === null ? "?" : n + "/" + tot));
+  const gs = fgroups().map(gview), hs = hazList(), ls = lasers() || [];
+  if(gs.length) q("FLAMES", flamesKnown() ? gs.length : null, gs.filter(g => g.st === "armed").length);
+  if(hasLasers()) q("LASERS", lost() || laserBad() ? null : ls.length, ls.filter(l => l.armed).length);
+  if(hs.length) q("HAZERS", hazUnk() ? null : hs.length, hs.filter(h => hazState(h) === "armed").length);
+  return out.join("   ");
+}
+function lockTag(n, k){ const on = !lost() && k && k < n; return `<span class="pill warn"${on ? "" : ' style="visibility:hidden"'}>${on ? +k || 0 : 0} LOCKED</span>`; }
+function lockBtn(act, data, key, n, k, dis){
+  if(lost()) return segBtn(act, data, key, "UNKNOWN", "unk", true);
+  const full = n > 0 && k >= n;
+  if(full) return segBtn(act, data, key, "LOCKED", "locked", dis);
+  return segBtn(act, data, key, "LOCKOUT", k ? "partlock" : "", dis || n === 0, k ? `<small>${+k || 0} OF ${+n || 0}</small>` : "");
+}
+// LOCKOUT (the SERVICE tab's first section): lock a group or one machine is one tap; unlocking is tap, then Confirm
+function vLockout(){
+  let h = `<h2>LOCKOUT</h2>`;
+  const gs = fgroups().map(gview);
+  if(!gs.length) return h + `<div class="none">${flamesKnown() ? "NONE" : "UNKNOWN"}</div>`;
+  const dead = lost();
+  const tn = gs.reduce((a, g) => a + g.n, 0), tk = gs.reduce((a, g) => a + g.k, 0);
+  h += `<section class="card all"><div class="hd"><span class="nm">ALL FLAMES</span>${lockTag(tn, tk)}</div>${seg("", lockBtn("lock-all", "", "lock:*", tn, tk, !MO || dead))}</section>`;
+  gs.forEach(g => {
+    const ms = machinesOf(g.name), o = !!UI.open["g:" + g.name], one = g.n < 2;
+    const lk = lockBtn("lock", dn(g.name), "lock:" + g.name, g.n, g.k, !ms || dead || (g.full && !may("unlock")));
+    h += `<section class="card ${o && !one ? "open" : ""}">` +
+      (one || !ms ? `<div class="hd"><span class="nm">${esc(g.name)}</span>${lockTag(g.n, g.k)}</div>` :
+        `<button class="hd" data-act="open" data-n="${esc("g:" + g.name)}" aria-expanded="${o}"><span class="nm">${esc(g.name)}</span>${lockTag(g.n, g.k)}${chev}</button>`) +
+      seg("", lk) + (o && !one && ms ? `<div class="units">` + ms.map(m => {
+        const lkd = lockedNames().has(m.name);
+        return `<div class="unit ${lkd ? "lk" : ""}"><span class="un">${esc(m.name)}</span>` +
+          seg("sm", segBtn("lock-m", `data-id="${esc(m.id)}" ${dn(m.name)}`, "lock:m:" + m.id, dead ? "UNKNOWN" : lkd ? "LOCKED" : "LOCKOUT", dead ? "unk" : lkd ? "locked" : "", dead || (lkd && !may("unlock")))) + `</div>`;
+      }).join("") + `</div>` : "") + `</section>`;
+  });
+  return h;
+}
+function hazState(h){
+  if(hazUnk()) return "unknown";
+  if(h.armed) return h.state === "waiting" ? "wait" : "armed";
+  return "safe";
+}
+
+/* ----- HAZE levels ----- */
+function hazPresets(){
+  const p = ST && ST.hazers && ST.hazers.presets;
+  return Array.isArray(p) ? p.filter(x => x && typeof x.id === "string" && typeof x.name === "string") : [];
+}
+// One level stepper: HAZE or FAN, minus, the percent every hazer in the card
+// has (MIX when they differ), plus. 10 a step, 0 to 100 (doStep).
+function lvStep(cap, who, f, list, dis){
+  const unk = hazUnk(), key = `lv:${who}:${f}`, pl = pendLabel(key);
+  const vals = list.map(h => num(f === "haze" ? h.haze_pct : h.fan_pct));
+  const v = !unk && vals.length && vals.every(x => x !== null && x === vals[0]) ? vals[0] : null;
+  const dd = dis || unk || pl === "PENDING" || vals.some(x => x === null);
+  return `<div class="lv"><span class="cap">${cap}</span>` +
+    B(`data-act="ls" ${dn(who)} data-f="${f}" data-d="-10" aria-label="${cap} down 10"`, "step", "&minus;", dd || v === 0) +
+    `<span class="val ${pl || unk || v == null ? "small" : ""}">${pl || (unk ? "UNKNOWN" : v == null ? "MIX" : v + "%")}</span>` +
+    B(`data-act="ls" ${dn(who)} data-f="${f}" data-d="10" aria-label="${cap} up 10"`, "step", "+", dd || v === 100) + `</div>`;
+}
+function lvCard(title, who, list, all, dis){
+  const pre = hazPresets(), unk = hazUnk();
+  const key = `lv:${who}`, pl = pendLabel(key);
+  const cur = !unk && list.length && list.every(h => typeof h.preset === "string" && h.preset === list[0].preset) ? list[0].preset : null;
+  const dd = dis || pl === "PENDING";
+  const btns = pre.map(p => B(`data-act="lv" ${dn(who)} data-p="${esc(p.id)}"`, cur === p.id ? "sel" : "", esc(p.name), dd)).join("");
+  return `<section class="card ${all ? "all" : ""}"><div class="hd"><span class="nm">${esc(title)}</span></div>` +
+    (pre.length ? `<div class="seg lvp">${btns}</div>` : "") +
+    (pl ? `<div class="lvr">${pl}</div>` : "") +
+    lvStep("HAZE", who, "haze", list, dis) + lvStep("FAN", who, "fan", list, dis) + `</section>`;
+}
+function vHaze(){
+  const hs = hazList();
+  if(!hs.length) return `<div class="none">${hazDown() ? "UNKNOWN" : "NONE"}</div>`;
+  const dis = lost() || !may("arm") || hazDown();
+  return lvCard("ALL HAZERS", "*", hs, true, dis) + `<h2>HAZERS</h2>` + hs.map(h => lvCard(h.name, h.name, [h], false, dis)).join("");
+}
+
+/* ----- SERVICE ----- */
+function htRow(name){
+  const ht = ST && ST.hazer_test;
+  const key = "run:" + name, pl = pendLabel(key);
+  const rows = ht && ht.hazers ? ht.hazers : [];
+  const mine = name === "*" ? rows : rows.filter(r => r.name === name);
+  const on = mine.some(r => r.on || r.state === "on" || r.state === "waiting");
+  const unk = !ht || ht.available === false || !Array.isArray(ht.hazers) || lost();
+  const left = Math.max(0, ...mine.map(r => +r.left_s || 0));
+  // a Stop stays live with no contact; the seconds are not claimed
+  if(on && !pl) return B(`data-act="run-stop" ${dn(name)}`, "btn amber", lost() ? "STOP" : `STOP ${Math.ceil(left) || 0}`, false);
+  if(pl) return B(`data-act="run" ${dn(name)}`, "btn" + (pl === "NO ANSWER" ? " amber" : ""), pl, pl === "PENDING");
+  if(unk) return B(`data-act="run" ${dn(name)}`, "btn", "UNKNOWN", true);
+  return B(`data-act="run" ${dn(name)}`, "btn", "RUN", lost() || !may("arm"));
+}
+function ltRow(id){
+  const ls = lasers() || [], on = new Set(((ST && ST.morning) || {}).laser_tests_on || []);
+  const key = "lt:" + id, pl = pendLabel(key);
+  const set = id === "*" ? ls : ls.filter(l => l.id === id);
+  const armed = set.filter(l => l.armed);
+  if(laserBad() || lost()) return B(`data-act="lt" ${dn(id)}`, "btn", "UNKNOWN", true);
+  const nOn = armed.filter(l => on.has(l.id)).length;
+  if(pl) return B(`data-act="lt" ${dn(id)}`, "btn" + (pl === "NO ANSWER" ? " amber" : ""), pl, pl === "PENDING");
+  if(!armed.length) return B(`data-act="lt" ${dn(id)}`, "btn", "DISARMED", true);
+  if(nOn === armed.length) return B(`data-act="lt" ${dn(id)}`, "btn amber", "TEST ON", false);
+  return B(`data-act="lt" ${dn(id)}`, "btn" + (nOn ? " amber" : ""), nOn ? "TEST MIX" : "TEST OFF", lost() || !may("unlock"));
+}
+function vService(){
+  const hs = hazList(), ls = lasers() || [];
+  let h = vLockout() + `<h2>HAZER RUN</h2>`;
+  if(!hs.length) h += `<div class="none">${hazDown() ? "UNKNOWN" : "NONE"}</div>`;
+  else{
+    h += `<section class="card all"><div class="row"><span class="nm">ALL HAZERS</span>${htRow("*")}</div></section><h2>HAZERS</h2>`;
+    h += hs.map(x => `<section class="card"><div class="row"><span class="nm">${esc(x.name)}</span>${htRow(x.name)}</div></section>`).join("");
+  }
+  h += `<h2>LASER TEST</h2>`;
+  if(laserBad()) h += `<div class="none">UNKNOWN</div>`;
+  else if(!ls.length) h += `<div class="none">NONE</div>`;
+  else{
+    h += `<section class="card all"><div class="row"><span class="nm">ALL LASERS</span>${ltRow("*")}</div></section><h2>LASERS</h2>`;
+    h += ls.map(l => `<section class="card"><div class="row"><span class="nm">${esc(l.name)}</span>${ltRow(l.id)}</div></section>`).join("");
+  }
+  return h + vPurge() + vNotes();
+}
+
+/* ---------- operator notes (SERVICE): the engine stamps and keeps them; only ever added ---------- */
+const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+function noteTime(at){
+  const d = new Date(+at); if(!isFinite(d.getTime())) return "";
+  const h = d.getHours(), m = d.getMinutes();
+  return MON[d.getMonth()] + " " + d.getDate() + " " + (h % 12 || 12) + ":" + (m < 10 ? "0" : "") + m + " " + (h < 12 ? "AM" : "PM");
+}
+function notesListHTML(){
+  const n = UI.notes;
+  if(!n.list) return n.err ? `<div class="none">UNKNOWN</div>` : "";
+  if(!n.list.length) return `<div class="none">NONE</div>`;
+  return n.list.map(x => `<div class="note"><div class="nh"><span>${esc(noteTime(x.at))}</span><b>${esc(x.who || "")}</b></div><div class="nx">${esc(x.text)}</div></div>`).join("");
+}
+const noteOff = () => !UI.notes.draft.trim() || lost() || !may("checklist") || pendLabel("note") === "PENDING";
+function vNotes(){
+  const n = UI.notes, pl = pendLabel("note");
+  // the draft is not in the markup: renderMain puts it back, so typing never changes the markup (except ADD going on or off)
+  return `<h2>NOTES</h2><section class="card notes"><div class="nbox"><input class="field" id="nf" type="text" maxlength="${+n.max || 500}" placeholder="Note" aria-label="Note" autocapitalize="sentences" autocomplete="off" enterkeyhint="done"${may("checklist") ? "" : " disabled"}>` +
+    B(`data-act="noteadd"`, "btn gold" + (pl === "NO ANSWER" ? " amber" : ""), pl || "ADD", noteOff()) + `</div><div id="nl">${notesListHTML()}</div></section>`;
+}
+// the list and the button are written in place: the field is never replaced while the operator types
+function notesPaint(){
+  if(UI.tab !== "service" || !ST) return;
+  const el = $("nl"); if(!el) return;
+  const h = notesListHTML();
+  if(el.__h !== h){ el.__h = h; el.innerHTML = h; }
+  const nf = $("nf"); if(nf && nf.maxLength !== (+UI.notes.max || 500)) nf.maxLength = +UI.notes.max || 500;
+  const b = document.querySelector('#main [data-act="noteadd"]'); if(b) b.disabled = noteOff();
+  $("main").__h = vService();
+}
+async function loadNotes(){
+  const n = UI.notes; if(n.loading) return;
+  n.loading = true;
+  try{
+    const j = await getJSON("/api/remote/notes", 3000);
+    n.list = Array.isArray(j.notes) ? j.notes : []; n.max = +j.max_chars || n.max; n.err = false;
+  }catch(e){ n.err = true; }
+  n.loading = false; notesPaint();
+}
+async function noteAdd(){
+  const n = UI.notes, text = n.draft.trim();
+  if(!text || (PEND.note && PEND.note.state !== "noans") || lost() || !may("checklist")) return;
+  PEND.note = {state:"pending", at:mono()}; render();
+  const r = await post("note-add", {text});
+  delete PEND.note;
+  if(r.net){ PEND.note = {state:"noans", at:mono()}; line("NO ANSWER", "bad"); return; }
+  if(!r.ok){ line(words(r), "bad"); render(); return; }
+  if(n.draft.trim() === text){ n.draft = ""; const nf = $("nf"); if(nf) nf.value = ""; }
+  if(r.j.note && n.list) n.list = [r.j.note].concat(n.list).slice(0, 100);
+  render(); loadNotes();
+}
+document.addEventListener("input", e => { if(e.target && e.target.id === "nf"){ UI.notes.draft = e.target.value; notesPaint(); } });
+setInterval(() => { if(UI.tab === "service" && document.visibilityState === "visible") loadNotes(); }, 10000);
+
+/* ---------- flame purge: tap, then confirm (confirmpurge.py) ---------- */
+const PGK = {};          // button key -> {ids, label}, rebuilt on each draw
+const PG_LIVE = ["arming", "holding", "firing"];
+function purgeRun(){ const p = ((ST || {}).arming || {}).purge; return p && p.run ? p.run : null; }
+function purgeLive(){ const r = purgeRun(); return !!(r && PG_LIVE.includes(r.state)); }
+function purgeSecs(){
+  const ts = (MO && MO.timed_settings) || {}, max = +ts.max_s || 30;
+  return Math.max(1, Math.min(UI.psec || +ts.default_s || 5, max));
+}
+// the machines a group can ever purge; locked ones stay in the list (shown disabled), so rows never come and go
+function purgeable(name){ return (machinesOf(name) || []).filter(m => !m.never_purged); }
+function pgBtn(ids, k, lk){
+  const pl = pendLabel("pg:" + k), at = `data-act="pg" data-k="${esc(k)}"`;
+  if(purgeLive()) return B(at, "btn", "PURGE", true);
+  if(pl) return B(at, "btn" + (pl === "NO ANSWER" ? " amber" : ""), pl, pl === "PENDING");
+  if(!flamesKnown()) return B(at, "btn", "UNKNOWN", true);
+  if(lk){        // every machine of the row is locked out: the same tap, then Confirm, as LOCKOUT's own LOCKED
+    const ul = pendLabel(PGK[k].ukey);
+    return B(at, "btn amber" + (BAR && BAR.kind === "confirm" && BAR.key === PGK[k].ukey ? " asking" : ""), ul || "LOCKED", ul === "PENDING" || lost() || !may("unlock"));
+  }
+  return B(at, "btn", "PURGE", lost() || !may("arm") || !ids.length);
+}
+function vPurge(){
+  let h = `<h2>FLAME PURGE</h2>`;
+  for(const k in PGK) delete PGK[k];
+  // one STOP PURGE for a run started anywhere; its row is always there so nothing below it moves
+  const left = Math.ceil(+((((ST || {}).morning || {}).timed || {}).left_s) || 0), r = purgeRun();
+  h += purgeLive() || lost() ? B(`data-act="pg-stop"`, "btn amber wide", RETRY["pg-stop"] ? "SENDING" : "STOP PURGE" + (!lost() && r.state === "firing" && left > 0 ? `<small>${left} S</small>` : ""), false) : `<div class="ph"></div>`;
+  if(!MO) return h + `<div class="none">UNKNOWN</div>`;
+  const ts = MO.timed_settings || {}, max = +ts.max_s || 30, cur = purgeSecs();
+  const ps = (Array.isArray(ts.presets) ? ts.presets : [2, 5, 10, 20, 30]).map(num).filter(x => x !== null && x > 0 && x <= max);
+  h += seg("", ps.map(x => `<button data-act="psec" data-n="${x}" class="${x === cur ? "sel" : ""}" ${purgeLive() ? "disabled" : ""}>${x} S</button>`).join(""));
+  let any = false;
+  fgroups().forEach(g => {
+    const ms = purgeable(g.name); if(!ms.length) return;
+    any = true;
+    const ln = lockedNames();
+    const ok = "p:" + g.name, o = !!UI.open[ok], one = ms.length < 2, gk = "g:" + g.name;
+    const gl = ms.every(m => ln.has(m.name));
+    PGK[gk] = {ids:ms.filter(m => !ln.has(m.name)).map(m => m.id), label:g.name, lk:gl ? ms : null, ukey:one ? "lock:m:" + ms[0].id : "lock:" + g.name};
+    h += `<section class="card ${o ? "open" : ""}"><div class="row">` +
+      (one ? `<span class="nm">${esc(g.name)}</span>` :
+        `<button class="hd in" data-act="open" data-n="${esc(ok)}" aria-expanded="${o}"><span class="nm">${esc(g.name)}</span>${chev}</button>`) +
+      pgBtn(PGK[gk].ids, gk, gl) + `</div>` +
+      (o && !one ? `<div class="units">` + ms.map(m => {
+        const mk2 = "m:" + m.id, lkd = ln.has(m.name); PGK[mk2] = {ids:lkd ? [] : [m.id], label:m.name, lk:lkd ? [m] : null, ukey:"lock:m:" + m.id};
+        return `<div class="row"><span class="nm">${esc(m.name)}</span>${pgBtn(PGK[mk2].ids, mk2, lkd)}</div>`;
+      }).join("") + `</div>` : "") + `</section>`;
+  });
+  if(!any) h += `<div class="none">NONE</div>`;
+  return h;
+}
+// A row that reads LOCKED: its tap asks to unlock (bench, 2026-12-01), and only what is still locked out.
+function purgeUnlock(t){
+  const ln = lockedNames(), ms = t.lk.filter(m => ln.has(m.name));
+  if(!ms.length || purgeLive()) return;
+  if(ms.length === 1) lockMachine(ms[0].id, ms[0].name); else unlockAsk(ms, t.label, t.ukey);
+}
+async function doPurge(k){
+  const t = PGK[k], key = "pg:" + k; if(!t || PEND[key] || purgeLive()) return;
+  if(t.lk){ purgeUnlock(t); return; }
+  const ids = t.ids.slice(), label = t.label, secs = purgeSecs(), sent = mono(), stamp = stampNow();
+  PEND[key] = {state:"pending", at:mono()}; render();
+  const r = await post("purge-request", {machines:ids, seconds:secs, seen:seenNow()});
+  delete PEND[key];
+  if(!stampOk(stamp)){ dropped(); return; }     // the operator has moved on: a late reply opens nothing
+  if(r.net){ line("NO ANSWER", "bad"); return; }
+  if(!r.ok){ line(words(r), "bad"); return; }
+  const min = (+r.j.min_s || 0.3) * 1000, life = (+r.j.expires_s || 5) * 1000;
+  opened(ask("PURGE " + label.toUpperCase() + " " + secs + " S", "amber", min, life - (mono() - sent), async () => {
+    PEND[key] = {state:"pending", at:mono()}; render();
+    const c = await post("purge-confirm", {ticket:r.j.ticket, seen:seenNow()});
+    delete PEND[key];
+    if(c.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
+    if(!c.ok){ line(words(c), "bad"); return; }
+    UI.pgRun = c.j.run; render();
+  }, () => {}, key), stamp);
+}
+// Stop purge: safe to repeat, never disabled, tried until the engine answers.
+function purgeStop(){
+  sendSafe("pg-stop", "purge-stop", () => ({seen:seenNow()}), r => { if(!r.ok) line(words(r), "bad"); });
+}
+// The run this page started has ended: say how, once, unless it simply ran.
+function purgeWatch(){
+  const r = purgeRun();
+  if(!r || UI.pgRun == null || r.run !== UI.pgRun || PG_LIVE.includes(r.state)) return;
+  UI.pgRun = null;
+  if(r.state !== "done" && r.text) line(r.text, r.state === "stopped" ? "warn" : "bad");
+}
+
+function renderMain(){
+  const m = $("main");
+  if(pressing() && m.__h != null && m.__tab === UI.tab) return;      // never redrawn under a finger
+  const sc = m.scrollTop;
+  const fn = {show:vShow, arm:vArm, haze:vHaze, service:vService}[UI.tab];
+  const h = ST ? fn() : `<div class="none">NO DATA</div>`;
+  const key = UI.tab;
+  const stale = lost();
+  const tabChanged = m.__tab !== key;
+  if(tabChanged){ m.__tab = key; m.__h = null; }
+  const pf = $("nf"), pfoc = !!pf && document.activeElement === pf, ps = pf ? pf.selectionStart : 0, pe = pf ? pf.selectionEnd : 0;
+  setHTML(m, h);
+  const nf = $("nf");
+  if(nf && nf !== pf){      // a fresh field: the draft goes back in, with focus and caret if it had them
+    nf.value = UI.notes.draft;
+    if(pfoc){ nf.focus(); try{ nf.setSelectionRange(ps, pe); }catch(e){} }
+  }
+  if(tabChanged) m.scrollTop = 0; else if(m.scrollTop !== sc) m.scrollTop = sc;
+  m.classList.toggle("stale", stale);
+  m.classList.toggle("arm", UI.tab === "arm");
+  // ARM fits its panel: a press that drifts on a tile or a column button is still that press (no pan to give way to)
+  m.classList.toggle("fit", UI.tab === "arm" && m.scrollHeight <= m.clientHeight + 1);
+  // A button that has just stopped reading DISARM (whatever turned it: another button's DISARM, the master,
+  // another screen, the page catching up) takes no ARM for 2 s: a tap on its way to that DISARM asks nothing.
+  for(const b of m.querySelectorAll("button[data-slot]")){
+    const sl = b.dataset.slot, d = (b.dataset.act || "").indexOf("dis") === 0;
+    if(SLOT_DIS[sl] && !d) DIS_AT[sl] = mono();
+    SLOT_DIS[sl] = d;
+  }
+  if(UI.tab === "show") renderLive();
+}
+// the parts of SHOW that move with the clock, written without touching the markup
+function renderLive(){
+  const c = cdRead(), big = $("big");
+  if(big) setText(big, clockText());
+  const pg = $("pg");
+  if(pg && c && typeof c.length === "number" && c.length > 0) pg.style.width = Math.min(100, Math.max(0, (c.length - c.s) / c.length * 100)) + "%";
+  const ck = $("ck");
+  if(ck){
+    const pr = (ST && ST.preroll) || {}, win = pr.window_s || 10;
+    let left = 1;
+    if(pr.state === "checking" && PR_AT){ const age = PR_AT.age + (mono() - PR_AT.at) / 1000; left = Math.max(0, 1 - age / win); }
+    ck.style.width = (left * 100) + "%";
+  }
+}
+
+/* ----- bar and sheets ----- */
+function renderBar(){
+  const s = $("sheet");
+  if(!BAR){ setCls(s, "rest"); setHTML(s, esc(restLine())); return; }     // no Confirm and no line: the live count, text only (no element, so nothing to tap)
+  if(BAR.kind === "line"){
+    setCls(s, "line " + (BAR.tone === "bad" ? "" : BAR.tone));
+    setHTML(s, `<button class="ln" data-act="line">${esc(BAR.text)}</button>`);
+    return;
+  }
+  setCls(s, "cf");
+  const ready = mono() >= BAR.minAt && !lost();
+  const html = (label, off) => `<i class="t" id="drain"></i><span class="what">${esc(whatFit(BAR.what))}</span>` +
+    B(`data-act="no" aria-label="Cancel"`, "btn x", "CANCEL") + B(`data-act="ok"`, "btn " + BAR.tone, label, off);
+  setHTML(s, html(ready ? "CONFIRM" : "WAIT", !ready));
+  // a screen too short for it (a phone on its side): nothing is confirmed there, and the button says why
+  if(!barFits()) setHTML(s, html("NO ROOM", true));
+  const d = $("drain");
+  if(d) d.style.transform = "scaleX(" + Math.min(1, (mono() - (BAR.endAt - BAR.life)) / BAR.life) + ")";
+}
+// CONFIRM is whole inside the screen.
+function barFits(){
+  try{
+    const o = $("sheet").querySelector('[data-act="ok"]'); if(!o) return false;
+    const r = o.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.top >= 0 && r.left >= 0 && r.bottom <= window.innerHeight && r.right <= window.innerWidth;
+  }catch(e){ return false; }
+}
+function renderSheet(){
+  const c = $("cfg");
+  if(!SHEET){ c.hidden = true; c.__h = ""; c.innerHTML = ""; return; }     // nothing typed stays in the page
+  c.hidden = false;
+  // the alerts list is laid from the top: acknowledging a row never slides another under the finger
+  if(c.className !== (SHEET === "alerts" ? "top" : "")) c.className = SHEET === "alerts" ? "top" : "";
+  let h = "";
+  if(SHEET === "cfg") h = cfgHTML();
+  else if(SHEET === "alerts") h = alertsHTML();
+  else if(SHEET === "report") h = reportHTML();
+  if(c.__h !== h){
+    const act = document.activeElement, keep = act && act.id === "pw" ? act.value : null;
+    c.__h = h; c.innerHTML = h;
+    if(keep != null && $("pw")){ $("pw").value = keep; $("pw").focus(); }
+  }
+}
+// the sheets end above the pinned row (or the master bar), so Stop, Hold and DISARM stay on top and tappable
+function fitSheet(){
+  // A sheet never covers DISARM ALL (pinned under the link line) or, on SHOW, the transport row above the tabs.
+  const t = $("tx"), m = $("masterw");
+  const v = (t.hidden ? 0 : Math.max(0, Math.round(window.innerHeight - t.getBoundingClientRect().top))) + "px";
+  const u = Math.max(0, Math.round(m.getBoundingClientRect().bottom)) + "px";
+  const d = document.documentElement.style;
+  if(d.getPropertyValue("--sb") !== v) d.setProperty("--sb", v);
+  if(d.getPropertyValue("--st") !== u) d.setProperty("--st", u);
+}
+function cfgHTML(){
+  const me = ME(), u = UI.sign;
+  if(me.users_active && !me.user){
+    if(u.need) return `<div class="box"><span class="cap">SET PASSWORD AT RACK</span>${B('data-act="close"', "btn gold", "DONE")}</div>`;
+    return `<div class="box"><span class="cap">SIGN IN</span><div class="names">` +
+      (u.names || []).map(n => B(`data-act="pick" data-n="${esc(n)}"`, "btn" + (n === u.name ? " sel" : ""), esc(n))).join("") + `</div>` +
+      `<input class="field" id="pw" type="password" autocomplete="current-password" aria-label="Password">` +
+      (u.msg ? `<div class="alrow"><span class="tx" style="color:var(--red-hi)">${esc(u.msg)}</span></div>` : "") +
+      B('data-act="signin"', "btn gold", u.busy ? "PENDING" : "SIGN IN", !!u.busy) + B('data-act="close"', "btn", "CLOSE") + `</div>`;
+  }
+  const opts = masterConfigurable() ? `<span class="cap">MASTER DISARM</span><div class="opt">` +
+    B("", "btn sel", `<i></i>FLAMES`, true) +
+    [["hazers","HAZERS"],["lasers","LASERS"],["stop","STOP SHOW"]].map(([k, t]) => B(`data-act="mm" data-n="${k}"`, "btn" + (masterMode()[k] ? " sel" : ""), `<i></i>${t}`, lost() || !!masterLocked())).join("") + `</div>` : "";
+  return `<div class="box"><div class="who"><span class="cap">${me.users_active ? "SIGNED IN" : "NO SIGN IN"}</span><span>${esc(me.user || "")}${me.role ? " &middot; " + esc(String(me.role).toUpperCase()) : ""}</span></div>` +
+    opts + (u.msg ? `<div class="alrow"><span class="tx" style="color:var(--red-hi)">${esc(u.msg)}</span></div>` : "") + (me.users_active ? B('data-act="signout"', "btn", "SIGN OUT") : "") + B('data-act="close"', "btn gold", "DONE") + `</div>`;
+}
+function alertsHTML(){
+  const al = (ST && ST.alerts) || [];
+  // rows shown since the sheet opened keep their place: an acknowledged one stays as ACKED, so the next never slides under the finger
+  for(const a of al){
+    const x = UI.alSeen.find(y => y.id === a.id);
+    if(x){ x.ver = a.ver; x.text = a.text; x.severity = a.severity; }      // the engine's words and severity now, never the first seen
+    else UI.alSeen.push({id:a.id, ver:a.ver, text:a.text, severity:a.severity});
+  }
+  const live = new Set(al.map(a => a.id));
+  return `<div class="box"><span class="cap">ALERTS</span>` + (UI.alSeen.length ? UI.alSeen.map(a => {
+    if(!live.has(a.id)) return `<div class="alrow"><span class="tx">${esc(a.text)}</span>` + B("", "btn", "CLEARED", true) + `</div>`;
+    const pl = pendLabel("al:" + a.id);
+    return `<div class="alrow ${a.severity === "fault" ? "fault" : "warning"}"><span class="tx">${esc(a.text)}</span>` +
+      B(`data-act="ack" data-id="${esc(a.id)}" data-v="${esc(a.ver)}"`, "btn" + (pl === "NO ANSWER" ? " amber" : ""), pl || "ACK", pl === "PENDING") + `</div>`;
+  }).join("") : `<div class="none">NONE</div>`) + B('data-act="close"', "btn gold", "DONE") + `</div>`;
+}
+function reportHTML(){
+  return `<div class="box"><span class="cap">ARM ALL FLAMES</span>` + (REPORT || []).map(r =>
+    `<div class="rep ${r.state === "armed" ? "good" : r.state === "elsewhere" ? "warn" : "bad"}"><b>${esc(r.name)}</b><span>${esc(r.state === "armed" ? "ARMED" : r.text || r.state.toUpperCase())}</span></div>`).join("") +
+    B('data-act="close"', "btn gold", "DONE") + `</div>`;
+}
+
+/* ---------- actions ---------- */
+// Every touch, wherever it lands (a disabled button, blank space, a scroll): the
+// late-reply guard counts it, and a Confirm is taken only when the touch before
+// it was 700 ms or more earlier, so a finger tapping one spot never confirms.
+// How the presses that take risk away are taken (fifth review). A browser makes no click while another finger
+// rests on the screen, when a press drifts, or when it is held long, so none of them waits for a click:
+//   the master DISARM acts on the touch going down;
+//   Hold, Stop, STOP PURGE, a hazer run's STOP and every DISARM act on the touch coming up inside the same
+//   button (so a scroll or a swipe that only starts there does nothing, and a wrong touch can be slid off).
+// A click a pointer made is never acted on for these; a keyboard's click is. Stop still takes two presses,
+// 200 ms or more apart. With no pointer events the click is all there is, and it is used.
+const PTR = !!window.PointerEvent;
+const upAct = a => a === "hold" || a === "stop" || a === "pg-stop" || a === "run-stop" || (!!a && a.indexOf("dis") === 0);
+const PDOWN = {};        // pointer id -> the button's {a, n, id} a touch went down on
+let STOP_UP = -1e9;
+const btnKey = b => ({a:b.dataset.act || "", n:b.dataset.n || "", id:b.dataset.id || "", s:b.dataset.slot || ""});
+const DIS_AT = {};       // slot -> when a DISARM last went from it, or it last stopped reading DISARM: an ARM on that slot is not taken for 2 s after
+const SLOT_DIS = {};     // slot -> it read DISARM when last drawn
+let TOOK = false;        // this touch's press was already taken from the touch itself: its click does nothing more
+// `down`: when this press went down (a Stop press counts only if it went down after the last one came up:
+// two contacts of one resting hand are one press).
+function fire(a, b, down){
+  const t = mono();
+  if(a === "stop"){
+    if(t - STOP_UP < 200 || (down != null && down < STOP_UP)) return;
+    STOP_UP = t;
+  }
+  TOOK = true;
+  if(a.indexOf("dis") === 0 && b.dataset.slot) DIS_AT[b.dataset.slot] = t;
+  if(BAR && BAR.kind === "confirm") barClose();
+  try{ ACT[a](b.dataset, b); }catch(err){ line("Page error", "bad"); }
+}
+// A finger is down on Hold, Stop or a DISARM: the row and the list are not redrawn under it (on iOS the touch's
+// events go to the node it went down on, and a node that was replaced loses them). Never for more than 3 s.
+function pressing(){ const t = mono(); for(const k in PDOWN) if(t - PDOWN[k].t < 3000) return true; return false; }
+function touched(e){
+  TOOK = false;                                                // a new touch: nothing of it is taken yet
+  T_PREV = T_LAST; T_LAST = mono();
+  const t = e && e.target;
+  const q = e && e.changedTouches && e.changedTouches[0] ? e.changedTouches[0] : e;
+  P_LAST = q && typeof q.clientX === "number" ? {x:q.clientX, y:q.clientY} : null;
+  const b = t && t.closest ? t.closest("button") : null, a = b && b.dataset ? b.dataset.act : "";
+  DOWNK = b && b.dataset ? btnKey(b) : null;
+  const onOk = a === "ok";
+  // every touch voids a late reply, except one on a live Confirm's own bar
+  if(!(t && t.closest && t.closest("#sheet") && BAR && BAR.kind === "confirm")) TAPN++;
+  // a Confirm is live only 700 ms after the last touch anywhere but on CONFIRM itself: a finger tapping around
+  // never confirms, and an operator tapping CONFIRM in a hurry is taken as soon as that time is up
+  if(!onOk && BAR && BAR.kind === "confirm" && BAR.minAt < T_LAST + 700){ BAR.minAt = T_LAST + 700; render(); }
+  if(PTR) delete PDOWN[e.pointerId];                           // a press whose end never came is forgotten
+  if(!PTR || !b || b.disabled || !ACT[a]) return;
+  if(e.pointerType === "mouse" && e.button !== 0) return;      // never a right or middle button
+  if(a === "master") fire(a, b);
+  else if(upAct(a)){ const k = btnKey(b); k.t = T_LAST; PDOWN[e.pointerId] = k; }
+}
+if(PTR){
+  document.addEventListener("pointerup", e => {
+    const d = PDOWN[e.pointerId]; delete PDOWN[e.pointerId];
+    if(!d) return;
+    // the button under the touch as it comes up (a redraw may have replaced the node): the same action on the same thing
+    const el = document.elementFromPoint(e.clientX, e.clientY), b = el && el.closest ? el.closest("button") : null;
+    if(!b || b.disabled) return;
+    const k = btnKey(b);
+    if(k.a !== d.a || k.n !== d.n || k.id !== d.id){
+      // The button turned from DISARM to ARM under a finger held past the redraw guard: the press was a DISARM
+      // and is still sent as one (it only takes risk away); the ARM it now shows is never pressed by this touch.
+      if(d.s && k.s === d.s && d.a.indexOf("dis") === 0 && ACT[d.a]) fire(d.a, {dataset:{act:d.a, n:d.n, id:d.id, slot:d.s}}, d.t);
+      return;
+    }
+    fire(d.a, b, d.t);
+  }, true);
+  document.addEventListener("pointercancel", e => { delete PDOWN[e.pointerId]; }, true);
+}
+// a Confirm is never taken from the spot that opened it (a second tap on the same place)
+function inStrip(p){ if(!p) return false; const r = $("sheet").getBoundingClientRect(); return p.y >= r.top - 8 && p.y <= r.bottom + 8; }
+function sameSpot(a, b){ return !!(a && b) && Math.abs(a.x - b.x) < 56 && Math.abs(a.y - b.y) < 56; }
+document.addEventListener(window.PointerEvent ? "pointerdown" : "touchstart", touched, true);
+$("main").addEventListener("scroll", () => { TAPN++; }, {passive:true});
+document.addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if(e.target.id === "cfg"){ closeSheet(); return; }
+  if(!b || b.disabled) return;
+  const a = b.dataset.act; if(!a) return;
+  const h = ACT[a]; if(!h) return;
+  if(PTR && e.detail > 0){
+    // The click a touch makes comes after the press was already taken from the touch itself: it does nothing
+    // more, on whatever button is under it by then (a hazer's STOP redrawn as RUN must not open RUN).
+    if(TOOK){ TOOK = false; return; }
+    // No press was taken (the touch's end never reached the page): for the presses that take risk away the
+    // click is then the press, once.
+    // only on the button the touch went down on (a tile that turned from ARM to DISARM under the finger is not pressed)
+    if(a === "master" || upAct(a)){ const k = btnKey(b); if(DOWNK && DOWNK.a === k.a && DOWNK.n === k.n && DOWNK.id === k.id) fire(a, b); return; }
+  }
+  const slot = b.dataset.slot || "";
+  if(slot){
+    // A button that can read ARM or DISARM: an ARM is taken only from a touch that went down on it as that
+    // same ARM, and never within 2 s of a DISARM from the same button (a second tap meant for the DISARM).
+    if(PTR && e.detail > 0 && !(DOWNK && DOWNK.a === a && DOWNK.s === slot)) return;
+    if(a.indexOf("arm") === 0 && mono() - (DIS_AT[slot] || -1e9) < 2000) return;
+  }
+  TAPN++;
+  // any other tap ends a live confirm: a new tap may open its own, nothing else may replace it
+  if(a !== "ok" && a !== "no" && BAR && BAR.kind === "confirm") barClose();
+  try{ h(b.dataset, b); }catch(err){ line("Page error", "bad"); }
+});
+// Enter in the password field signs in.
+document.addEventListener("keydown", e => {
+  if(e.key === "Enter" && e.target && e.target.id === "pw" && ACT.signin){ e.preventDefault(); ACT.signin({}, e.target); }
+  else if(e.key === "Enter" && e.target && e.target.id === "nf"){ e.preventDefault(); if(!noteOff()) ACT.noteadd(); }
+});
+function closeSheet(){ SHEET = null; render(); }
+const ACT = {
+  tab(d){ UI.tab = d.n; $("main").scrollTop = 0; maybeMorning(); if(d.n === "service") loadNotes(); render(); },
+  noteadd(){ noteAdd(); },
+  open(d){ UI.open[d.n] = !UI.open[d.n]; render(); },
+  gear(){ UI.sign.msg = ""; SHEET = "cfg"; if(usersOut()) loadNames(); render(); },
+  alerts(){ UI.alSeen = []; SHEET = "alerts"; render(); },
+  close(){ closeSheet(); },
+  line(){ if(BAR && mono() - BAR.at < 1000) return; const f = BAR && BAR.onTap; BAR = null; render(); if(f) f(); },
+  no(){ barClose(); },
+  ok(){
+    if(!BAR || BAR.kind !== "confirm") return;
+    if(barGone(BAR)){ barClose(); return; }
+    if(mono() < BAR.minAt || lost()) return;
+    // a repeat on the spot that opened it: only a touch that went down in the strip itself can be one, since the strip
+    // never moves and no tile is under it
+    if(inStrip(BAR.at0) && sameSpot(P_LAST, BAR.at0)) return;
+    if(!barFits()) return;                 // CONFIRM is not whole on the screen
+    const f = BAR.onConfirm; endBar(); render(); f();
+  },
+  async mm(d){
+    const r = await post("master-disarm-mode", {[d.n]:!masterMode()[d.n], seen:seenNow()});
+    if(r.net){ closeSheet(); line("NO ANSWER", "bad"); return; }
+    if(!r.ok){ closeSheet(); line(words(r), "bad"); return; }
+    if(r.j && r.j.mode && ST && ST.phone) ST.phone.master = r.j.mode;
+    render();
+  },
+  master(){ doMaster(); },
+  go(){ doGo(); }, hold(){ doHold(); }, stop(){ doStop(); }, cont(){ doCont(); },
+  ann(d){ doAnn(d.id); }, "ann-stop"(){ doAnnStop(); },
+  arm(d){ armGroup(d.n); },
+  "arm-all"(){ armAllFlames(); },
+  dis(d){ disGroup(d.n); },
+  "dis-all"(){ disAllFlames(); },
+  lock(d){ lockGroup(groupsNamed(d.n)); },
+  "lock-all"(){ lockGroup(fgroups().map(g => g.name), true); },
+  "lock-m"(d){ lockMachine(d.id, d.n); },
+  "arm-haze"(d){ hazArm(d.n); }, "arm-all-haze"(){ hazArm("*"); },
+  "dis-haze"(d){ hazDis(d.n); }, "dis-all-haze"(){ hazDis("*"); },
+  "arm-all-laser"(){ lasArm(); }, "dis-all-laser"(){ lasDis(); },
+  lv(d){ doLevel(d.n, d.p); }, ls(d){ doStep(d.n, d.f, +d.d); },
+  run(d){ hzRun(d.n); }, "run-stop"(d){ hzStop(d.n); },
+  lt(d){ lasTest(d.n); },
+  psec(d){ UI.psec = +d.n; render(); },
+  pg(d){ doPurge(d.k); }, "pg-stop"(){ purgeStop(); },
+  ack(d){ doAck(+d.id, +d.v); },
+  pick(d){ UI.sign.name = d.n; renderSheet(); const p = $("pw"); if(p) p.focus(); },
+  signin(){ doSignin(); },
+  signout(){ doSignout(); },
+};
+function groupsNamed(n){ return [n]; }
+
+/* flame arm: tap, then confirm */
+async function armRequest(name){
+  const sent = mono();
+  const r = await post("arm-request", {group:name, seen:seenNow()});
+  if(r.net) return {err:"NO ANSWER"};
+  if(!r.ok) return {err:words(r)};
+  return {sent, ticket:r.j.ticket, min:(+r.j.min_s || 0.3) * 1000, life:(+r.j.expires_s || 5) * 1000};
+}
+function runFor(name, id){
+  const rs = (((ST || {}).arming || {}).confirm || {}).runs || [];
+  // by its own id when there is one: an ended run of the same group (kept 15 s) is never this press's
+  return id != null ? rs.find(x => x.run === id) : rs.find(x => x.name === name && x.mine);
+}
+// after Confirm: follow the engine's run, then the group's own armed value
+function followArm(name, runId){
+  const key = "arm:flame:" + name; let tone = "bad";
+  track(key, st => {
+    const g = ((st.flames || {}).groups || []).find(x => x.name === name);
+    const run = runFor(name, runId);
+    if(run && run.state !== "holding" && run.state !== "armed"){
+      tone = run.state === "elsewhere" ? "warn" : "bad";
+      return {fail:true, text:run.text || run.state.toUpperCase()};
+    }
+    return !!(g && g.armed === "armed" && flamesKnown());
+  }, 9000, t => line(t, tone));
+}
+async function armGroup(name){
+  const key = "arm:flame:" + name;
+  if(PEND[key] && (PEND[key].state === "pending" || PEND[key].state === "ticket")) return;
+  const stamp = stampNow();
+  PEND[key] = {state:"ticket", at:mono()}; render();
+  const q = await armRequest(name);
+  delete PEND[key];
+  if(!stampOk(stamp)){ dropped(); return; }     // a late reply never puts a flame Confirm under the finger
+  if(q.err){ line(q.err, "bad"); return; }
+  opened(ask("ARM " + name.toUpperCase(), "green", q.min, q.life - (mono() - q.sent), async () => {
+    PEND[key] = {state:"pending", at:mono()}; render();
+    const r = await post("arm-confirm", {group:name, ticket:q.ticket, seen:seenNow()});
+    delete PEND[key];
+    if(r.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
+    if(!r.ok){ line(words(r), "bad"); return; }
+    followArm(name, r.j.run);
+  }, null, key), stamp);
+}
+let SEQRUN = null;
+// ARM ALL: one Confirm, then a request and a confirm per group. It only goes on while everything it
+// has armed still reads armed in a fresh status, the link is up, the page is showing and the
+// deadline (8 s per group, from the Confirm tap) has not passed. Otherwise it stops and says so.
+async function armAllFlames(){
+  const gs = fgroups().map(gview).filter(g => g.st === "safe" && !g.full);
+  if(!gs.length || SEQRUN) return;
+  ask("ARM ALL FLAMES", "green", 300, 8000, async () => {
+    const run = SEQRUN = {cancel:null, armed:[]}, t0 = mono(), w0 = wall(), cap = 8000 * gs.length;
+    const abort = () => {
+      if(run.cancel) return run.cancel;
+      if(document.visibilityState === "hidden") return "PAGE HIDDEN";
+      if(lost()) return "LINK LOST";
+      if(mono() - t0 > cap || wall() - w0 > cap) return "TIME OUT";
+      for(const n of run.armed){ const g = fgroups().find(x => x.name === n); if(!flamesKnown() || !g || g.armed !== "armed") return "DISARMED"; }
+      return null;
+    };
+    const wait = async (test, tmo) => {
+      const s0 = SEQ, t = mono();
+      for(;;){
+        await sleep(80);
+        const why = abort(); if(why) return {how:"abort", why};
+        if(SEQ > s0 && ST){ let r = false; try{ r = test(ST); }catch(e){} if(r && r.fail) return {how:"fail", text:r.text}; if(r) return {how:"ok"}; }
+        if(mono() - t > tmo) return {how:"timeout"};
+      }
+    };
+    const mine = () => BAR && BAR.seq === run;
+    const rep = []; let why = null;
+    PEND["arm:flame:*"] = {state:"pending", at:mono()};
+    try{
+      for(let i = 0; i < gs.length && !why; i++){
+        const g = gs[i], key = "arm:flame:" + g.name;
+        if((why = abort())) break;
+        if(!BAR || mine()){ const l = line("ARMING " + (i + 1) + " OF " + gs.length, "warn"); l.seq = run; }
+        const q = await armRequest(g.name);
+        if(q.err){ rep.push({name:g.name, state:"refused", text:q.err}); continue; }
+        await sleep(q.min + 30);
+        if((why = abort())) break;
+        PEND[key] = {state:"pending", at:mono()}; render();
+        const r = await post("arm-confirm", {group:g.name, ticket:q.ticket, seen:seenNow()});
+        delete PEND[key];
+        if(r.net){ rep.push({name:g.name, state:"timeout", text:"NO ANSWER"}); continue; }
+        if(!r.ok){ rep.push({name:g.name, state:"refused", text:words(r)}); continue; }
+        const out = await wait(st => {
+          const run2 = runFor(g.name, r.j.run);
+          if(run2 && run2.state !== "holding"){
+            if(run2.state === "armed"){ const gg = ((st.flames || {}).groups || []).find(x => x.name === g.name); return !!(gg && gg.armed === "armed"); }
+            return {fail:true, text:run2.text || run2.state};
+          }
+          return false;
+        }, 8000);
+        if(out.how === "abort"){ why = out.why; break; }
+        if(out.how === "ok"){ rep.push({name:g.name, state:"armed", text:""}); run.armed.push(g.name); }
+        else if(out.how === "fail"){ const run2 = runFor(g.name, r.j.run); rep.push({name:g.name, state:run2 ? run2.state : "refused", text:out.text}); }
+        else rep.push({name:g.name, state:"timeout", text:"NO ANSWER"});
+      }
+    } finally { delete PEND["arm:flame:*"]; SEQRUN = null; }
+    gs.forEach(g => { if(!rep.some(r => r.name === g.name)) rep.push({name:g.name, state:"refused", text:"NOT TRIED"}); });
+    // what the line says comes from the live status, never from this loop's own count
+    const known = !lost() && flamesKnown();
+    const live = n => ((fgroups().find(x => x.name === n) || {}).armed) === "armed";
+    rep.forEach(r => { if(r.state === "armed" && !(known && live(r.name))){ r.state = "refused"; r.text = "NOT ARMED"; } });
+    REPORT = rep;
+    const nA = gs.filter(g => live(g.name)).length;
+    let text, tone = "bad";
+    if(!known) text = (why ? "STOPPED " + why + ". " : "") + "STATE UNKNOWN";
+    else if(why) text = "STOPPED " + why + ". ARMED " + nA + " OF " + gs.length;
+    else{ text = "ARMED " + nA + " OF " + gs.length; if(nA === gs.length) tone = "ok"; }
+    if(!BAR || mine()) line(text, tone, () => { SHEET = "report"; render(); });
+    else render();
+  }, () => {}, "arm:flame:*");
+}
+function cancelSeq(why){ if(SEQRUN && !SEQRUN.cancel) SEQRUN.cancel = why || "CANCELLED"; }
+
+/* disarm */
+function disGroup(name){
+  cancelSeq("DISARMED");
+  const key = "dis:flame:" + name;
+  sendSafe(key, "group-disarm", () => ({group:name, seen:seenNow()}), r => {
+    if(!r.ok){ line(words(r), "bad"); return; }
+    if(r.j.forced || r.j.confirmed === false) line(words(r), "warn");
+    track(key, st => { const g = ((st.flames || {}).groups || []).find(x => x.name === name); return !!(g && !gOn(g) && flamesKnown()); });
+  });
+}
+function disAllFlames(){
+  cancelSeq("DISARMED");
+  const key = "dis:flame:*";
+  sendSafe(key, "disarm-all", () => ({seen:seenNow()}), r => {
+    if(!r.ok){ line(words(r), "bad"); return; }
+    if(r.j.plain === false) line(words(r), "warn");
+    track(key, st => flamesKnown() && (st.flames.groups || []).every(g => !gOn(g)));
+  });
+}
+/* lock */
+function lockMachine(id, name){
+  const ln = lockedNames();
+  const key = "lock:m:" + id;
+  if(ln.has(name)){
+    ask("UNLOCK " + name.toUpperCase(), "amber", 300, 8000, async () => {
+      PEND[key] = {state:"pending", at:mono()}; render();
+      const r = await post("lock", {kind:"machine", id, on:false, confirmed:true});
+      if(r.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
+      if(!r.ok){ delete PEND[key]; line(words(r), "bad"); return; }
+      track(key, st => !new Set(((st.morning || {}).locked_machines) || []).has(name)); maybeMorning(true);
+    }, () => {}, key); return;
+  }
+  PEND[key] = {state:"pending", at:mono()}; render();
+  post("lock", {kind:"machine", id, on:true}).then(r => {
+    if(r.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
+    if(!r.ok){ delete PEND[key]; line(words(r), "bad"); return; }
+    track(key, st => new Set(((st.morning || {}).locked_machines) || []).has(name)); maybeMorning(true);
+  });
+}
+// Unlock these machines: tap, then Confirm; one at a time, stopped at the first refusal.
+function unlockAsk(ms, label, key){
+  ask("UNLOCK " + label.toUpperCase(), "amber", 300, 8000, async () => {
+    PEND[key] = {state:"pending", at:mono()}; render();
+    let err = null;
+    for(const m of ms){ const r = await post("lock", {kind:"machine", id:m.id, on:false, confirmed:true}); if(r.net){ err = "NO ANSWER"; break; } if(!r.ok){ err = words(r); break; } }
+    if(err){ delete PEND[key]; line(err, "bad"); maybeMorning(true); return; }
+    const nm = new Set(ms.map(m => m.name));
+    track(key, st => !((st.morning || {}).locked_machines || []).some(x => nm.has(x))); maybeMorning(true);
+  }, () => {}, key);
+}
+function lockGroup(names, all){
+  const ms = [];
+  for(const n of names){ const l = machinesOf(n); if(!l) return; ms.push(...l); }
+  if(!ms.length) return;
+  const ln = lockedNames();
+  const key = all ? "lock:*" : "lock:" + names[0];
+  const allLocked = ms.every(m => ln.has(m.name));
+  if(allLocked){ unlockAsk(ms, all ? "ALL FLAMES" : names[0], key); return; }
+  PEND[key] = {state:"pending", at:mono()}; render();
+  Promise.all(ms.filter(m => !ln.has(m.name)).map(m => post("lock", {kind:"machine", id:m.id, on:true}))).then(rs => {
+    const bad = rs.find(r => !r.net && !r.ok);
+    if(bad){ delete PEND[key]; line(words(bad), "bad"); maybeMorning(true); return; }
+    if(rs.some(r => r.net)){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
+    const nm = new Set(ms.map(m => m.name));
+    track(key, st => { const l = new Set(((st.morning || {}).locked_machines) || []); return [...nm].every(x => l.has(x)); }); maybeMorning(true);
+  });
+}
+
+/* hazers */
+function hazArm(who){
+  if(who === "*" && !hazList().some(h => !h.armed)) return;
+  const key = "arm:haze:" + who;
+  ask(who === "*" ? "ARM ALL HAZERS" : "ARM " + who.toUpperCase(), "green", 300, 8000, async () => {
+    PEND[key] = {state:"pending", at:mono()}; render();
+    let r;
+    if(who === "*") r = await post("hazers-arm-all", {seen:seenNow()});
+    else r = await post("hazer", {hazer:who, on:true, seen:seenNow()});
+    if(r.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
+    if(!r.ok){ delete PEND[key]; line(words(r), "bad"); return; }
+    if(who === "*" && r.j.not_armed && r.j.not_armed.length) line(r.j.not_armed.map(x => x.name + ": " + x.why).join(" "), "warn");
+    track(key, st => { const hs = (st.hazers || {}).hazers || []; return hs.filter(h => who === "*" || h.name === who).every(h => h.armed) && (who === "*" ? hs.length > 0 : true); });
+  }, () => {}, key);
+}
+function hazDis(who){
+  cancelSeq("DISARMED");
+  const key = "dis:haze:" + who;
+  const route = who === "*" ? "hazers-off" : "hazer";
+  sendSafe(key, route, () => who === "*" ? {seen:seenNow()} : {hazer:who, on:false}, r => {
+    if(!r.ok){ line(words(r), "bad"); return; }
+    track(key, st => ((st.hazers || {}).hazers || []).filter(h => who === "*" || h.name === who).every(h => !h.armed));
+  });
+}
+// A level stepper: 10 up or down from what every hazer in the card has (from
+// the rounded mean when they differ), kept between 0 and 100. No Confirm.
+function doStep(who, f, d){
+  const hs = hazList(); const sel = who === "*" ? hs : hs.filter(h => h.name === who);
+  if(!sel.length || (f !== "haze" && f !== "fan") || (d !== 10 && d !== -10)) return;
+  const vals = sel.map(h => num(f === "haze" ? h.haze_pct : h.fan_pct));
+  if(vals.some(v => v === null)) return;
+  const base = vals.every(v => v === vals[0]) ? vals[0] : Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+  const to = Math.max(0, Math.min(100, base + d));
+  const key = `lv:${who}:${f}`;
+  PEND[key] = {state:"pending", at:mono()}; render();
+  const body = {hazer:who === "*" ? "all" : who}; body[f] = to;
+  post("hazer-level", body).then(r => {
+    if(r.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
+    if(!r.ok){ delete PEND[key]; render(); line(words(r), "bad"); return; }
+    track(key, st => ((st.hazers || {}).hazers || []).filter(h => who === "*" || h.name === who).every(h => (f === "haze" ? h.haze_pct : h.fan_pct) === to));
+  });
+}
+function doLevel(who, id){
+  const hs = hazList(); const sel = who === "*" ? hs : hs.filter(h => h.name === who);
+  if(!sel.length || !hazPresets().some(p => p.id === id)) return;
+  const key = `lv:${who}`;
+  PEND[key] = {state:"pending", at:mono()}; render();
+  post("hazer-level", {hazer:who === "*" ? "all" : who, preset:id, seen:seenNow()}).then(r => {
+    if(r.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
+    if(!r.ok){ delete PEND[key]; render(); line(words(r), "bad"); return; }
+    track(key, st => ((st.hazers || {}).hazers || []).filter(h => who === "*" || h.name === who).every(h => h.preset === id));
+  });
+}
+/* lasers */
+function lasArm(){
+  const todo = (lasers() || []).filter(l => !l.armed && !l.locked).map(l => l.id);
+  if(!todo.length) return;
+  const key = "arm:laser:*";
+  ask("ARM ALL LASERS", "green", 300, 8000, async () => {
+    PEND[key] = {state:"pending", at:mono()}; render();
+    const r = await post("laser-arm", {lasers:todo, on:true, confirmed:true, seen:seenNow()});
+    if(r.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
+    if(!r.ok){ delete PEND[key]; line(words(r), "bad"); return; }
+    track(key, st => { const l = (st.laser_arm || {}).lasers || []; return todo.every(id => (l.find(x => x.id === id) || {}).armed); });
+  }, () => {}, key);
+}
+function lasDis(){
+  cancelSeq("DISARMED");
+  const key = "dis:laser:*";
+  sendSafe(key, "laser-arm", () => ({all:true, on:false}), r => {
+    if(!r.ok){ line(words(r), "bad"); return; }
+    track(key, st => ((st.laser_arm || {}).lasers || []).every(x => !x.armed));
+  });
+}
+function lasTest(id){
+  const ls = lasers() || [], on = new Set(((ST || {}).morning || {}).laser_tests_on || []);
+  const set = (id === "*" ? ls : ls.filter(l => l.id === id)).filter(l => l.armed);
+  if(!set.length) return;
+  const key = "lt:" + id;
+  const isOn = set.every(l => on.has(l.id));
+  const body = on2 => id === "*" ? {all:true, on:on2} : {laser:id, on:on2};
+  if(isOn){
+    sendSafe(key, "laser-test", () => body(false), r => {
+      if(!r.ok){ line(words(r), "bad"); return; }
+      track(key, st => !set.some(l => (((st.morning || {}).laser_tests_on) || []).includes(l.id)));
+    });
+    return;
+  }
+  ask("TEST " + (id === "*" ? "ALL LASERS" : set[0].name.toUpperCase()), "amber", 300, 8000, async () => {
+    PEND[key] = {state:"pending", at:mono()}; render();
+    const r = await post("laser-test", Object.assign(body(true), {seen:seenNow()}));
+    if(r.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
+    if(!r.ok){ delete PEND[key]; line(words(r), "bad"); return; }
+    track(key, st => set.some(l => (((st.morning || {}).laser_tests_on) || []).includes(l.id)));
+  }, () => {}, key);
+}
+/* hazer run (service) */
+function hzRun(who){
+  const key = "run:" + who;
+  ask("RUN " + (who === "*" ? "ALL HAZERS" : who.toUpperCase()), "amber", 300, 8000, async () => {
+    PEND[key] = {state:"pending", at:mono()}; render();
+    const run = "hzt-" + Date.now().toString(36);
+    const r = await post("hazer-test", {on:true, hazers:who === "*" ? "all" : [who], run, page:PAGE_ID, seen:seenNow()});
+    if(r.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
+    if(!r.ok){ delete PEND[key]; line(words(r), "bad"); return; }
+    HZ.run = run; HZ.until = mono() + 4000; hzTimer();
+    track(key, st => ((st.hazer_test || {}).hazers || []).some(h => (who === "*" || h.name === who) && (h.on || h.state === "on" || h.state === "waiting")));
+  }, () => {}, key);
+}
+function hzTimer(){
+  if(HZ.timer) return;
+  const ms = Math.max(500, ((((ST || {}).hazer_test || {}).beat_s) || 2) * 1000);
+  HZ.timer = setInterval(async () => {
+    if(!HZ.run) return;
+    const r = await post("hazer-test", {beat:HZ.run, page:PAGE_ID});
+    if(!r.net && !r.ok){ hzEnd(); }
+  }, ms);
+}
+function hzEnd(){ clearInterval(HZ.timer); HZ.timer = null; HZ.run = null; }
+function hazBeat(){
+  if(!HZ.timer) return;
+  const on = !!((ST || {}).hazer_test || {}).on;
+  if(!on && mono() > HZ.until) hzEnd();
+}
+function hzStop(who){
+  const key = "run:" + who;
+  sendSafe(key, "hazer-test", () => who === "*" ? {on:false} : {on:false, hazers:[who]}, r => {
+    if(!r.ok){ line(words(r), "bad"); return; }
+    track(key, st => !((st.hazer_test || {}).hazers || []).some(h => (who === "*" || h.name === who) && (h.on || h.state === "on" || h.state === "waiting")));
+  });
+}
+
+/* ---------- SHOW buttons ---------- */
+function doGo(){
+  const held = heldNow() && !(((ST || {}).preroll || {}).state === "checking");
+  const key = "go";
+  // tap, then confirm: the page sends confirmed:true only from the Confirm tap
+  const b = ask(held ? "RESUME" : "START NOW", "green", 300, 8000, () => {
+    PEND[key] = {state:"pending", at:mono()}; render();
+    post(held ? "resume" : "start-now", held ? {seen:seenNow()} : {confirmed:true, seen:seenNow()}, 20000).then(r => {
+      if(r.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
+      if(!r.ok || r.j.ok === false){ delete PEND[key]; line(words(r), "bad"); return; }
+      track(key, st => { const s = st.schedule || {}, p = st.preroll || {}; return held ? (s.state === "SHOW" || (s.held !== true && s.stop_held !== true && s.state !== "HOLD" && s.state !== "PAUSED")) : (s.state === "SHOW" || p.state === "queued" || p.state === "checking" || !!(st.show && st.show.starting)); });
+    });
+  }, () => {}, key);
+  if(b) b.chk = () => (heldNow() && !(((ST || {}).preroll || {}).state === "checking")) === held && !lost();
+}
+function doAnn(id){
+  const it = (annV().items || []).find(i => i.id === id); if(!it) return;
+  const key = "ann:" + id;
+  ask("PLAY " + short(String(it.name || "").toUpperCase(), 18), "amber", 300, 8000, async () => {
+    PEND[key] = {state:"pending", at:mono()}; render();
+    const r = await post("announce-play", {id, seen:seenNow()}, 10000);
+    if(r.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
+    if(!r.ok){ delete PEND[key]; line(words(r), "bad"); return; }
+    track(key, st => { const p = (st.announce_net || st.announce || {}).playing; return !!(p && p.id === id); });
+  }, () => {}, key);
+}
+function doAnnStop(){
+  sendSafe("ann-stop", "announce-stop", () => ({}), r => { if(!r.ok) line(words(r), "bad"); }, {max:10000, fail:"NO ANSWER"});
+}
+function doHold(){
+  sendSafe("hold", "hold", age => ({seen:seenNow(), age_ms:age}), r => {
+    if(!r.ok || r.j.ok === false){ line(words(r), "bad"); return; }
+    track("hold", st => { const s = st.schedule || {}; return s.state === "PAUSED" || s.state === "HOLD" || s.held === true; });
+  }, {max:10000, fail:"HOLD NO ANSWER"});
+}
+function doStop(){
+  const now = mono();
+  if(now > UI.stopAt){ UI.stopAt = now + 3000; render(); setTimeout(render, 3100); return; }
+  UI.stopAt = 0; cancelSeq("STOP");
+  sendSafe("stop", "stop", age => ({seen:seenNow(), age_ms:age}), r => {
+    if(!r.ok && !(r.j && r.j.failed)){ line(words(r), "bad"); return; }
+    if(r.j && r.j.error) line(words(r), "bad");
+    track("stop", st => { const s = st.schedule || {}; return s.state === "HOLD" || s.stop_held === true || (s.state !== "SHOW" && s.state !== "PAUSED"); });
+  }, {max:10000, fail:"STOP NO ANSWER"});
+}
+function doCont(){
+  const token = String(Date.now()) + "-" + String(Math.random()).slice(2, 10);
+  const key = "cont", stamp = stampNow();
+  PEND[key] = {state:"pending", at:mono()}; render();
+  const fc = failedChoice();
+  const off = fc ? offOf(fc) : [];
+  const sig = off.join("|");
+  post("preroll-continue", {phase:"begin", token, seen:seenNow()}).then(r => {
+    delete PEND[key];
+    if(!stampOk(stamp)){ dropped(); return; }     // a late reply never opens a Confirm the operator did not just ask for
+    if(r.net){ line("NO ANSWER", "bad"); return; }
+    if(!r.ok){ line(words(r), "bad"); return; }
+    const hold = (+r.j.hold_s || +(((ST || {}).preroll || {}).continue_hold_s) || 1) * 1000 + 150;
+    const txt = o => "START WITHOUT " + (o.join(", ").toUpperCase() || "FAILED");
+    const b = ask(txt(off), "amber", hold, 20000, async () => {
+      PEND[key] = {state:"pending", at:mono()}; render();
+      const d = await post("preroll-continue", {phase:"done", token, seen:seenNow()}, 20000);
+      if(d.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
+      if(!d.ok || d.j.ok === false){ delete PEND[key]; line(words(d), "bad"); return; }
+      track(key, st => { const s = st.schedule || {}, p = st.preroll || {}; return s.state === "SHOW" || !!p.continued; });
+    }, () => {}, key);
+    // the words come from the failed list now; if the list changes the bar closes
+    if(b) b.chk = () => { const f = failedChoice(); if(!f || offOf(f).join("|") !== sig) return false; b.what = txt(offOf(f)); return true; };
+  });
+}
+/* master */
+async function doMaster(){
+  // One press, one request: the engine does every step itself, so a bad
+  // link can never land one disarm and lose another. Tried until answered.
+  cancelSeq("DISARMED");
+  const key = "master", t0 = mono(), w0 = wall();
+  let mm = masterMode();
+  if(RETRY[key]) return;
+  RETRY[key] = true; PEND[key] = {state:"sending", at:mono()}; render();
+  let r;
+  // age_ms: a press that took long to land still disarms; the engine then leaves the show running.
+  // With Stop among its steps the engine's answer waits for the Stop's fade: a longer wait, never a second request over the first.
+  // With Stop among its steps the engine's answer waits for the Stop's fade, so that request is given longer; the flames do not wait on it: their own disarm goes at the tap, tried until answered.
+  if(mm.stop) sendSafe("mflame", "disarm-all", () => ({seen:seenNow()}));
+  for(;;){ r = await post("master-disarm", {seen:seenNow(), age_ms:Math.round(Math.max(mono() - t0, wall() - w0))}, mm.stop ? 12000 : 2500); if(!r.net) break; await sleep(1000); }
+  delete RETRY[key];
+  const m = r.j && r.j.mode;
+  if(m && typeof m === "object") mm = {hazers:m.hazers !== false, lasers:m.lasers !== false, stop:m.stop === true};
+  if(!r.ok) line(words(r), "bad");
+  else if(r.j && r.j.skipped && r.j.skipped.length) line("STOP NOT SENT", "bad");
+  track(key, st => {
+    const gs = (st.flames || {}).groups || [];
+    const fo = (st.flames && st.flames.connected && !st.flames.stale) ? gs.every(g => !gOn(g)) : false;
+    // a hazer link that is down or a laser list in error is not "disarmed": DISARMED needs what the mode covers to be known
+    const hz = st.hazers || {}, la = st.laser_arm || {};
+    const ho = !hz.down && (hz.hazers || []).every(h => !h.armed);
+    const lo = !la.error && (la.lasers || []).every(l => !l.armed);
+    return fo && (!mm.hazers || ho) && (!mm.lasers || lo);
+  }, 3000);
+  const w = WAITS.find(x => x.key === key);
+  // DISARMED is flashed only when every step the button promises was done: never after a failed step or a Stop that was not sent.
+  const whole = r.ok && !(r.j && r.j.skipped && r.j.skipped.length);
+  if(w && whole){ const old = w.test; w.test = st => { const q = old(st); if(q === true) UI.flash = mono() + 1500; return q; }; }
+}
+/* alerts */
+function doAck(id, ver){
+  const key = "al:" + id;
+  PEND[key] = {state:"pending", at:mono()}; render();
+  post("alert", {id, action:"acknowledge", ver}).then(r => {
+    if(r.net){ PEND[key] = {state:"noans", at:mono()}; render(); return; }
+    if(!r.ok){ delete PEND[key]; line(words(r), "bad"); SHEET = null; render(); return; }
+    track(key, st => !(st.alerts || []).some(a => a.id === id));
+  });
+}
+/* sign in */
+async function loadNames(){
+  try{ const u = await getJSON("/api/remote/users", 3000); UI.sign.names = u.names || []; }catch(e){ UI.sign.names = UI.sign.names || []; UI.sign.msg = "NO NAMES"; }
+  renderSheet();
+}
+async function doSignin(){
+  const u = UI.sign, pw = $("pw");
+  if(!u.name){ u.msg = "PICK A NAME"; renderSheet(); return; }
+  u.busy = true; u.msg = ""; renderSheet();
+  const r = await post("signin", {name:u.name, password:pw ? pw.value : ""});
+  u.busy = false;
+  if(r.net){ u.msg = "NO ANSWER"; renderSheet(); return; }
+  if(!r.ok){ if(r.j && r.j.needs_new_password) u.need = true; u.msg = words(r); renderSheet(); return; }
+  u.msg = ""; u.need = false; SHEET = null;
+  try{ const s = await getJSON("/api/remote/status", 1500); ST = s; LAST_OK = mono(); SEQ++; }catch(e){}
+  render();
+}
+async function doSignout(){
+  const r = await post("signout", {});
+  if(r.net){ UI.sign.msg = "NO ANSWER"; renderSheet(); return; }     // not signed out as far as the engine says: the sheet stays
+  SHEET = null;
+  if(!r.ok) line(words(r), "bad");
+  render();
+}
+
+/* ---------- clock tick ---------- */
+setInterval(() => {
+  try{ expirePends(); evalWaits(); }catch(e){}
+  if(BAR && BAR.kind === "confirm"){
+    // a confirm lives until the earlier of the two clocks: the monotonic one stops while a phone sleeps
+    if(barGone(BAR)) barClose();
+    else if(BAR.chk){ let ok = true; try{ ok = BAR.chk(); }catch(e){ ok = false; } if(!ok) barClose(); }
+  }
+  else if(BAR && BAR.kind === "line" && BAR.exp && mono() > BAR.exp){ BAR = null; }
+  renderAll();
+}, 250);
+// leaving the page, or coming back to it, ends any open confirm and any ARM ALL in progress
+function pageAway(){ AWAY++; UI.stopAt = 0; if(BAR && BAR.kind === "confirm") barClose(); cancelSeq("PAGE HIDDEN"); }
+document.addEventListener("visibilitychange", () => {
+  pageAway();
+  if(document.visibilityState === "visible"){
+    EPOCH++; LAST_OK = null; LOST_SINCE = mono(); wake(); renderAll();
+  }
+});
+window.addEventListener("pagehide", pageAway);
+window.addEventListener("resize", () => { try{ fitSheet(); }catch(e){} });
+let TY0 = null;
+document.addEventListener("touchstart", e => { const t = e.touches && e.touches[0]; TY0 = t && !(e.target.closest && e.target.closest("#main, #cfg .box, #sheet .ln")) ? t.clientY : null; }, {passive:true});
+document.addEventListener("touchmove", e => { const t = e.touches && e.touches[0]; if(TY0 != null && t && t.clientY - TY0 > 10 && e.cancelable) e.preventDefault(); }, {passive:false});
+let WL = null;
+async function wake(){ try{ if(navigator.wakeLock && document.visibilityState === "visible") WL = await navigator.wakeLock.request("screen"); }catch(e){} }
+wake();
+renderAll();
+startPolling();
+</script>
+</body>
+</html>

@@ -108,6 +108,19 @@ The facts that shape this module:
   enable_output() under way on another thread, the way a blank cuts an
   unblank.
 
+  The calibration test level (Jeff, 2026-11-29): a third brightness
+  value, TEST_VALUE (10.0), and only test_brightness() may send it. Found
+  on the show PC that day: with the between-show blank standing (0), a
+  test grid cue started over OSC runs but draws nothing, so a laser test
+  never lit from the rack screen. While a calibration test is on the
+  master brightness is 10, and the last test off puts it back to 0
+  (end_test_brightness()). Nothing else changed: _allowed() passes 10.0
+  only with test=True, which only test_brightness() gives; a blank cuts a
+  test level short and wins over it (a 10 is never BEYOND's last word
+  after a blank); nothing here sends a 10 while the show level (100)
+  stands, and an unblank is never followed by a 10 or by the test's own
+  0. See test_brightness().
+
   "Keep running even though timecode stops" MUST be OFF in BEYOND's own
   Settings > Configuration > Timecode In (bench B8.2): the default, ON,
   keeps the lasers moving straight through a frozen or lost timecode feed.
@@ -146,6 +159,10 @@ BRIGHTNESS_ADDR = "/beyond/master/livecontrol/brightness"
 BLANK_VALUE = 0.0
 UNBLANK_VALUE = 100.0
 ALLOWED_VALUES = (BLANK_VALUE, UNBLANK_VALUE)
+# The calibration test level (Jeff, 2026-11-29): the grids at 10%. NOT in
+# ALLOWED_VALUES: _allowed() passes it only with test=True, and only
+# Beyond.test_brightness() says test=True.
+TEST_VALUE = 10.0
 # BEYOND's own laser output switch, on and off (Jeff's ruling 1,
 # 2026-10-22). GLOBAL, and sent with NO argument: `value` is None for
 # these two and nothing else. See the module docstring.
@@ -258,9 +275,11 @@ class BeyondConfig:
         return f"{self.host}:{self.port}"
 
 
-def _allowed(address, value):
+def _allowed(address, value, test=False):
     """S5's allow-list: the ONLY things this module may ever send are the
-    brightness address, with the value exactly 0.0 or 100.0, and BEYOND's
+    brightness address, with the value exactly 0.0 or 100.0 (or, with
+    test=True and only then, exactly TEST_VALUE and nothing else: the
+    calibration test level, test_brightness()), and BEYOND's
     EnableLaserOutput and DisableLaserOutput, with no argument at all
     (value None; Jeff's ruling 1, 2026-10-22). Checked at
     BOTH _send() and _Socket.send() (see each) -- an audit (R6) found a
@@ -287,6 +306,10 @@ def _allowed(address, value):
         return False
     if math.isnan(value):
         return False
+    if test is not False:
+        # The laser-test path: the test level and nothing else. Anything
+        # but the real bool True is not the test path.
+        return test is True and value == TEST_VALUE
     return any(value == v for v in ALLOWED_VALUES)
 
 
@@ -397,12 +420,14 @@ class _Socket:
             except Exception:
                 pass
 
-    def send(self, address, value, force=False):
-        if address in FORBIDDEN_ADDRESSES or not _allowed(address, value):
+    def send(self, address, value, force=False, test=False):
+        if address in FORBIDDEN_ADDRESSES or \
+                not _allowed(address, value, test=test):
             raise BeyondConfigError(
                 f"beyond.py's socket layer refuses to send {address!r} "
                 f"with value {value!r}: only the brightness address, "
-                f"with 0.0 or 100.0, and EnableLaserOutput or "
+                f"with 0.0 or 100.0 (10.0 from the calibration test "
+                f"alone), and EnableLaserOutput or "
                 f"DisableLaserOutput with no argument, are ever allowed "
                 f"off this module (S5).")
         now = self._clock()
@@ -487,6 +512,18 @@ class Beyond:
         self._lock = threading.Lock()
         self._blank_epoch = 0
         self._disable_epoch = 0
+        # The calibration test level (test_brightness()). _lit: the show
+        # level (100) was asked for and no blank has come since; no 10 is
+        # sent while it stands. _test_on: a 10 was sent and neither a
+        # blank, an unblank nor end_test_brightness() has come since.
+        # _test_lock is held across each test-path packet (the 10, and the
+        # 0 that ends a test) and taken by unblank() on its way in, so
+        # every such packet is either out before the first 100 or never
+        # sent. blank() never takes it: a blank waits for nothing.
+        self._lit = False
+        self._test_on = False
+        self._test_lock = threading.Lock()
+        self.test_result = None        # "ok", "failed", "refused" or "cut"
         self.last_command = None       # "blank" or "unblank"
         self.last_result = None        # "ok", "failed", "refused" or "cut"
         self.output_command = None     # "enable" or "disable"
@@ -503,21 +540,23 @@ class Beyond:
             except Exception:
                 pass
 
-    def _send(self, address, value=0.0, force=False):
+    def _send(self, address, value=0.0, force=False, test=False):
         """The one place any OSC message reaches BEYOND above the socket
         layer. Refuses the two forbidden addresses AND anything that
         fails the allow-list outright (both checked again, independently,
         at _Socket.send() itself -- see its own docstring)."""
-        if address in FORBIDDEN_ADDRESSES or not _allowed(address, value):
+        if address in FORBIDDEN_ADDRESSES or \
+                not _allowed(address, value, test=test):
             raise BeyondConfigError(
                 f"beyond.py refuses to send {address!r} with value "
                 f"{value!r}: only the brightness address, with 0.0 or "
-                f"100.0, and EnableLaserOutput or DisableLaserOutput with "
+                f"100.0 (10.0 from the calibration test alone), and "
+                f"EnableLaserOutput or DisableLaserOutput with "
                 f"no argument, are ever allowed (S5), and "
                 f"BlackOut/MasterPause are refused by name as well (BlackOut restarts BEYOND's "
                 f"own core and needs a manual recovery; MasterPause "
                 f"freezes the beams, a static-beam hazard).")
-        return self._osc.send(address, value, force=force)
+        return self._osc.send(address, value, force=force, test=test)
 
     def _send_retried(self, value):
         ok = False
@@ -575,6 +614,10 @@ class Beyond:
         unblank under way on another thread before its next packet, with
         one exception the caller's still_wanted has to cover (class
         docstring)."""
+        with self._lock:
+            # A blank ends the test level and the show level alike.
+            self._test_on = False
+            self._lit = False
         with self._lock:
             self._blank_epoch += 1
         ok = self._send_retried(BLANK_VALUE)
@@ -636,6 +679,13 @@ class Beyond:
                 f"intermission).", action="unblank", outcome="refused",
                 show=show)
             return False
+        # The show level from here on: no test-path packet (a 10, or the 0
+        # that ends a test) starts after this, and one on its way out is
+        # out before the first 100 below (_test_lock).
+        with self._test_lock:
+            with self._lock:
+                self._lit = True
+                self._test_on = False
         ok, cut = self._unblank_retried(still_wanted)
         self.last_command = "unblank"
         if cut:
@@ -656,6 +706,144 @@ class Beyond:
                 f"dark.", action="unblank", outcome="failed", show=show,
                 fault=True)
         return ok
+
+    # -- the calibration test level (Jeff, 2026-11-29) --------------------
+    def _test_zero_retried(self):
+        """The 0 that ends a test level, 3 tries: each one only while the
+        show level does not stand, checked and sent under _test_lock, so
+        it never lands after an unblank's 100. Returns (ok, cut)."""
+        ok = False
+        for i in range(RETRY_COUNT):
+            with self._test_lock:
+                with self._lock:
+                    lit = self._lit
+                if lit:
+                    return ok, True
+                if self._send(BRIGHTNESS_ADDR, BLANK_VALUE, force=True):
+                    ok = True
+            if i < RETRY_COUNT - 1:
+                self._sleep(RETRY_INTERVAL_S)
+        return ok, False
+
+    def test_brightness(self, show=None, *, permitted, still_wanted=None):
+        """Brightness TEST_VALUE (10), for a laser calibration test: 3
+        times about 20 ms apart, and the only way a 10 ever leaves this
+        module. `permitted` has no default, as unblank()'s in_show has
+        none: a function that answers the real bool True while a test
+        may be lit (no show live, no Abort standing; the engine's own
+        check). It and `still_wanted` (the test is still on) are asked
+        before EVERY packet, the first included; anything but True, a
+        raise included, sends nothing more.
+
+        Never while the show level stands (an unblank asked for 100 and
+        no blank has come since): refused, nothing sent. A blank on
+        another thread cuts it short before its next packet, and a 10
+        already on its way out when the blank began is followed by the 0
+        again, 3 tries, so a 10 is never BEYOND's last word after a
+        blank. An unblank that begins meanwhile is never followed by a 10
+        (the class's _test_lock). The same window unblank() has, a blank
+        that lands before the first epoch read, is closed the same way:
+        by the caller's still_wanted, made false before the blank's first
+        packet (beyondtc.Blanking.blank, lasertest.LaserTests.blanked).
+
+        Returns True if at least one 10 got out and nothing cut it."""
+        if not callable(permitted):
+            raise TypeError(
+                f"test_brightness() needs permitted, a function answering "
+                f"True while a laser test may be lit, not {permitted!r}: "
+                f"whether a test level may be sent is never guessed.")
+        with self._lock:
+            epoch = self._blank_epoch
+        ok = False
+        cut = refused = False
+        for i in range(RETRY_COUNT):
+            if not self._wanted(permitted):
+                refused = not ok
+                cut = ok
+                break
+            if not self._wanted(still_wanted):
+                cut = True
+                break
+            with self._test_lock:
+                with self._lock:
+                    lit = self._lit
+                    stale = self._blank_epoch != epoch
+                    if not lit and not stale:
+                        self._test_on = True
+                if lit or stale:
+                    refused = lit and not ok
+                    cut = not refused
+                    break
+                if self._send(BRIGHTNESS_ADDR, TEST_VALUE, force=True,
+                              test=True):
+                    ok = True
+            with self._lock:
+                late = self._blank_epoch != epoch
+            if late:
+                # A blank began while this 10 was on its way out: the 0
+                # again, after it (unless the show level has been asked
+                # for since, whose 100s all follow this 10 anyway).
+                self._test_zero_retried()
+                cut = True
+                break
+            if i < RETRY_COUNT - 1:
+                self._sleep(RETRY_INTERVAL_S)
+        if refused:
+            self.test_result = "refused"
+            self._note(
+                f"BEYOND stays as it is{_for_show(show)}: no test "
+                f"brightness is sent while a show is live, an Abort stands "
+                f"or the show level is up.", action="test_brightness",
+                outcome="refused", show=show)
+            return False
+        if cut:
+            self.test_result = "cut"
+            self._note(
+                f"BEYOND test brightness{_for_show(show)} stopped part way: "
+                f"a blank, a show start or the test's own end came in "
+                f"first.", action="test_brightness", outcome="cut",
+                show=show)
+            return False
+        self.test_result = "ok" if ok else "failed"
+        if ok:
+            self._note(f"BEYOND at test brightness (10%){_for_show(show)}.",
+                       action="test_brightness", show=show)
+        else:
+            self._note(
+                f"BEYOND test brightness failed{_for_show(show)}: no packet "
+                f"got out after {RETRY_COUNT} tries. The test grids stay "
+                f"dark.", action="test_brightness", outcome="failed",
+                show=show, fault=True)
+        return ok
+
+    def end_test_brightness(self, show=None):
+        """The last calibration test went off: brightness back to 0, the
+        between-show blank, 3 tries. Only while a test level stands: after
+        a blank (already 0) or an unblank (the show's 100, which this must
+        never undo) nothing is sent and this returns None. True when a 0
+        got out, False when none did (the level may still be 10: a fault
+        line, and a later call tries again)."""
+        with self._lock:
+            standing = self._test_on and not self._lit
+        if not standing:
+            return None
+        ok, cut = self._test_zero_retried()
+        if cut:
+            return None
+        if ok:
+            with self._lock:
+                self._test_on = False
+            self._note(f"BEYOND blanked{_for_show(show)}: the calibration "
+                       f"test level is off.", action="test_brightness",
+                       outcome="ended", show=show)
+            return True
+        self._note(
+            f"BEYOND failed to blank{_for_show(show)} after the calibration "
+            f"test: no packet got out after {RETRY_COUNT} tries. The lasers "
+            f"may still be at test brightness (10%).",
+            action="test_brightness", outcome="failed", show=show,
+            fault=True)
+        return False
 
     # -- BEYOND's laser output switch (Jeff's ruling 1, 2026-10-22) -------
     def _send_output_retried(self, address):
@@ -764,6 +952,7 @@ class Beyond:
                 "last_result": self.last_result,
                 "output_command": self.output_command,
                 "output_result": self.output_result,
+                "test_level": self._test_on,
                 "packets_sent": self._osc.packets_sent,
                 "last_sent_at": self._osc.last_ok_at}
 
