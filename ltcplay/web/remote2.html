@@ -4063,9 +4063,9 @@ async function eonTap(e){
   if(!step.fire){
     eonTapDone();
     EON_TAP = step.next;
-    EON_TIMER = setTimeout(() => { eonTapDone(); say(EON_WORDS.missed, "One tap is not End of night: tap it twice within " + (STOP_TAP_MS / 1000) + " s. It ends the idle look and signs everyone out.", "warn"); drawEon(); }, STOP_TAP_MS);
+    EON_TIMER = setTimeout(() => { eonTapDone(); say(EON_WORDS.missed, "One tap is not End of night: tap it twice within " + (STOP_TAP_MS / 1000) + " s. It ends the idle look, signs everyone out and turns show control off.", "warn"); drawEon(); }, STOP_TAP_MS);
     EON_TICK = setInterval(drawEon, 250);
-    say(EON_WORDS.first, "Tap End of night again within " + (STOP_TAP_MS / 1000) + " s: the idle look ends, and everyone is signed out on every screen.", "warn");
+    say(EON_WORDS.first, "Tap End of night again within " + (STOP_TAP_MS / 1000) + " s: the idle look ends, everyone is signed out on every screen, and show control goes off.", "warn");
     drawEon();
     return;
   }

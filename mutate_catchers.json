@@ -4258,6 +4258,8 @@
 "cleaning: show control's state unreadable does not hold it off": "test_fireball_at_the_engine",
 "tests off: a refused start forgets the cleaning's group (the next press starts)": "test_hold_and_no_schedule_allow_tests_not_a_live_show",
 "tests off: a show start leaves the wave flamer cleaning running": "test_hold_and_no_schedule_allow_tests_not_a_live_show",
+"end of night: show control is left on": "test_end_of_night_route_anyone_two_steps",
+"end of night: says show control is off when it did not turn off": "test_end_of_night_route_anyone_two_steps",
 "start wait: a cleaning that ended by itself a moment ago is not waited for": "test_hold_and_no_schedule_allow_tests_not_a_live_show",
 "start wait: a group left waiting is let go while flamesafe still reports it armed": "test_hold_and_no_schedule_allow_tests_not_a_live_show",
 "transport: Follow, which stops a Programming play, is refused for the cleaning": "test_hold_and_no_schedule_allow_tests_not_a_live_show",

@@ -2234,7 +2234,7 @@ only signs everyone out.
 
 | While the idle look is held | What happens |
 | --- | --- |
-| End of night, tapped twice | the pixels go black; the night is closed for good (a restart or a schedule save never holds it again); everyone is signed out on every screen |
+| End of night, tapped twice | the pixels go black; the night is closed for good (a restart or a schedule save never holds it again); everyone is signed out on every screen; show control goes off (turn it on again before the next night's first show) |
 | One tap only | nothing is sent; after 3 s the message line says "End of night not sent: tap twice" |
 | Stop | a complete halt as always, and the held look ends: the pixels go black, the night is closed for good |
 | Show control off | everything a Stop does but the Hold, so the same: black, closed for good |
