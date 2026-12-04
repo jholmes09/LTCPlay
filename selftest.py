@@ -23913,14 +23913,26 @@ def test_the_gpl_path_never_loads_the_clock():
                         r"\bclock\b)", line):
                 top.append(f"{name}:{i}")
     check(not top, f"the clock is imported at module scope: {top}")
+    # This fresh interpreter has hung on the Windows CI runner (PR 339,
+    # 2026-11-30, and once before): 120 s with nothing to read afterwards.
+    # So it says on stderr how far it got, and at 100 s it prints every
+    # thread's stack and ends itself. Neither changes what it runs.
     script = r'''
-import json, os, sys, tempfile, time
+import faulthandler, sys
+faulthandler.dump_traceback_later(100, exit=True)
+def stage(name):
+    sys.stderr.write("stage: " + name + "\n")
+    sys.stderr.flush()
+stage("interpreter up")
+import json, os, tempfile, time
 sys.path.insert(0, sys.argv[1])
 import selftest as T
+stage("selftest imported")
 from ltcplay import settings as st_mod
 from ltcplay.session import Session
 import ltcplay.player as plmod
 import ltcplay.web, ltcplay.cli
+stage("program imported")
 work = tempfile.mkdtemp()
 st_mod.path = lambda: os.path.join(work, st_mod.FILENAME)
 st_mod.prefs_path = lambda: os.path.join(work, st_mod.PREFS_FILE)
@@ -23939,6 +23951,7 @@ doc.pop("idle", None)
 doc["gaps"] = "blackout"
 json.dump(doc, open(tlp, "w"))
 open(os.path.join(work, "A.fseq"), "wb").write(b"x")
+stage("show written")
 
 
 def fake_prepare(self, cue):
@@ -23950,27 +23963,60 @@ def fake_prepare(self, cue):
 plmod.Player._prepare = fake_prepare
 s = Session(tlp, no_output=True, networks=net, no_log=True, sd=T.FakeSD(),
             device="MOTU M4", channel=2)
-s.open(); s.start()
+stage("session built")
+s.open()
+stage("session open")
+s.start()
+stage("session started")
 end = time.time() + 5
 while time.time() < end and s.player.last_ltc_at is None:
     time.sleep(0.05)
+stage("wait for timecode over")
 snap = s.snapshot()
+stage("snapshot taken")
 s.stop()
+stage("session stopped")
 print(json.dumps({"loaded": "ltcplay.clock" in sys.modules,
                   "tl_clock": s.tl.clock is None,
                   "session_clock": s.clock is None,
                   "snap": "clock" in snap,
                   "ltc": s.player.last_ltc_at is not None,
                   "opened": len(s._sd.opened)}))
+sys.stdout.flush()
+stage("result printed")
 import shutil; shutil.rmtree(work, ignore_errors=True)
+stage("temp folder removed, interpreter exiting")
 '''
-    r = _sp.run([sys.executable, "-c", script, here], capture_output=True,
-                text=True, timeout=120)
+
+    def _text(b):
+        if isinstance(b, bytes):
+            return b.decode("utf-8", "replace")
+        return b or ""
+
     try:
-        res = json.loads(r.stdout.strip().splitlines()[-1])
+        r = _sp.run([sys.executable, "-c", script, here],
+                    capture_output=True, text=True, timeout=120)
+        out, err, rc = _text(r.stdout), _text(r.stderr), r.returncode
+    except _sp.TimeoutExpired as e:
+        # The child outlived even its own 100 s limit. A failed check with
+        # whatever it wrote, never a traceback that ends the whole run.
+        out, err, rc = _text(e.stdout), _text(e.stderr), None
+    if rc != 0:
+        stages = [ln[len("stage: "):] for ln in err.splitlines()
+                  if ln.startswith("stage: ")]
+        how = ("was still running after 120 s and was killed" if rc is None
+               else f"ended with exit code {rc}")
+        check(False,
+              f"the GPL path's fresh interpreter {how}. Last stage it "
+              f"reached: {stages[-1] if stages else 'none'}. stdout: "
+              f"{out[-400:]!r}. stderr, with every thread's stack if it "
+              f"hung:\n{err[-8000:]}")
+        return
+    try:
+        res = json.loads(out.strip().splitlines()[-1])
     except Exception:
-        check(False, f"the GPL path did not run: {r.stdout[-400:]} "
-                     f"{r.stderr[-800:]}")
+        check(False, f"the GPL path did not run: {out[-400:]} "
+                     f"{err[-800:]}")
         return
     check(res["ltc"], "the GPL path did not chase its timecode")
     check(res["opened"] >= 1, "the GPL path did not open its timecode input")
