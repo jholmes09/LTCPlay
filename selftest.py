@@ -91306,6 +91306,8 @@ def test_audit_upload_retries_resumes_and_waits_for_the_ack():
         log2.event(user="Andy", surface="deck", action="key-press",
                    target="Abort")
         t2[0] += 86400
+    log2.event(user="Andy", surface="deck", action="key-press",
+               target="today")        # seals the third day
     S.save_config(settings2, {"enabled": True, "token": tok,
                               "url": "https://audit.example.com/ltc"})
     up2 = S.Uploader(folder2, settings2, transport=to_receiver,
@@ -91331,6 +91333,159 @@ def test_audit_upload_retries_resumes_and_waits_for_the_ack():
     check(code == 409 and os.path.exists(os.path.join(
         store, name[:10], name)), "a different file under a stored name is "
           "kept beside it and refused; nothing is overwritten")
+
+
+def test_audit_upload_waits_for_the_seal_and_heals_a_day_that_grew():
+    section("audit upload (2026-12-04, Ignite): a day goes only once its "
+            "writer sealed it, or after 3 days when the writer never comes "
+            "back; a day that grew after it was sent goes once more naming "
+            "the copy it replaces, and the receiver takes it only as a "
+            "continuation of its own copy, keeping the shorter one; a day "
+            "the server refuses for good is marked, said once and never "
+            "blocks the later days; Send now tries it again")
+    import hashlib as _h
+    import importlib.util as _iu
+    import json as _j
+    from ltcplay import audit as A
+    from ltcplay import auditsend as S
+    here = os.path.dirname(os.path.abspath(__file__))
+    spec = _iu.spec_from_file_location(
+        "audit_receiver", os.path.join(here, "tools", "audit_receiver.py"))
+    R = _iu.module_from_spec(spec)
+    spec.loader.exec_module(R)
+    tok = "s3cret-token-xyz"
+    store = tempfile.mkdtemp()
+    base = time.mktime((2026, 11, 16, 20, 0, 0, 0, 0, -1))
+
+    def to_receiver(url, data, headers, timeout):
+        code, doc = R.receive(store, tok, headers, data)
+        return code, _j.dumps(doc)
+
+    def pc(stream, transport, notes=None):
+        settings = tempfile.mkdtemp()
+        folder = os.path.join(settings, "logs", "audit")
+        t = [base]
+        log = A.AuditLog(folder, stream, wall=lambda: t[0], threaded=False)
+        S.save_config(settings, {"enabled": True, "token": tok,
+                                 "url": "https://audit.example.com/ltc"})
+        up = S.Uploader(folder, settings, transport=transport,
+                        wall=lambda: t[0], clock=lambda: 0.0,
+                        note=(lambda **kw: notes.append(kw))
+                        if notes is not None else None)
+        return folder, t, log, up, S.load_config(settings)[0]
+
+    def press(log, what):
+        log.event(user="Andy", surface="deck", action="key-press",
+                  target=what)
+    # 1. The 16th and the 17th at 20:00, then nothing: at 03:30 on the
+    # 18th the 16th is sealed (the 17th's first line sealed it) and the
+    # 17th is not.
+    folder, t, log, up, cfg = pc("engine", to_receiver)
+    press(log, "one")
+    t[0] += 86400
+    press(log, "two")
+    t[0] += 7.5 * 3600
+    d16, d17, d18 = (f"2026-11-{d}.engine.jsonl" for d in (16, 17, 18))
+    check(up.run(force=True) == 1 and list(up.sent()) == [d16] and
+          up.status()["waiting_for_seal"] == [d17] and
+          up.status()["pending_days"] == [],
+          f"a day its writer has not sealed waits: {up.status()}")
+    # 2. What the builds before this did: the 17th went up unsealed.
+    check(up.send_one(d17, cfg) == ("sent", ""), "(the old upload)")
+    short = open(os.path.join(folder, d17), "rb").read()
+    old = _h.sha256(short).hexdigest()
+    # 3. The writer wakes on the 18th: it seals the 17th, and the 18th
+    # links to that seal. A press on the 19th seals the 18th.
+    t[0] += 12 * 3600
+    press(log, "three")
+    t[0] += 86400
+    press(log, "four")
+    check(up.changed_since_sent() == [d17] and
+          up.queue() == [(d17, old), (d18, "")],
+          f"the day that grew is sent again, naming the copy the server "
+          f"holds: {up.queue()}")
+    check(up.run(force=True) == 2 and up.changed_since_sent() == [] and
+          up.sent()[d17].get("replaced") == old and not up.failed(),
+          f"and the server takes it: {up.last_error} {up.failed()}")
+    beside = os.path.join(store, "2026-11-17", d17 + ".replaced-" + old[:16])
+    ok, out = R.verify_store(store)
+    check(ok and len(out) == 3 and open(beside, "rb").read() == short and
+          open(os.path.join(store, "2026-11-17", d17), "rb").read() ==
+          open(os.path.join(folder, d17), "rb").read() and
+          R._index(store)[d17].get("replaces") == old,
+          f"every day follows on, and the shorter copy is kept: {out}")
+    # 4. A longer file with a good chain that is NOT a continuation of
+    # the stored one, naming it all the same: refused, kept once.
+    f2, t2, log2, _up2, _c2 = pc("engine", to_receiver)
+    for what in ("a", "b", "c", "d"):
+        press(log2, what)
+    t2[0] += 86400
+    press(log2, "e")
+    other = open(os.path.join(f2, d16), "rb").read()
+    have = up.sent()[d16]["sha256"]
+    stored = os.path.join(store, "2026-11-16", d16)
+    hd = {"Authorization": "Bearer " + tok, "X-LTC-File": d16,
+          "X-LTC-SHA256": _h.sha256(other).hexdigest(),
+          "X-LTC-Replaces": have}
+    codes = [R.receive(store, tok, hd, other)[0] for _i in range(2)]
+    check(R.verify_bytes(other, "engine", "2026-11-16")[0] and
+          len(other) > os.path.getsize(stored) and codes == [409, 409] and
+          _h.sha256(open(stored, "rb").read()).hexdigest() == have and
+          len([n for n in os.listdir(os.path.dirname(stored))
+               if ".conflict-" in n]) == 1,
+          f"a file that does not continue the stored one replaces "
+          f"nothing: {codes}")
+    # 5. A writer that never comes back: its last day goes unsealed
+    # once it is 3 days old, not before.
+    f3, t3, log3, up3, _c3 = pc("deck", to_receiver)
+    press(log3, "last")
+    t3[0] += 2 * 86400
+    check(up3.run(force=True) == 0 and not up3.sent(),
+          "two days on, an unsealed day still waits")
+    t3[0] += 86400
+    check(S.UNSEALED_AFTER_DAYS == 3 and up3.run(force=True) == 1 and
+          list(up3.sent()) == ["2026-11-16.deck.jsonl"],
+          f"three days on it goes as it is: {up3.last_error}")
+    # 6. A day the server refuses for good never blocks the days after.
+    refuse = ["2026-11-17.supervisor.jsonl"]
+    got, notes = [], []
+
+    def picky(url, data, headers, timeout):
+        got.append(headers["X-LTC-File"])
+        if headers["X-LTC-File"] in refuse:
+            return 409, '{"ok": false, "error": "a different file"}'
+        return 200, _j.dumps({"ok": True, "sha256": headers["X-LTC-SHA256"]})
+    f4, t4, log4, up4, _c4 = pc("supervisor", picky, notes)
+    for _d in range(3):
+        press(log4, "x")
+        t4[0] += 86400
+    press(log4, "today")
+    check(up4.run(force=True) == 2 and sorted(up4.sent()) == [
+              "2026-11-16.supervisor.jsonl", "2026-11-18.supervisor.jsonl"]
+          and list(up4.failed()) == refuse and
+          up4.status()["failed"] == refuse and up4.pending() == [] and
+          [n["action"] for n in notes if n.get("result") == "error"] ==
+          ["audit-upload-failed"],
+          f"the refused day is marked and said once; the rest went: {got}")
+    n = len(got)
+    check(up4.run(force=True) == 0 and len(got) == n,
+          "the nightly run does not send it again as it is")
+    del refuse[:]
+    check(up4.run(force=True, retry_refused=True) == 1 and
+          not up4.failed() and len(up4.sent()) == 3,
+          "Send now does, and the mark is gone once the server takes it")
+    two = open(os.path.join(here, "ltcplay", "remote.py"),
+               encoding="utf-8").read()
+    check('target=up.run,\n                                 '
+          'kwargs={"force": True,\n                                         '
+          '"retry_refused": True}' in two,
+          "Send now asks the audit upload to try refused days again")
+    card = open(os.path.join(here, "ltcplay", "web", "upload_card.js"),
+                encoding="utf-8").read()
+    check('" Days NOT SENT, refused by the server: " + u.failed.join(", ")'
+          in card and "u.waiting_for_seal.join" in card,
+          "the SuperUser's card says which days wait and which were "
+          "refused")
 
 
 def test_journal_upload_sends_closed_nights_and_waits_for_the_ack():
@@ -142611,6 +142766,7 @@ if __name__ == "__main__":
         test_review_143_sign_out_holds_and_deck_fallbacks,
         test_audit_chain_verify_finds_every_kind_of_tamper,
         test_audit_upload_retries_resumes_and_waits_for_the_ack,
+        test_audit_upload_waits_for_the_seal_and_heals_a_day_that_grew,
         test_journal_upload_sends_closed_nights_and_waits_for_the_ack,
         test_journal_upload_failures_and_changes,
         test_audit_receiver_takes_the_night_journal,

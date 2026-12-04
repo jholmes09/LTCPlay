@@ -18,9 +18,17 @@ What it does with each upload (POST, any path):
     then moved into place, and acknowledged with {"ok": true, "sha256":
     ...}. LTC Player marks a day sent only on that answer.
   - the same file sent again is acknowledged again (nothing changes); a
-    DIFFERENT file under a name already stored is kept beside it as
-    <name>.conflict-<time> and refused with 409, so nothing is ever
+    DIFFERENT file under a name already stored is kept once beside it as
+    <name>.conflict-<checksum> and refused with 409, so nothing is ever
     overwritten.
+  - one exception (since 2026-12-04): a day that GREW on the PC after it
+    was sent (its writer sealed it late). LTC Player sends it again with
+    X-LTC-Replaces, the checksum stored here. It is taken only when that
+    checksum is the stored file's, the stored file is the exact beginning
+    of the new one, and the new one's chain verifies. Then the longer
+    file is stored and the shorter kept beside it as
+    <name>.replaced-<checksum>. Nothing already stored can be changed
+    this way, only added to.
 A file whose chain does not verify is still stored (it is evidence) and
 acknowledged, and the answer and <store>/index.jsonl say chain_ok false.
 
@@ -199,18 +207,34 @@ def _receive(store, token, headers, body, now=time.time):
     folder = os.path.join(store, day)
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, name)
+    replaced = ""
     if os.path.exists(path):
         with open(path, "rb") as fh:
-            have = hashlib.sha256(fh.read()).hexdigest()
+            stored = fh.read()
+        have = hashlib.sha256(stored).hexdigest()
         if have == sha:
             return 200, {"ok": True, "sha256": sha, "chain_ok": ok,
                          "again": True}
-        keep = f"{path}.conflict-{int(now())}"
-        with open(keep, "wb") as fh:
-            fh.write(body)
-        return 409, {"ok": False, "error": "a different file with this "
-                                           "name is already stored; this one "
-                                           "was kept beside it"}
+        wants = h("X-LTC-Replaces").strip().lower()
+        if wants and hmac.compare_digest(wants, have) and ok and \
+                len(body) > len(stored) and \
+                bytes(body[:len(stored)]) == stored:
+            # The day grew on the PC after it was sent (sealed late):
+            # every stored byte is still there, in place, and the longer
+            # chain verifies. The shorter copy stays beside it.
+            os.replace(path, f"{path}.replaced-{have[:16]}")
+            replaced = have
+        else:
+            # Kept once per checksum, however often it is sent again.
+            keep = f"{path}.conflict-{sha[:16]}"
+            if not os.path.exists(keep):
+                part = _part(keep)
+                with open(part, "wb") as fh:
+                    fh.write(body)
+                os.replace(part, keep)
+            return 409, {"ok": False, "error": "a different file with this "
+                                               "name is already stored; this "
+                                               "one was kept beside it"}
     tmp = _part(path)
     with open(tmp, "wb") as fh:
         fh.write(body)
@@ -222,6 +246,8 @@ def _receive(store, token, headers, body, now=time.time):
            "linked": linked, "problem": problem,
            "received": time.strftime("%Y-%m-%d %H:%M:%S",
                                      time.localtime(now()))}
+    if replaced:
+        rec["replaces"] = replaced
     _append_index(store, rec)
     return 200, {"ok": True, "sha256": sha, "chain_ok": ok,
                  "linked": linked, "problem": problem}
