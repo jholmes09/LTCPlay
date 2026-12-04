@@ -18,6 +18,17 @@ backoff after a failure, until every closed day is acknowledged. A night
 the PC was off is caught up the next time: every closed day not yet
 acknowledged is sent, oldest first.
 
+Closed means sealed (2026-12-04): a day file is sent once its last line is
+its "day-close". The writer seals yesterday only when it next writes, so
+at 03:30 a quiet writer's file is still open, and sending it then left the
+server one line short of the file the next day links to. A day whose
+writer never comes back is sent as it is after UNSEALED_AFTER_DAYS. A day
+that grew after it was sent (sealed late) is sent once more, naming the
+checksum the server holds (X-LTC-Replaces); the server takes it only as a
+continuation of its own copy. A day the server refuses for good (409 and
+the like) is marked refused, said once, and the days after it go on; Send
+now tries it again.
+
 Done means acknowledged: a file is marked sent only when the server
 answers 2xx with {"ok": true, "sha256": <the same checksum>}. The record
 of what was sent (sent.json in the audit folder) keeps each file's
@@ -51,6 +62,15 @@ DEFAULTS = {"enabled": False, "url": "", "token": "", "time": "03:30",
             "keep_days": 90, "timeout_s": 30.0}
 KEEP_MIN_DAYS = 90
 BACKOFF_S = (60.0, 300.0, 900.0, 3600.0)
+# A day file not sealed by its writer is held back this many days, then
+# sent as it is: its writer is not coming back soon (a deck unplugged for
+# the season), and an unsent day is worse than an unsealed one.
+UNSEALED_AFTER_DAYS = 3
+# Answers that sending the same bytes again will not change: the day is
+# marked refused for that checksum and the later days go on. These four
+# are the settings or the moment, and are tried again with the backoff.
+RETRY_4XX = (401, 403, 408, 429)
+SEAL_TAIL_BYTES = 65536
 TICK_S = 30.0
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 USER_AGENT = "LTC Player audit upload"
@@ -172,6 +192,7 @@ class Uploader:
         self._next_try = 0.0
         self._fails_in_a_row = 0
         self._last_run_day = None
+        self._hashes = {}           # path: ((size, mtime_ns), sha256)
         self.last_error = ""
         self.last_upload_at = None
         self.last_attempt_at = None
@@ -184,9 +205,21 @@ class Uploader:
     def sent(self):
         return audit._load_sent(self.audit_folder)
 
-    def _mark_sent(self, name, info):
-        doc = {"files": self.sent()}
-        doc["files"][name] = info
+    def failed(self):
+        """Days the server refused for good, as they are now:
+        {name: {"sha256", "why", "at"}}."""
+        f = _sent_doc(self.audit_folder).get("failed")
+        return f if isinstance(f, dict) else {}
+
+    def _write_doc(self, change):
+        doc = _sent_doc(self.audit_folder)
+        if not isinstance(doc.get("files"), dict):
+            doc["files"] = {}
+        if not isinstance(doc.get("failed"), dict):
+            doc["failed"] = {}
+        change(doc)
+        if not doc["failed"]:
+            del doc["failed"]
         os.makedirs(self.audit_folder, exist_ok=True)
         tmp = self._sent_path() + f".{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -194,6 +227,33 @@ class Uploader:
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, self._sent_path())
+
+    def _mark_sent(self, name, info):
+        def change(doc):
+            doc["files"][name] = info
+            doc["failed"].pop(name, None)
+        self._write_doc(change)
+
+    def _mark_failed(self, name, info):
+        def change(doc):
+            doc["failed"][name] = info
+        self._write_doc(change)
+
+    def _sha(self, path):
+        """A file's checksum, kept until the file changes ("" when it
+        cannot be read)."""
+        try:
+            st = os.stat(path)
+        except OSError:
+            return ""
+        key = (st.st_size, getattr(st, "st_mtime_ns", st.st_mtime))
+        had = self._hashes.get(path)
+        if had is not None and had[0] == key:
+            return had[1]
+        sha = _sha256(path)
+        if sha:
+            self._hashes[path] = (key, sha)
+        return sha
 
     def _note(self, action, result="accepted", reason="", target=""):
         if self._note_fn is None:
@@ -207,24 +267,66 @@ class Uploader:
     def _today(self):
         return audit.local_day(self._wall())
 
-    def pending(self):
-        """Closed day files (before today) not acknowledged, oldest first."""
+    def _hold_from(self):
+        """Days after this one wait for their seal."""
+        return (datetime.date.fromtimestamp(self._wall()) -
+                datetime.timedelta(days=UNSEALED_AFTER_DAYS)).isoformat()
+
+    def queue(self, retry_refused=False):
+        """[(name, the checksum the server holds or "")], oldest day
+        first: day files before today not acknowledged and sealed (or
+        older than UNSEALED_AFTER_DAYS), and files changed since the server
+        took them; never one refused for good as it is (those too with
+        retry_refused, Send now)."""
         today = self._today()
+        hold_from = self._hold_from()
         sent = self.sent()
+        failed = {} if retry_refused else self.failed()
         out = []
         for n in audit.audit_files(self.audit_folder):
             day, _stream = audit.parse_name(n)
+            path = os.path.join(self.audit_folder, n)
+            held = ""
             if day < today and n not in sent:
+                if day > hold_from and not _sealed(path):
+                    continue
+            elif day < today and isinstance(sent[n], dict) and \
+                    sent[n].get("sha256"):
+                held = sent[n]["sha256"]
+                if self._sha(path) in ("", held):
+                    continue
+            else:
+                continue
+            bad = failed.get(n)
+            if isinstance(bad, dict) and bad.get("sha256") == \
+                    self._sha(path):
+                continue
+            out.append((n, held))
+        return sorted(out, key=lambda x: audit.parse_name(x[0])[0])
+
+    def pending(self, retry_refused=False):
+        """The names in queue()."""
+        return [n for n, _held in self.queue(retry_refused)]
+
+    def waiting_for_seal(self):
+        """Day files held back because their writer has not sealed them."""
+        today, hold_from, sent = self._today(), self._hold_from(), self.sent()
+        out = []
+        for n in audit.audit_files(self.audit_folder):
+            day, _stream = audit.parse_name(n)
+            if hold_from < day < today and n not in sent and not _sealed(
+                    os.path.join(self.audit_folder, n)):
                 out.append(n)
         return sorted(out, key=lambda n: audit.parse_name(n)[0])
 
     def changed_since_sent(self):
-        """Files whose bytes are not what the server acknowledged."""
+        """Files whose bytes are not what the server acknowledged (each is
+        sent again, once)."""
         out = []
         for n, rec in self.sent().items():
             p = os.path.join(self.audit_folder, n)
             if os.path.exists(p) and isinstance(rec, dict) and \
-                    rec.get("sha256") and _sha256(p) != rec["sha256"]:
+                    rec.get("sha256") and self._sha(p) != rec["sha256"]:
                 out.append(n)
         return out
 
@@ -243,12 +345,15 @@ class Uploader:
         return self._last_run_day != now.strftime("%Y-%m-%d")
 
     # -- sending ---------------------------------------------------------------
-    def send_one(self, name, cfg):
-        """(ok, why). Reads one audit day file and posts it whole."""
+    def send_one(self, name, cfg, replaces=""):
+        """(result, why): result "sent", "retry" (tried again with the
+        backoff) or "failed" (refused for good as it is). Reads one audit
+        day file and posts it whole; `replaces` is the checksum of the
+        copy the server holds, for a day that grew since it was sent."""
         path = os.path.join(self.audit_folder, name)
         parsed = audit.parse_name(name)
         if parsed is None or os.path.dirname(name):
-            return False, "not an audit file"
+            return "failed", "not an audit file"
         with open(path, "rb") as fh:
             data = fh.read()
         sha = hashlib.sha256(data).hexdigest()
@@ -263,6 +368,9 @@ class Uploader:
                    "X-LTC-Chain-Start": v["start_link"],
                    "X-LTC-Chain-End": v["end"],
                    "X-LTC-Chain-OK": "yes" if v["ok"] else "no"}
+        if replaces:
+            # The copy the server holds, of a day that grew since.
+            headers["X-LTC-Replaces"] = replaces
         if cfg.get("token"):
             headers["Authorization"] = "Bearer " + cfg["token"]
         try:
@@ -271,24 +379,36 @@ class Uploader:
         except Exception as e:               # noqa: BLE001
             status, text = 0, f"{type(e).__name__}: {e}"
         if not 200 <= status < 300:
-            why = f"HTTP {status}: {text[:160]}" if status else text[:200]
-            return False, re.sub(r"(?i)bearer\s+\S+", "Bearer [hidden]", why)
+            # Whatever the server echoed, the token is never said.
+            why = re.sub(r"(?i)bearer\s+\S+", "Bearer [hidden]",
+                         f"HTTP {status}: {text[:160]}" if status
+                         else text[:200])
+            if 400 <= status < 500 and status not in RETRY_4XX:
+                return "failed", why
+            return "retry", why
         try:
             ack = json.loads(text)
         except ValueError:
             ack = None
         if not isinstance(ack, dict) or ack.get("ok") is not True or \
                 ack.get("sha256") != sha:
-            return False, ("the server answered but did not acknowledge this "
-                           "file's checksum")
-        self._mark_sent(name, {"sha256": sha, "end": v["end"],
-                               "count": v["count"], "chain_ok": v["ok"],
-                               "sent_at": audit._iso_local(self._wall())})
-        return True, ""
+            return "retry", ("the server answered but did not acknowledge "
+                             "this file's checksum")
+        info = {"sha256": sha, "end": v["end"],
+                "count": v["count"], "chain_ok": v["ok"],
+                "sent_at": audit._iso_local(self._wall())}
+        if replaces:
+            info["replaced"] = replaces
+        self._mark_sent(name, info)
+        return "sent", ""
 
-    def run(self, force=False):
-        """Send every pending day, oldest first, stopping at the first
-        failure. Returns how many went. Never raises."""
+    def run(self, force=False, retry_refused=False):
+        """Send every pending day, oldest first. A day the server refuses
+        for good is marked so, said once, and the later days go on; any
+        other failure stops the run and waits out the backoff. Returns how
+        many went. Never raises. retry_refused (Send now, never the nightly
+        run) tries the refused days once more: the server may have
+        changed."""
         if not self._busy.acquire(blocking=False):
             return 0
         try:
@@ -300,12 +420,23 @@ class Uploader:
                 return 0
             self.last_attempt_at = self._wall()
             went = 0
-            for name in self.pending():
-                ok, why = self.send_one(name, cfg)
-                if ok:
+            for name, held in self.queue(retry_refused):
+                how, why = self.send_one(name, cfg, held)
+                if how == "sent":
                     went += 1
                     self.last_upload_at = self._wall()
                     self._note("audit-upload", target=name)
+                    continue
+                if how == "failed":
+                    sha = self._sha(os.path.join(self.audit_folder, name))
+                    was = self.failed().get(name)
+                    self._mark_failed(name, {
+                        "sha256": sha, "why": why,
+                        "at": audit._iso_local(self._wall())})
+                    if not (isinstance(was, dict) and (
+                            was.get("sha256"), was.get("why")) == (sha, why)):
+                        self._note("audit-upload-failed", "error", why,
+                                   target=name)
                     continue
                 self._fails_in_a_row += 1
                 back = BACKOFF_S[min(self._fails_in_a_row,
@@ -371,7 +502,12 @@ class Uploader:
                   if isinstance(r, dict) and r.get("sent_at")]
         last = (audit._iso_local(self.last_upload_at)
                 if self.last_upload_at else (max(stamps) if stamps else None))
+        failed = self.failed()
         return {"enabled": cfg["enabled"], "host": host,
+                "waiting_for_seal": self.waiting_for_seal(),
+                "failed": sorted(failed),
+                "failed_why": {n: str(r.get("why", "")) for n, r in
+                               failed.items() if isinstance(r, dict)},
                 "token_set": bool(cfg["token"]), "time": cfg["time"],
                 "keep_days": cfg["keep_days"], "config_error": err,
                 "pending": len(pend),
@@ -393,6 +529,37 @@ def _sha256(path):
     except OSError:
         return ""
     return h.hexdigest()
+
+
+def _sent_doc(folder):
+    """The whole record of what was sent (sent.json), {} when there is
+    none or it cannot be read."""
+    try:
+        with open(os.path.join(folder, SENT_FILE), encoding="utf-8") as fh:
+            doc = json.load(fh)
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _sealed(path):
+    """True when a day file's last line is its "day-close": its writer has
+    moved on to a later day, and the file will not grow."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - SEAL_TAIL_BYTES))
+            tail = fh.read()
+    except OSError:
+        return False
+    lines = [x for x in tail.splitlines() if x.strip()]
+    if not lines:
+        return False
+    try:
+        rec = json.loads(lines[-1].decode("utf-8"))
+    except ValueError:
+        return False
+    return isinstance(rec, dict) and rec.get("action") == "day-close"
 
 
 # ------------------------------------------------------- the night journal --

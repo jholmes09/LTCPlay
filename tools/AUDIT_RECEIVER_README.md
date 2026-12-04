@@ -16,8 +16,16 @@ newer (nothing to install).
 - Answers "got it" only after the file is safely on disk. LTC Player marks
   a day as sent only on that answer, and otherwise tries again later.
 - Never overwrites: the same file sent twice is simply acknowledged again;
-  a different file under a name it already has is kept beside it, named
-  `.conflict-<time>`, and refused.
+  a different file under a name it already has is kept beside it once,
+  named `.conflict-<checksum>`, and refused.
+- One exception, since 2026-12-04: a day that grew on the PC after it was
+  sent. LTC Player closes a day with one last line the next time that
+  part of it writes, which can be after the nightly upload. It then sends
+  the day again, naming the copy stored here. The receiver takes it only
+  when the stored copy is the exact beginning of the new one and the new
+  one's chain of fingerprints checks out. The longer file is kept, and
+  the shorter one stays beside it as `.replaced-<checksum>`. Nothing
+  already stored can be changed this way, only added to.
 
 ## The night journal
 

@@ -15919,9 +15919,22 @@ def build():
   '        if not isinstance(ack, dict) or ack.get("ok") is not True or \\\n                ack.get("sha256") != sha:',
   '        if False:'),
 
- ("auditsend: today's open file is sent too", 'ltcplay/auditsend.py',
-  '            if day < today and n not in sent:',
-  '            if n not in sent:'),
+ # 2026-12-04 (Ignite): the 03:30 upload sent days their writer had not
+ # sealed yet, so the server's copy ended one line short of the file the
+ # next day links to. "today's open file is sent too" went with it: the
+ # seal rule holds today's file back as well, so that line alone no
+ # longer changes what is sent.
+ ("auditsend: a day its writer has not sealed is sent", 'ltcplay/auditsend.py',
+  '                if day > hold_from and not _sealed(path):\n                    continue',
+  '                if False:\n                    continue'),
+
+ ("auditsend: a day the server refuses blocks the days after it", 'ltcplay/auditsend.py',
+  '            if 400 <= status < 500 and status not in RETRY_4XX:\n                return "failed", why',
+  '            if False:\n                return "failed", why'),
+
+ ('audit receiver: a longer day replaces a stored one it does not continue', 'tools/audit_receiver.py',
+  '                bytes(body[:len(stored)]) == stored:',
+  '                True:'),
 
  ('auditsend: the upload runs while it is off', 'ltcplay/auditsend.py',
   '            if not cfg["enabled"] or (not force and not self.due(cfg)):',

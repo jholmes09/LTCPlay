@@ -47,7 +47,9 @@ window.ltcUploadCard = function(UV){
   $("au-up").textContent = (u.enabled ? ("On, to " + (u.host || "?") + " at " + u.time + ".") : "Off.") +
     " Last upload: " + (u.last_upload_at || "never") + ". Days waiting: " + ((u.pending_days || []).join(", ") || "none") + "." +
     (u.last_error ? " Last error: " + u.last_error : "") + (u.config_error ? " Settings problem: " + u.config_error : "") +
-    ((u.changed_since_sent || []).length ? " CHANGED SINCE SENT: " + u.changed_since_sent.join(", ") : "") +
+    ((u.waiting_for_seal || []).length ? " Not closed yet, sent once closed or after 3 days: " + u.waiting_for_seal.join(", ") + "." : "") +
+    ((u.changed_since_sent || []).length ? " CHANGED SINCE SENT, sending again: " + u.changed_since_sent.join(", ") : "") +
+    ((u.failed || []).length ? " Days NOT SENT, refused by the server: " + u.failed.join(", ") + ". Send now tries them again." : "") +
     (j ? " Night journal: nights waiting: " + ((j.pending_nights || []).join(", ") || "none") + "." +
       (j.last_error ? " Last error: " + j.last_error : "") +
       ((j.changed_since_sent || []).length ? " CHANGED SINCE SENT, sending again: " + j.changed_since_sent.join(", ") : "") +

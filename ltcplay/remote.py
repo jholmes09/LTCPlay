@@ -3733,7 +3733,11 @@ class Remote:
                 if up is None:
                     raise ValueError("The audit upload is not running in "
                                      "this engine.")
-                threading.Thread(target=up.run, kwargs={"force": True},
+                # Send now also tries the days the server refused for
+                # good: it may have been updated since.
+                threading.Thread(target=up.run,
+                                 kwargs={"force": True,
+                                         "retry_refused": True},
                                  daemon=True,
                                  name="ltcplay-audit-upload-now").start()
                 jup = getattr(self, "journal_uploader", None)
