@@ -5613,7 +5613,8 @@ class Remote:
         end_of_night), and everyone is signed out everywhere
         (users.Users.end_all), the person who pressed it too; each
         one's timed purge, pump, hazer test and hold to arm is cut here,
-        as a sign out cuts it. Journaled with who. (code, body)."""
+        as a sign out cuts it. Then show control goes off
+        (_end_of_night_run_off). Journaled with who. (code, body)."""
         def refuse(code, why):
             self._journal(who, screen, "end of night", "refused",
                           f"{who or 'Someone'}'s End of night on the "
@@ -5656,8 +5657,10 @@ class Remote:
             # Users on, and the look turned out not to be held after all:
             # everyone is still signed out below.
         if not users_on:
+            off, off_ok = self._end_of_night_run_off(who, screen)
             return 200, {"ok": True, "state": state, "signed_out": 0,
-                         "text": text or "End of night."}
+                         "show_control_off": off_ok,
+                         "text": f"{text or 'End of night.'} {off}".strip()}
         why = (f"End of night, pressed by {who or 'someone'} on the "
                f"{screen}")
         try:
@@ -5684,12 +5687,33 @@ class Remote:
                 cut()
             except Exception:                    # noqa: BLE001
                 pass
-        said = "Everyone is signed out."
-        self._journal(who, screen, "end of night", "done",
+        # ... and show control goes off (Jeff, 2026-12-04): the night is
+        # over, so nothing is left able to reach the rig.
+        off, off_ok = self._end_of_night_run_off(who, screen)
+        said = f"Everyone is signed out. {off}"
+        self._journal(who, screen, "end of night",
+                      "done" if off_ok else "fault",
                       f"{who or 'Someone'} pressed End of night on the "
-                      f"{screen}. {said}")
+                      f"{screen}. {said}", fault=not off_ok)
         return 200, {"ok": True, "state": state, "signed_out": len(gone),
+                     "show_control_off": off_ok,
                      "text": f"{text} {said}".strip()}
+
+    def _end_of_night_run_off(self, who, screen):
+        """End of night's last step: Show control off (run_off: every Stop
+        step, then playback stops, and no Hold is put on). (sentence, ok).
+        Never raises: End of night has already ended the look and signed
+        everyone out, and says plainly when this step did not go."""
+        try:
+            code, out = self.run_off(who, screen)
+        except Exception as e:                   # noqa: BLE001
+            return (f"Show control did NOT turn off ({type(e).__name__}). "
+                    f"Turn it off on the show PC."), False
+        if code == 200 and out.get("run_on") is False:
+            return "Show control is off.", True
+        return ("Show control did NOT turn off cleanly"
+                + (f" ({out.get('error')})" if out.get("error") else "")
+                + ". Check it on the show PC."), False
 
     # -- Start at a cue (play_from.py part 2) -----------------------------
     def start_at_cue(self, body):

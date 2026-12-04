@@ -50421,6 +50421,23 @@ def test_end_of_night_route_anyone_two_steps():
     Mach = type(R.svc.machine)
     wait_real = Mach.waiting
     Mach.waiting = lambda self: False     # the night's last show is over
+    # End of night's last step is Show control off (Jeff, 2026-12-04):
+    # only when the press is taken, after everyone is signed out.
+    offs = []
+    off_real = R.remote.run_off
+    off_answer = [None]
+
+    def off_spy(who, screen):
+        offs.append((who, screen, [n for n in ("Jeff", "Vic")
+                                   if any(x["name"] == n for x in
+                                          getattr(R.remote.users, "_sessions",
+                                                  {}).values())]))
+        if off_answer[0] is not None:
+            if isinstance(off_answer[0], Exception):
+                raise off_answer[0]
+            return off_answer[0]
+        return off_real(who, screen)
+    R.remote.run_off = off_spy
     try:
         st, _h, out = R.ask("POST", "/api/remote/end-of-night",
                             {"confirmed": True})
@@ -50490,6 +50507,8 @@ def test_end_of_night_route_anyone_two_steps():
               sv["schedule"]["end_of_night"] is False,
               f"a show still to come: refused, nobody signed out, not "
               f"offered: {st} {out}")
+        check(offs == [],
+              f"no refused End of night touches show control: {offs}")
         # A hold to arm under way is let go by it, as by a sign out.
         with R.remote._arm_lock:
             R.remote._holds[0] = {"device": "iPad at 10.20.0.44"}
@@ -50507,6 +50526,11 @@ def test_end_of_night_route_anyone_two_steps():
         rows = [x for x in R.svc.journal if x.get("action") == "END_NIGHT"]
         check(rows and rows[-1].get("who") == "Vic",
               f"journaled with who: {rows[-1:]}")
+        check(len(offs) == 1 and offs[0][0] == "Vic" and offs[0][2] == []
+              and out.get("show_control_off") is True and
+              str(out.get("text")).endswith("Show control is off."),
+              f"then show control goes off, once, after everyone is "
+              f"signed out, and it is said: {offs} {out}")
         _no_dashes(RM.END_OF_NIGHT_SIGN_IN + RM.END_OF_NIGHT_LIVE +
                    RM.END_OF_NIGHT_TO_COME +
                    RM.END_OF_NIGHT_CONFIRM + str(out.get("text")),
@@ -50522,6 +50546,30 @@ def test_end_of_night_route_anyone_two_steps():
               us.session(vtok) is None and us.session(jtok) is None,
               f"no idle look held: End of night still signs everyone "
               f"out: {st} {out}")
+        check(len(offs) == 2 and out.get("show_control_off") is True,
+              f"and turns show control off: {offs} {out}")
+        # Show control off that does not go is SAID, never passed over:
+        # the sign out stands, the answer and the journal say it did not.
+        for bad in ((500, {"run_on": True, "failed": ["playback stop"],
+                           "error": "Show control off did not complete: "
+                                    "playback stop did NOT work."}),
+                    (200, {"run_on": True}),
+                    RuntimeError("selftest")):
+            _o, _w, jtok, _n = us.sign_in("Jeff", "Jeff-pw-1234", True,
+                                          "rack")
+            off_answer[0] = bad
+            jn = len(R.jlines) if hasattr(R, "jlines") else None
+            st, _h, out = R.ask("POST", "/api/remote/end-of-night",
+                                {"confirmed": True}, client=loop,
+                                headers={"Cookie": f"{U.COOKIE}={jtok}"})
+            off_answer[0] = None
+            check(st == 200 and us.session(jtok) is None and
+                  out.get("show_control_off") is False and
+                  "did NOT turn off" in str(out.get("text")) and
+                  "Show control is off." not in str(out.get("text")),
+                  f"show control off did not go ({bad!r}): everyone is "
+                  f"still signed out, and it says it did not: {st} {out}")
+            _no_dashes(str(out.get("text")), "End of night, not off")
         # Signed out over Tailscale: remote._actor says "unsigned, <the
         # device>"; the journal says signed out, and keeps the device.
         R.svc.machine = replace(R.svc.machine, state=S.OFF,
@@ -50539,6 +50587,7 @@ def test_end_of_night_route_anyone_two_steps():
               f"the device: {rows[-1:]}")
     finally:
         Mach.waiting = wait_real
+        R.remote.run_off = off_real
         R.remote.users = None
         R.close()
         shutil.rmtree(udir, ignore_errors=True)

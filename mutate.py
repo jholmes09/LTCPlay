@@ -21129,6 +21129,16 @@ def build():
   "            if busy:\n                why = (\"The wave flamer cleaning is running or has just \"",
   "            if False:\n                why = (\"The wave flamer cleaning is running or has just \""),
 
+ ("end of night: show control is left on",
+  "ltcplay/remote.py",
+  "        off, off_ok = self._end_of_night_run_off(who, screen)\n        said = f\"Everyone is signed out. {off}\"",
+  "        off, off_ok = \"Show control is off.\", True\n        said = f\"Everyone is signed out. {off}\""),
+
+ ("end of night: says show control is off when it did not turn off",
+  "ltcplay/remote.py",
+  "        if code == 200 and out.get(\"run_on\") is False:\n            return \"Show control is off.\", True",
+  "        if True:\n            return \"Show control is off.\", True"),
+
  ("tests off: a show start does not wait for the cleaning's group to disarm",
   "ltcplay/remote.py",
   "        groups = set(groups) | extra\n",
