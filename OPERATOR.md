@@ -2480,6 +2480,24 @@ choices:
   never gets past a Stop under way, the hold to arm or the flame link's
   rules. The scheduler never continues by itself.
 
+## Is BEYOND following timecode
+
+BEYOND's TC-IN button decides whether its timeline follows the timecode
+LTC Player sends. With it off, every laser command still goes out and
+BEYOND plays no show cue. BEYOND says nothing back by itself, so it is
+made to: a background PangoScript in BEYOND sends one OSC message when
+its timeline passes 2 seconds.
+
+- In ltcplay_fire_ice.json set `beyond_follow_port` (a spare UDP port on
+  this PC, for example 8101; never 8000, which is MadMapper's), then
+  Reload engine. Without the setting nothing is checked.
+- In BEYOND turn OSC output on, to 127.0.0.1 and that port, and run the
+  script that sends `/ltcplay/timeline`.
+- At every show, 8 seconds after its timecode starts: the message came,
+  and the journal says "BEYOND is following timecode"; or it did not, and
+  a Lasers alert says "BEYOND is not following timecode. Turn TC-IN on in
+  BEYOND." The alert clears at the next show that follows.
+
 ## Start at a cue (play-from cues, Show mode)
 
 Start at a cue starts the show part way, at one of the cues saved in
