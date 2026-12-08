@@ -2492,19 +2492,21 @@ choices:
 
 BEYOND's TC-IN button decides whether its timeline follows the timecode
 LTC Player sends. With it off, every laser command still goes out and
-BEYOND plays no show cue. BEYOND says nothing back by itself, so it is
-made to: a background PangoScript in BEYOND sends one OSC message when
-its timeline passes 2 seconds.
+BEYOND plays no show cue.
 
-- In ltcplay_fire_ice.json set `beyond_follow_port` (a spare UDP port on
-  this PC, for example 8101; never 8000, which is MadMapper's), then
-  Reload engine. Without the setting nothing is checked.
-- In BEYOND turn OSC output on, to 127.0.0.1 and that port, and run the
-  script that sends `/ltcplay/timeline`.
-- At every show, 8 seconds after its timecode starts: the message came,
+- In ltcplay_fire_ice.json set `beyond_follow_port` to 8101, then Reload
+  engine. Without the setting nothing below happens.
+- In BEYOND: Settings, OSC, Output on, 127.0.0.1, port 8101 (never 8000,
+  which is MadMapper's). Run menu, "Enable PangoScript execution" on.
+- In the show's timeline: a track with no projection zone, with one empty
+  event named "LTC heartbeat" at 00:00:00.100, 1 second long, whose On
+  Event Enter script is `OscOut "/ltcplay/heartbeat", 1`.
+- LTC Player turns TC-IN on before every rig check and every show.
+- At every show, 3 seconds after its timecode starts: the heartbeat came,
   and the journal says "BEYOND is following timecode"; or it did not, and
   a Lasers alert says "BEYOND is not following timecode. Turn TC-IN on in
   BEYOND." The alert clears at the next show that follows.
+- Close BEYOND with File, Exit, so its settings save.
 
 ## Start at a cue (play-from cues, Show mode)
 

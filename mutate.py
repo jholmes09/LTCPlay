@@ -16833,6 +16833,10 @@ def build():
   '            a = self.alerts.raise_("flames", text)\n'
   '            self._self_disarm = (getattr(a, "id", None), tuple(down))',
   '            self._self_disarm = (None, tuple(down))'),
+ ("beyond follow: the TC-IN command is sent with 0, which turns it off",
+  'ltcplay/beyondfollow.py',
+  'ENABLE_VALUE = 1.0',
+  'ENABLE_VALUE = 0.0'),
  ('lasers: attaching the arm never tells it about the conductor',
   'ltcplay/fire_ice.py',
   '            arm.on_permitted = self.conductor.lasers_armed\n'

@@ -2390,8 +2390,13 @@ def _attach_beyond_follow(httpd, fire_ice, wiring, journal):
     run.follow_alert = raise_
     run.follow_clear = clear
     run.beyond_running = running
-    journal(f"BEYOND's timeline is checked at every show: its mark is "
-            f"listened for on port {port}.", action="lasers",
+    bey = getattr(fire_ice, "beyond", None)
+    if bey is not None:
+        run.beyond_tc_on = BF.Enabler(bey.host, bey.port).send
+    journal(f"BEYOND's timeline is checked at every show: its heartbeat is "
+            f"listened for on port {port}"
+            + (", and TC-IN is turned on before every rig check and show."
+               if bey is not None else "."), action="lasers",
             outcome="follow_on")
     _close_before = httpd.server_close
 
