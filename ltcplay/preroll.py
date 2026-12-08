@@ -27,6 +27,9 @@ When it runs
     person with the run permission holds the button; the show starts now
     with every failed output left off for that one show
     (schedule_service.Service.continue_anyway). Never by itself.
+    The checks that failed are run again first (recheck, 2026-12-07: a
+    failure 32 s old, already untrue, left the flames off for a whole
+    show), so only what fails NOW is left off.
   - Programming: skipped. The Programming screen's Play from never runs
     it either (it is not a Start now).
   - Pre-check (the rack screen, an admin, between shows): the same checks,
@@ -461,6 +464,7 @@ class PreRoll:
                 self.continued = None
                 self.cleared = None
             r["by"] = str(by or "")
+            r["show"] = show
         # One run at a time: a Start now during a scheduled pre-roll waits
         # for it (its budget at most).
         if not self._one.acquire(timeout=budget_s(self.window_s) + 2.0 +
@@ -874,6 +878,56 @@ class PreRoll:
                 # A failure from long ago says nothing about the rig now.
                 return None
             return r
+
+    def recheck(self, r, by=""):
+        """Continue anyway, before anything is left off: the checks of
+        failed run `r` that failed are run again now (RETRY_S at most),
+        and `r` then carries what they say NOW, so only what still fails
+        is left off. A check that cannot be run again (another check under
+        way, cancelled) keeps its failure. Journaled. Returns the names
+        that pass now. Never raises."""
+        try:
+            with self._lock:
+                bad = [i["name"] for i in r["items"] if not i["ok"]]
+            if not bad:
+                return []
+            if not self._one.acquire(timeout=RETRY_S + 1.0):
+                return []
+            gen = self._cancel
+            try:
+                again = self._run_checks(
+                    lambda: self._cancel != gen, r.get("show"), only=bad,
+                    deadline=self._clock() + RETRY_S)
+            finally:
+                self._one.release()
+            if self._cancel != gen:
+                return []
+            got = {j["name"]: j for j in again}
+            fixed = [n for n in bad if got.get(n, {}).get("ok")]
+            still = [n for n in bad if n not in fixed]
+            with self._lock:
+                r["items"] = [dict(got[i["name"]]) if i["name"] in got
+                              else i for i in r["items"]]
+                r["text"] = summary(r["items"])
+                r["failed"] = frozenset(
+                    i["name"] for i in r["items"]
+                    if i["required"] and not i["ok"])
+            label = r.get("label") or "the show"
+            self._note(
+                f"Continue anyway{' by ' + str(by) if by else ''}: the "
+                f"{len(bad)} check(s) that failed before {label} were run "
+                f"again first. "
+                + (f"Passing now: {', '.join(fixed)}. " if fixed else "")
+                + (f"Still failing: {', '.join(still)}."
+                   if still else "Nothing fails any more."),
+                fault=bool(still), outcome="rechecked")
+            return fixed
+        except Exception as e:                   # noqa: BLE001
+            self._note(f"Continue anyway: the failed checks could not be "
+                       f"run again ({type(e).__name__}: {e}); what failed "
+                       f"before stays failed.", fault=True,
+                       outcome="recheck failed")
+            return []
 
     def consume(self, r):
         """Continue anyway used this failed check: never again."""

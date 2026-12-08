@@ -21849,6 +21849,10 @@ def build():
   '        if not bad:\n'
   '            return items\n'
   '            self._note(f"LTC Player itself froze for {froze:.1f} s during "'),
+ ('pre-roll: Continue anyway takes a check that still fails as passing',
+  'ltcplay/preroll.py',
+  '                r["items"] = [dict(got[i["name"]]) if i["name"] in got\n',
+  '                r["items"] = [dict(got[i["name"]], ok=True) if i["name"] in got\n'),
  ('pre-roll: a failed check raises no alert', 'ltcplay/preroll.py',
   '        if alerts and not manual:\n            self.raise_alert(r["alert"])',
   '        if False:\n            self.raise_alert(r["alert"])'),

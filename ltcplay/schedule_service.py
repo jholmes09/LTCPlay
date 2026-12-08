@@ -3810,7 +3810,9 @@ class Service:
         signed-in person with the run permission held the button (the
         remote checks both). Starts the show NOW (late, and said so), with
         every output whose check failed left off for this show only
-        (preroll.outputs_off, fire_ice.ShowRunner._outputs_off): it never
+        (preroll.outputs_off, fire_ice.ShowRunner._outputs_off; the failed
+        checks are run again first, preroll.PreRoll.recheck, so only what
+        fails now is left off): it never
         arms, enables or lights anything. Never past an Abort, a Stop
         under way or a live show; Resume first when the schedule is held.
         Nothing is played on the PA (Jeff, 2026-10-30). Journaled with
@@ -3858,9 +3860,16 @@ class Service:
                 return {"ok": False, "text": text}
             start_at = fresh
         from .preroll import outputs_off
+        # What failed is checked again first (2026-12-07): only what
+        # still fails is left off, and the journal says which.
+        was = [i for i in r["items"] if i["required"] and not i["ok"]]
+        failed = "; ".join(f"{i['name']}: {i['text']}" for i in was)
+        fixed = pr.recheck(r, who_)
         off = outputs_off(r["items"])
         bad = [i for i in r["items"] if i["required"] and not i["ok"]]
-        failed = "; ".join(f"{i['name']}: {i['text']}" for i in bad)
+        if fixed:
+            failed += (f"; checked again just now, "
+                       f"{', '.join(fixed)} passing")
         left = (", ".join(sorted(off)) + " left off for this show"
                 if off else "nothing left off")
         if any(i["name"] == "MadMapper output" for i in bad):

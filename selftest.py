@@ -111364,6 +111364,102 @@ def test_preroll_continue_anyway_starts_now_with_failed_outputs_off():
     print("  ok")
 
 
+def test_preroll_continue_anyway_checks_again_before_leaving_anything_off():
+    section("pre-roll, Continue anyway (2026-12-07): the checks that "
+            "failed are run again at the press, so only what fails NOW is "
+            "left off; a failure that is already untrue leaves nothing "
+            "off, and the journal says which checks pass now")
+    bad = {"Flame link": (False, "the Stream Deck program is not live "
+                                 "(not heard)"),
+           "Lasers": (False, "BEYOND is not running")}
+    n = _pr_night(dict(bad), names=("Audio", "Flame link", "Lasers"))
+    if n is None:
+        return
+    S, svc, c = n.S, n.svc, n.c
+    svc.tick()
+    _settle(svc, c)
+    n.now[0] = _den(S, 17, 59, 50)
+    svc.tick()
+    check(wait_for(lambda: n.pr.verdict(_pr_key(n)) == "failed", 3),
+          "failed")
+    n.now[0] = _den(S, 18, 0)
+    svc.tick()
+    _settle(svc, c)
+    check(svc.machine.state == S.HOLD and
+          n.pr.view()["show_check"]["off"] == ["flames", "lasers"],
+          f"held; as it stands the flames and lasers would be left off: "
+          f"{n.pr.view().get('show_check')}")
+    # The flame link's failure is no longer true; BEYOND is still down.
+    del n.results["Flame link"]
+    del n.ran[:], n.calls[:]
+    n.now[0] = _den(S, 18, 0, 32)
+    r = svc.continue_anyway("Andy", "Rack screen")
+    _settle(svc, c)
+    check(r["ok"] is True and svc.machine.state == S.SHOW and
+          sorted(n.ran) == ["Flame link", "Lasers"],
+          f"the two failed checks, and only those, were run again, then "
+          f"the show started: {r} {n.ran}")
+    check(c.outputs_off == {"lasers"} and
+          "Left off for this show: lasers." in r["text"],
+          f"only what still fails is left off: {c.outputs_off} {r['text']}")
+    rows = [x["text"] for x in svc.journal
+            if x.get("action") == "continue anyway"]
+    check(rows and "the Stream Deck program is not live (not heard)" in
+          rows[-1] and "checked again just now, Flame link passing" in
+          rows[-1] and "with lasers left off for this show" in rows[-1],
+          f"journaled: what failed, what passes now, what is left off: "
+          f"{rows[-1:]}")
+    n.sess.clock._last_frame = 30
+    n.w.runner.poll()
+    _settle(svc, c)
+    log = _fi_log(n.calls)
+    check(("flames", "release") in log and ("lasers", "lit") not in log,
+          f"the flame cues run in this show; the lasers stay off: {log}")
+    check(n.pr.view()["continued"]["off"] == ["lasers"],
+          f"the screens say what this show runs without: "
+          f"{n.pr.view().get('continued')}")
+    # Everything passes on the second look: nothing is left off at all.
+    n = _pr_night(dict(bad), names=("Audio", "Flame link", "Lasers"))
+    S, svc, c = n.S, n.svc, n.c
+    svc.tick()
+    _settle(svc, c)
+    n.now[0] = _den(S, 17, 59, 50)
+    svc.tick()
+    wait_for(lambda: n.pr.verdict(_pr_key(n)) == "failed", 3)
+    n.now[0] = _den(S, 18, 0)
+    svc.tick()
+    _settle(svc, c)
+    n.results.clear()
+    n.now[0] = _den(S, 18, 0, 32)
+    r = svc.continue_anyway("Andy", "Rack screen")
+    _settle(svc, c)
+    check(r["ok"] is True and c.outputs_off == frozenset() and
+          "Left off for this show: nothing." in r["text"],
+          f"a failure that is already untrue leaves nothing off: {r} "
+          f"{c.outputs_off}")
+    # A check under way that never ends: what failed stays failed.
+    from ltcplay import preroll as P
+    lines = []
+    pr = P.PreRoll([("Lasers", True, lambda p: (False, "down"))],
+                   window_s=3, journal=lambda t, **k: lines.append(t))
+    run = pr.run(("n", 1), "show 1")
+    saved, P.RETRY_S = P.RETRY_S, 0.05
+    pr._one.acquire()
+    try:
+        check(pr.recheck(run, "Andy") == [] and
+              P.outputs_off(run["items"]) == {"lasers"},
+              "another check holding the rig check: nothing is taken as "
+              "passing")
+    finally:
+        pr._one.release()
+        P.RETRY_S = saved
+    pr.checks = [("Lasers", True, lambda p: 1 / 0)]
+    check(pr.recheck(run, "Andy") == [] and
+          P.outputs_off(run["items"]) == {"lasers"},
+          "a check that raises on the second look still fails")
+    print("  ok")
+
+
 def test_preroll_continue_anyway_needs_a_signed_in_hold():
     section("pre-roll, Continue anyway's press: a signed-in person with the "
             "run permission (the Show row), the button HELD for the arm "
@@ -142232,6 +142328,7 @@ if __name__ == "__main__":
         test_preroll_video_test_reaches_madmapper_alone,
         test_preroll_settings_and_screens,
         test_preroll_continue_anyway_starts_now_with_failed_outputs_off,
+        test_preroll_continue_anyway_checks_again_before_leaving_anything_off,
         test_preroll_continue_anyway_needs_a_signed_in_hold,
         test_preroll_wiring_in_the_engine,
         test_preshow_audio_plays_at_exactly_two_minutes_once,
