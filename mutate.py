@@ -16812,6 +16812,11 @@ def build():
   'ltcplay/fire_ice.py',
   '            arm.disarm_all(reason, who, screen, defer=True)',
   '            pass'),
+ ('flames: a group flamesafe took down by itself raises no alert',
+  'ltcplay/remote.py',
+  '            a = self.alerts.raise_("flames", text)\n'
+  '            self._self_disarm = (getattr(a, "id", None), tuple(down))',
+  '            self._self_disarm = (None, tuple(down))'),
  ('lasers: attaching the arm never tells it about the conductor',
   'ltcplay/fire_ice.py',
   '            arm.on_permitted = self.conductor.lasers_armed',
