@@ -2771,6 +2771,10 @@ class ShowRunner:
         self.follow_alert = None
         self.follow_clear = None
         self.beyond_running = None
+        # () -> BEYOND's TC-IN turned on (beyondfollow.Enabler.send), at
+        # the start of every rig check and of every show.
+        self.beyond_tc_on = None
+        self._was_checking = False
         self._follow = None         # {"show", "t0"}: a verdict is due
 
     # A flame link check this recent is not run again for the same arm.
@@ -3018,10 +3022,27 @@ class ShowRunner:
             back = 0.0
         self._follow = {"show": n, "t0": time.monotonic() - back}
 
+    def _tc_on(self):
+        """BEYOND's TC-IN on (beyond_tc_on). Never raises."""
+        try:
+            if self.beyond_tc_on is not None:
+                self.beyond_tc_on()
+        except Exception:                        # noqa: BLE001
+            pass
+
     def _follow_tick(self, state):
-        """Once per show, WAIT_S after its timecode started: BEYOND's
-        timeline mark came, or an alert says BEYOND is not following. A
-        show held or ended before then gets no verdict. Never raises."""
+        """BEYOND's TC-IN is turned on as every rig check begins. And once
+        per show, WAIT_S after its timecode started: BEYOND's heartbeat
+        came, or an alert says BEYOND is not following. A show held or
+        ended before then gets no verdict. Never raises."""
+        try:
+            pr = getattr(self.svc, "preroll", None)
+            now_checking = bool(pr is not None and pr.checking())
+        except Exception:                        # noqa: BLE001
+            now_checking = False
+        was, self._was_checking = self._was_checking, now_checking
+        if now_checking and not was:
+            self._tc_on()
         f = self._follow
         if f is None:
             return
@@ -3265,6 +3286,7 @@ class ShowRunner:
             with self._lock:
                 self._cue = {"show": n, "failed": why, "nothing_sent": True}
             return C.failed(f"Show {n} was not started: {why}.")
+        self._tc_on()
         off = self._outputs_off(clk, n, cont)
         if self.mm is not None and "video" not in off:
             try:

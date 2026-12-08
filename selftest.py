@@ -98191,10 +98191,12 @@ def test_group_disarm_across_two_screens_real_flamesafe():
 
 def test_beyond_timeline_following_is_checked_each_show():
     section("BEYOND (2026-12-07, TC-IN off for seven shows): with a "
-            "beyond_follow_port, BEYOND's timeline mark is listened for; "
-            "a show whose mark comes is journaled as following, one whose "
-            "mark does not come raises 'BEYOND is not following timecode. "
-            "Turn TC-IN on in BEYOND.'; off without the setting")
+            "beyond_follow_port, TC-IN is turned on before every rig check "
+            "and show (TimelineEnableTC 1.0 and nothing else), and BEYOND's "
+            "heartbeat is listened for; a show whose heartbeat comes is "
+            "journaled as following, one whose heartbeat does not come "
+            "raises 'BEYOND is not following timecode. Turn TC-IN on in "
+            "BEYOND.'; off without the setting")
     import socket as _so
     from ltcplay import beyondfollow as BF
     F = _fi_mod()
@@ -98209,8 +98211,8 @@ def test_beyond_timeline_following_is_checked_each_show():
             check("never 8000, which is MadMapper's" in str(e),
                   f"refused in a sentence: {e}")
     # The message, and the verdict.
-    msg = b"/ltcplay/timeline\x00\x00\x00,f\x00\x00\x40\x00\x00\x00"
-    check(BF.osc_address(msg) == "/ltcplay/timeline" and
+    msg = b"/ltcplay/heartbeat\x00\x00,f\x00\x00\x3f\x80\x00\x00"
+    check(BF.osc_address(msg) == "/ltcplay/heartbeat" and
           BF.osc_address(b"junk") is None and
           BF.osc_address(b"\xff\x00") is None, "one OSC address is read")
     t = [100.0]
@@ -98220,15 +98222,42 @@ def test_beyond_timeline_following_is_checked_each_show():
                    b"\x00\x00\x00\x00") is False and lis.heard == 1,
           "only the mark message counts")
     V = BF.verdict
-    check(V([], 0.0, BF.WAIT_S - 0.1) is None, "too early: no verdict")
-    check(V([2.1], 0.0, 8.0) == "following",
-          "nothing in the first second, the mark at 2 s: following")
-    check(V([], 0.0, 8.0) == "not following", "no mark: not following")
-    check(V([0.4, 1.4, 2.4], 0.0, 8.0) == "not following",
-          "marks that never stopped (a timeline that did not go back to "
-          "the start): not following")
-    check(V([-3.0, 9.5], 0.0, 10.0) == "not following",
-          "a mark from before the show or after the wait does not count")
+    check(BF.WAIT_S == 3.0 and V([0.66], 0.0, BF.WAIT_S - 0.1) is None,
+          "too early: no verdict")
+    check(V([0.66], 0.0, 3.0) == "following",
+          "the heartbeat 0.66 s after the timecode started: following")
+    check(V([-0.3], 0.0, 3.0) == "following",
+          "a start known half a second late still counts it")
+    check(V([], 0.0, 3.0) == "not following", "no heartbeat: not following")
+    check(V([-3.0, 4.5], 0.0, 5.0) == "not following",
+          "one from the show before, or after the wait, does not count")
+    # TC-IN on: one address, one value, BEYOND's own encoding.
+    check(BF.ENABLE_ADDR == "/beyond/general/TimelineEnableTC" and
+          BF.ENABLE_VALUE == 1.0 and
+          BF.enable_packet() == b"/beyond/general/TimelineEnableTC"
+          b"\x00\x00\x00\x00,f\x00\x00\x3f\x80\x00\x00",
+          "the one message: TimelineEnableTC with the float 1.0 (0 would "
+          "turn TC-IN off)")
+    out = []
+
+    class _Tx:
+        def sendto(self, pkt, dest):
+            out.append((pkt, dest))
+
+        def close(self):
+            out.append("closed")
+    en = BF.Enabler("127.0.0.2", 8100, socket_factory=_Tx,
+                    sleep=lambda s: None)
+    check(en.send() is True and
+          out == [(BF.enable_packet(), ("127.0.0.2", 8100))] * 3 +
+          ["closed"] and en.sent == 3,
+          f"three copies to BEYOND's OSC input, then the socket closed: "
+          f"{len(out)}")
+
+    def _nosock():
+        raise OSError("no socket")
+    check(BF.Enabler("127.0.0.2", 8100, socket_factory=_nosock).send()
+          is False, "no socket: False, never raised")
     # A real socket on loopback.
     real = BF.Listener(0).start()
     port = real.port
@@ -98245,7 +98274,8 @@ def test_beyond_timeline_following_is_checked_each_show():
     if n.S is None:
         return
     S, svc, c, run = n.S, n.svc, n.c, n.w.runner
-    raised, cleared, times, alive = [], [], [], [True]
+    raised, cleared, times, alive, tc_on = [], [], [], [True], []
+    run.beyond_tc_on = lambda: tc_on.append(1)
     run.beyond_follow = types.SimpleNamespace(times=lambda: list(times))
     run.follow_alert = raised.append
     run.follow_clear = lambda: cleared.append(1)
@@ -98272,6 +98302,14 @@ def test_beyond_timeline_following_is_checked_each_show():
         _settle(svc, c)
         return said
     said = show(mark=False)
+    check(tc_on == [1], f"TC-IN is turned on as the show starts: {tc_on}")
+    svc.preroll = types.SimpleNamespace(checking=lambda: True)
+    run.poll()
+    run.poll()
+    svc.preroll = None
+    run.poll()
+    check(tc_on == [1, 1], f"and once as a rig check begins, not on every "
+                           f"beat of it: {tc_on}")
     check(raised == [BF.NOT_FOLLOWING] and said == [BF.NOT_FOLLOWING] and
           BF.NOT_FOLLOWING == "BEYOND is not following timecode. Turn "
           "TC-IN on in BEYOND.",

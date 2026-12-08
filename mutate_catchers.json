@@ -2200,6 +2200,7 @@
 "lasers: BEYOND stopping or starting again leaves every laser armed": "test_lasers_lamp_follows_the_beyond_link",
 "lasers: a BEYOND closed and started again between two looks is not seen": "test_lasers_lamp_follows_the_beyond_link",
 "flames: a group flamesafe took down by itself raises no alert": "test_flames_disarmed_by_flamesafe_itself_raise_an_alert",
+"beyond follow: the TC-IN command is sent with 0, which turns it off": "test_beyond_timeline_following_is_checked_each_show",
 "lasers: attaching the arm never tells it about the conductor": "test_schedule_conductor_calls_after_the_save_and_off_the_lock",
 "lasers: closing the engine does not disarm": "test_morning_lockout_trust_link_and_close",
 "lasers: enable_output ignores armed=False": "test_laser_output_allow_list_is_exactly_the_three_addresses",
