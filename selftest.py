@@ -53669,7 +53669,8 @@ def test_collector_keeps_full_collections_off_show_time():
     check(c.tick() == "deep" and
           calls == [("unfreeze",), ("collect",), ("freeze",)] and
           len(lines) == 1 and "deep collection" in lines[0][0] and
-          "took 2900 ms" in lines[0][0] and not lines[0][1].get("fault"),
+          lines[0][0] == "Garbage collection: the deep collection took "
+          "2900 ms." and not lines[0][1].get("fault"),
           f"quiet: everything is walked again, and how long it took is "
           f"journaled once, not as a fault: {calls} {lines}")
     del calls[:], lines[:]
@@ -53686,10 +53687,9 @@ def test_collector_keeps_full_collections_off_show_time():
     check(not lines, "the callback only writes the number down (it can "
                      "run on any thread, under any lock)")
     c.tick()
-    check(len(lines) == 1 and "held the engine up for 750 ms" in lines[0][0]
-          and "started by Python itself" in lines[0][0] and
-          lines[0][1].get("fault") is True and "flamesafe disarms" in
-          lines[0][0],
+    check(len(lines) == 1 and lines[0][0] == "Garbage collection: a small "
+          "collection froze the engine for 750 ms (started by Python)."
+          and lines[0][1].get("fault") is True,
           f"the next beat journals it as a fault, with what it costs: "
           f"{lines}")
     del calls[:], lines[:]
@@ -53698,7 +53698,9 @@ def test_collector_keeps_full_collections_off_show_time():
     c.tick()
     now[0] += CO.MAX_WAIT_S + 1
     check(c.tick() == "collected" and calls[:1] == [("collect",)] and
-          len(lines) == 1 and "although the engine was busy" in lines[0][0],
+          len(lines) == 1 and lines[0][0].startswith(
+              "Garbage collection: ran while busy, 60 minutes since the "
+              "last (a show is up). It took "),
           f"busy for an hour: one collection anyway, and said: {lines}")
     check(c.snapshot()["full"] == 6 and c.snapshot()["deep"] == 1 and
           c.snapshot()["worst_ms"] >= 2900,

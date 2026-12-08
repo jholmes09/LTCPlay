@@ -156,11 +156,8 @@ class Collector:
                 self.gc.callbacks.append(self._timed)
             self._last_full = self._last_deep = self._clock()
             return (f"Garbage collection: full collections run only "
-                    f"between shows now (after each show, and every "
-                    f"{FULL_EVERY_S / 60:g} minutes while idle), never by "
-                    f"themselves, and each walks only what was made since "
-                    f"the last; one that takes {SLOW_MS:g} ms or more is "
-                    f"written here.")
+                    f"between shows. One that takes {SLOW_MS:g} ms or "
+                    f"more is journaled.")
         except Exception as e:                   # noqa: BLE001
             return (f"Garbage collection could not be kept off show time "
                     f"({type(e).__name__}: {e}); it runs as before.")
@@ -199,9 +196,8 @@ class Collector:
                 self._was_busy = True
                 if now - self._busy_since < MAX_WAIT_S:
                     return "waiting"
-                self._collect(f"none had run for "
-                              f"{MAX_WAIT_S / 60:g} minutes ({why})",
-                              said=True)
+                self._collect(f"{MAX_WAIT_S / 60:g} minutes since the "
+                              f"last ({why})", said=True)
                 self._busy_since = now
                 return "collected"
             self._busy_since = None
@@ -236,14 +232,11 @@ class Collector:
         if deep:
             self._last_deep = self._last_full
             self.deep += 1
-            self._journal(f"Garbage collection: the deep collection (all "
-                          f"of the engine's memory, at most every "
-                          f"{DEEP_EVERY_S / 3600:g} hours, only with no "
-                          f"show near) took {ms:.0f} ms.",
+            self._journal(f"Garbage collection: the deep collection "
+                          f"took {ms:.0f} ms.",
                           action="collector", outcome="deep", ms=round(ms))
         if said:
-            self._journal(f"Garbage collection: a full collection ran "
-                          f"although the engine was busy, because {why}. "
+            self._journal(f"Garbage collection: ran while busy, {why}. "
                           f"It took {ms:.0f} ms.", action="collector",
                           outcome="forced")
         self._say_slow()
@@ -254,12 +247,10 @@ class Collector:
             if mine == "deep":
                 continue            # its own line says how long it took
             kind = "full" if gen == 2 else "small"
-            when = ("between shows, where it can hold nothing up" if mine
-                    else "started by Python itself")
+            when = "between shows" if mine else "started by Python"
             self._journal(
-                f"Garbage collection: a {kind} collection held the engine "
-                f"up for {ms:.0f} ms ({when}). No thread ran meanwhile; "
-                f"over 500 ms, flamesafe disarms every group.",
+                f"Garbage collection: a {kind} collection froze the "
+                f"engine for {ms:.0f} ms ({when}).",
                 fault=not mine, action="collector", outcome="slow",
                 ms=round(ms))
 
