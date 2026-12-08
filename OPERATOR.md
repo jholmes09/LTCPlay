@@ -2464,7 +2464,10 @@ choices:
 - **Hold to continue anyway** (signed in, with the Start now permission):
   hold the button until its dark bar has run across it (the same hold
   time as ever), like Hold to arm; a tap does nothing.
-  Its text lists exactly what is still failing. The show starts NOW, late,
+  Its text lists exactly what is still failing. At the press the checks
+  that failed are run once more (3 seconds at most), so only what still
+  fails then is left off; the journal says which checks pass now. The show
+  starts NOW, late,
   and what failed stays OFF for that one show: a failed Video gets no
   bank select, no fade up and no timecode; failed Lasers stay blanked
   with no laser output; a failed Flame link leaves every flame cue at
