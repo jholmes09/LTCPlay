@@ -12389,6 +12389,81 @@ def _winpkg():
     return ltcwin, supervisor, done
 
 
+def test_ctypes_structures_are_built_once_not_on_every_call():
+    section("memory (show PC, 2026-12-08: the supervisor grew 22 MB an "
+            "hour, the engine 10 MB an hour idle): ctypes keeps every "
+            "POINTER(structure) for good, so no function may build a "
+            "structure and ask for its pointer type on every call; the "
+            "three that did build theirs once")
+    import ast
+    import ctypes
+    from ltcplay import showwindows as SW, thispc as TP
+    a, b = SW.monitorinfo_type(), SW.monitorinfo_type()
+    check(a is b and [f[0] for f in a._fields_] ==
+          ["cbSize", "rcMonitor", "rcWork", "dwFlags"],
+          "MONITORINFO is one type, however often it is asked for")
+    x, y = TP._adapter_types(), TP._adapter_types()
+    check(x is y and x._fields_[2][0] == "Next",
+          "the adapter structure too")
+    before = len(ctypes._pointer_type_cache)
+    for _ in range(200):
+        ctypes.POINTER(SW.monitorinfo_type())
+        ctypes.POINTER(TP._adapter_types())
+    check(len(ctypes._pointer_type_cache) - before <= 2,
+          f"asking 200 times leaves no more pointer types behind: "
+          f"{len(ctypes._pointer_type_cache) - before}")
+    # No other function builds a structure and asks for its pointer type.
+    root = os.path.dirname(os.path.abspath(__file__))
+    # The builders that run once, and ltcwin's privilege call, which a
+    # program makes once as it starts.
+    once = {("ltcplay/thispc.py", "_adapter_types"),
+            ("packaging/windows/bench_probe.py", "_pmc"),
+            ("packaging/windows/ltcwin.py", "_allow_working_set")}
+    found = []
+    for folder in ("ltcplay", "flamesafe", os.path.join("packaging",
+                                                        "windows")):
+        for name in sorted(os.listdir(os.path.join(root, folder))):
+            if not name.endswith(".py"):
+                continue
+            rel = f"{folder}/{name}".replace(os.sep, "/")
+            with open(os.path.join(root, folder, name),
+                      encoding="utf-8") as fh:
+                tree = ast.parse(fh.read())
+            for fn in ast.walk(tree):
+                if not isinstance(fn, (ast.FunctionDef,
+                                       ast.AsyncFunctionDef)):
+                    continue
+                made = {n.name for n in ast.walk(fn)
+                        if isinstance(n, ast.ClassDef) and any(
+                            getattr(base, "attr", "") in ("Structure",
+                                                          "Union")
+                            for base in n.bases)}
+                asked = {arg.id for n in ast.walk(fn)
+                         if isinstance(n, ast.Call) and
+                         getattr(n.func, "attr", "") == "POINTER"
+                         for arg in n.args if isinstance(arg, ast.Name)}
+                if made & asked and (rel, fn.name) not in once:
+                    found.append(f"{rel}: {fn.name} ({sorted(made & asked)})")
+    check(not found, f"a structure built and pointed at on every call "
+                     f"(6.5 KB kept each time): {found}")
+    with open(os.path.join(root, "packaging", "windows", "supervisor.py"),
+              encoding="utf-8") as fh:
+        check("MONITORINFO = showwindows.monitorinfo_type()" in fh.read(),
+              "the supervisor's own monitors() uses the one MONITORINFO")
+    if sys.platform == "win32":
+        api = SW.Win32()
+        api.monitors()
+        before = len(ctypes._pointer_type_cache)
+        for _ in range(50):
+            api.monitors()
+            TP._windows_adapters()
+        check(len(ctypes._pointer_type_cache) == before,
+              f"on Windows, 50 real looks at the displays and adapters "
+              f"leave nothing behind: "
+              f"{len(ctypes._pointer_type_cache) - before}")
+    print("  ok")
+
+
 def test_windows_show_programs_keep_their_memory_in_ram():
     section("show PC (2026-12-07): each show program asks Windows for "
             "Normal memory priority and says what it was; the engine and "
@@ -143197,6 +143272,7 @@ if __name__ == "__main__":
         test_windows_shutdown_stops_the_show_programs_cleanly,
         test_windows_supervisor_end_of_session_and_engine_refusal,
         test_windows_supervisor_one_flamesafe_config_for_all,
+        test_ctypes_structures_are_built_once_not_on_every_call,
         test_windows_show_programs_keep_their_memory_in_ram,
         test_windows_supervisor_lock_is_machine_wide,
         test_the_scheduler_engine_is_pure,

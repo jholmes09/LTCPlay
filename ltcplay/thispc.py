@@ -63,10 +63,20 @@ def _usable(a):
                                   str(a) == "255.255.255.255")
 
 
-def _windows_adapters():
-    """Every adapter's IPv4 addresses on Windows (GetAdaptersAddresses),
-    loopback adapters included, as a set of strings. Raises on failure
-    (gather() catches it)."""
+_ADAPTER_TYPES = None
+
+
+def _adapter_types():
+    """The ADAPTER structure GetAdaptersAddresses fills in, built ONCE.
+
+    ctypes keeps every POINTER(some structure) it is asked for, for good.
+    Built inside _windows_adapters on every read, each read left four
+    structure types behind that nothing could free (show PC, 2026-12-08:
+    the engine grew 10 MB an hour idle and the supervisor 22 MB an hour,
+    2 GB in four days; showwindows.monitors was the larger part)."""
+    global _ADAPTER_TYPES
+    if _ADAPTER_TYPES is not None:
+        return _ADAPTER_TYPES
     import ctypes
     from ctypes import wintypes
 
@@ -92,6 +102,17 @@ def _windows_adapters():
                         ("Next", ctypes.POINTER(ADAPTER)),
                         ("AdapterName", ctypes.c_char_p),
                         ("FirstUnicastAddress", ctypes.POINTER(UNICAST))]
+    _ADAPTER_TYPES = ADAPTER
+    return ADAPTER
+
+
+def _windows_adapters():
+    """Every adapter's IPv4 addresses on Windows (GetAdaptersAddresses),
+    loopback adapters included, as a set of strings. Raises on failure
+    (gather() catches it)."""
+    import ctypes
+    from ctypes import wintypes
+    ADAPTER = _adapter_types()
 
     AF_INET = 2
     # Skip anycast, multicast and DNS server addresses: unicast only.
