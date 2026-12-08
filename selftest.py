@@ -111870,7 +111870,7 @@ const t = (c, m) => { if(!c) out.push(m); };
 const pr = {state:"failed", continue_hold_s:1, show_check:{label:"show 1 (18:00)", off:["video"], items:[{name:"Audio", ok:true, required:true}, {name:"Video", ok:false, required:true, text:"MadMapper did not answer the timecode"}]}};
 const ch = prerollChoice(pr, {state:"HOLD"});
 t(ch && /FAILED: Video: MadMapper did not answer the timecode\./.test(ch.text) && !/Audio/.test(ch.text), "the failed items: " + JSON.stringify(ch));
-t(ch && /starts now, late, with video left off for this show/.test(ch.confirm) && /Still failing: Video/.test(ch.confirm) && ch.holdMs === 1000, "the confirm text: " + JSON.stringify(ch));
+t(ch && /what failed is checked once more as you press, and the show starts now, late, with whatever still fails left off for this show \(as it stands: video\)/.test(ch.confirm) && /Failed at the last check: Video/.test(ch.confirm) && ch.holdMs === 1000, "the confirm text: " + JSON.stringify(ch));
 t(prerollChoice(pr, {state:"SHOW"}) === null, "not during a show");
 const cont = prerollChoice({continued:{by:"Andy", off:["lasers", "video"], failed:"Video: x"}}, {state:"SHOW"});
 t(cont && cont.continued && /Continued anyway by Andy, late\. Left off for this show: lasers, video/.test(cont.text), "during the continued show: " + JSON.stringify(cont));
