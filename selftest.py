@@ -110491,6 +110491,134 @@ def _pr_audio_started(n):
     return [c for c in n.calls if c[0] == "music_play"]
 
 
+def test_preroll_names_its_own_freeze_and_checks_again():
+    section("pre-roll (2026-12-07): when LTC Player itself froze during "
+            "the rig check and a check failed, the failed checks are run "
+            "once more and the journal says the program froze, not the "
+            "rig; a device that is really down fails twice and holds the "
+            "show; with no freeze nothing is run twice")
+    from ltcplay import preroll as P
+    check(P.FREEZE_S == 0.5 and P.RETRY_S == 3.0,
+          "a freeze of 0.5 s (flamesafe's own limit) counts; the second "
+          "look takes 3 s at most")
+    lines, ran = [], []
+    froze = [3.0]
+    heard = {"Audio": [False, True], "Flame link": [False, True],
+             "Lasers": [True]}
+    words = {"Audio": "took no audio for a second",
+             "Flame link": "the Stream Deck program is not live (not heard)"}
+
+    class Watch:
+        def stop(self):
+            return froze[0]
+
+    def mk(name):
+        def fn(p):
+            ran.append(name)
+            seq = heard[name]
+            ok = seq.pop(0) if len(seq) > 1 else seq[0]
+            return ok, "" if ok else words.get(name, "down")
+        return fn
+
+    def build():
+        return P.PreRoll([(n, True, mk(n)) for n in
+                          ("Audio", "Flame link", "Lasers")], window_s=10,
+                         journal=lambda t, **k: lines.append((t, k)),
+                         watch=Watch)
+    # The incident: a 3 s freeze, Audio and the Stream Deck "not heard".
+    pr = build()
+    r = pr.run(("n", 8), "show 8 (19:15)")
+    check(r["state"] == "passed" and
+          sorted(ran) == ["Audio", "Audio", "Flame link", "Flame link",
+                          "Lasers"],
+          f"the two that failed are run again, the one that passed is "
+          f"not, and the show is not held: {r['state']} {ran}")
+    said = [t for t, k in lines if k.get("outcome") == "froze"]
+    check(len(said) == 1 and
+          "LTC Player itself froze for 3.0 s during the rig check before "
+          "show 8 (19:15): this program, not the rig." in said[0] and
+          "the 2 that failed (Audio, Flame link) are run again now" in
+          said[0] and "needs arming again" in said[0],
+          f"the journal says the program froze, what is run again, and "
+          f"that armed flame groups need arming again: {said}")
+    check("Audio OK (checked twice: this program froze for 3.0 s during "
+          "the first check)" in r["text"] and "Lasers OK" in r["text"] and
+          r.get("froze_s") == 3.0,
+          f"the per-device line says which were checked twice: "
+          f"{r['text']}")
+    _no_dashes(said[0] + r["text"], "the freeze lines")
+    # Really down: fails the second time too, and the show is held.
+    del lines[:], ran[:]
+    heard["Audio"] = [False]
+    heard["Flame link"] = [False, True]
+    pr = build()
+    r = pr.run(("n", 9), "show 9")
+    check(r["state"] == "failed" and r["failed"] == {"Audio"} and
+          "Audio FAILED: took no audio for a second; checked twice: this "
+          "program froze for 3.0 s during the first check" in r["text"] and
+          ran.count("Audio") == 2,
+          f"a device that is down fails twice and holds the show: "
+          f"{r['state']} {r['text']}")
+    # No freeze: a failure is a failure, and nothing is run twice.
+    del lines[:], ran[:]
+    froze[0] = 0.49
+    heard["Audio"] = [False, True]
+    pr = build()
+    r = pr.run(("n", 10), "show 10")
+    check(r["state"] == "failed" and ran.count("Audio") == 1 and
+          not [1 for t, k in lines if k.get("outcome") == "froze"] and
+          "checked twice" not in r["text"],
+          f"under half a second is no freeze: failed, checked once: "
+          f"{r['text']} {ran}")
+    # A freeze with every check passing: said, nothing run again.
+    del lines[:], ran[:]
+    froze[0] = 1.2
+    heard["Audio"] = [True]
+    heard["Flame link"] = [True]
+    pr = build()
+    r = pr.run(("n", 11), "show 11")
+    said = [t for t, k in lines if k.get("outcome") == "froze"]
+    check(r["state"] == "passed" and len(ran) == 3 and len(said) == 1 and
+          "froze for 1.2 s" in said[0] and "Every check still passed" in
+          said[0] and "needs arming again" in said[0],
+          f"a freeze that failed nothing is still said, with the arm "
+          f"lamps: {said}")
+    # Without a watch (every other PreRoll): exactly as before.
+    del ran[:]
+    heard["Audio"] = [False, True]
+    pr = P.PreRoll([(n, True, mk(n)) for n in ("Audio", "Lasers")],
+                   window_s=10)
+    r = pr.run(("n", 12), "show 12")
+    check(r["state"] == "failed" and ran.count("Audio") == 1,
+          "a PreRoll built without a watch never checks twice")
+    # The watch itself: its sleeps overrun by as long as nothing ran.
+    t = [0.0]
+    steps = iter([0.05, 0.05, 2.95, 0.05])
+
+    def sleep(_s):
+        try:
+            t[0] += next(steps)
+        except StopIteration:
+            w._stop = True
+    w = P.FreezeWatch(clock=lambda: t[0], sleep=sleep)
+    w._run()
+    check(abs(w.stop() - 2.9) < 1e-9,
+          f"the watch keeps the worst overrun of its 50 ms sleeps: "
+          f"{w.worst()}")
+    real = P.FreezeWatch().start()
+    time.sleep(0.12)
+    check(0.0 <= real.stop() < 5.0 and real._thread.name ==
+          "ltcplay-preroll-freeze", "and the real one runs on its own "
+                                    "thread and stops")
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "ltcplay", "web.py"),
+              encoding="utf-8") as fh:
+        src = fh.read()
+    check("skip=skip, watch=lambda: P.FreezeWatch().start()," in src,
+          "the engine's own rig check is built with the watch")
+    print("  ok")
+
+
 def test_preroll_scheduled_show_starts_at_its_time_when_healthy():
     section("pre-roll, a scheduled show: the scheduler begins the rig check "
             "preroll_s (10 s) BEFORE the show's time and not earlier; a "
@@ -142095,6 +142223,7 @@ if __name__ == "__main__":
         test_alert_hold_respects_any_operator_resume,
         test_preroll_checks_prove_each_device_and_fail_closed,
         test_preroll_runner_unknown_is_failure_and_cancel_is_clean,
+        test_preroll_names_its_own_freeze_and_checks_again,
         test_preroll_scheduled_show_starts_at_its_time_when_healthy,
         test_preroll_failure_holds_the_show_with_no_sound_and_no_fire,
         test_preroll_late_start_hold_and_stop_during_the_check,

@@ -2454,7 +2454,8 @@ def _attach_preroll(httpd, fire_ice, fstatus):
             checks, window_s=fire_ice.preroll_s, journal=note,
             on_pass=lambda r: _output_seen_on(
                 remote.alerts, r, getattr(remote, "mm_output", None)),
-            skip=skip, **P.alert_hooks(remote.alerts))
+            skip=skip, watch=lambda: P.FreezeWatch().start(),
+            **P.alert_hooks(remote.alerts))
         svc.preroll = pr
         remote.preroll = pr
         return pr

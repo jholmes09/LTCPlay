@@ -58,6 +58,16 @@ video black, which is what a Hold does too.
 Unknown is failure: a check that cannot say, says too late (the window's
 budget), or reads a stale status, fails.
 
+This program's own freeze (show PC, 2026-12-07): the engine froze for 3 s
+inside a show's pre-roll. Audio "took no audio for a second" and the
+Stream Deck program was "not heard", though both were working: the checks
+that ask "has this been heard from lately" had not been listening. So a
+run watches for its own freezes (FreezeWatch: a thread whose short sleeps
+overrun when no thread runs). When one of FREEZE_S or more is seen and a
+check failed, the failed checks are run once more (RETRY_S at most, so the
+show may start that much late), and the journal says the program froze,
+not the rig. A device that is really down fails the second time too.
+
 Pure logic with injected checks and clock; each check runs on a thread of
 its own so a hung device never holds the rest.
 """
@@ -74,6 +84,11 @@ FRESH_MARGIN_S = 5.0
 # How late (past the window) a show may start because its pre-roll had to
 # run at showtime: schedule.Event.late_ok_s.
 LATE_MARGIN_S = 5
+# A freeze of this program this long during a run has the failed checks
+# run again (flamesafe's own limit for a missing frame is 500 ms).
+FREEZE_S = 0.5
+# How long the second look at the failed checks may take.
+RETRY_S = 3.0
 KIND = "preroll"           # the alert kind (alerts.KINDS)
 WHO = "LTC Player"
 
@@ -166,6 +181,44 @@ def budget_s(window_s):
     return max(2.0, float(window_s) - 1.0)
 
 
+class FreezeWatch:
+    """Sees this program freeze: a thread that sleeps STEP_S at a time and
+    keeps the worst overrun. When no thread runs (a garbage collection
+    over memory Windows took out of RAM, the PC starved of CPU), its
+    sleep comes back late by that long. worst() is in seconds."""
+    STEP_S = 0.05
+
+    def __init__(self, clock=time.monotonic, sleep=time.sleep):
+        self._clock = clock
+        self._sleep = sleep
+        self._worst = 0.0
+        self._stop = False
+        self._thread = None
+
+    def start(self):
+        self._thread = threading.Thread(target=self._run, daemon=True,
+                                        name="ltcplay-preroll-freeze")
+        self._thread.start()
+        return self
+
+    def _run(self):
+        last = self._clock()
+        while not self._stop:
+            self._sleep(self.STEP_S)
+            now = self._clock()
+            over = now - last - self.STEP_S
+            last = now
+            if over > self._worst:
+                self._worst = over
+
+    def worst(self):
+        return max(0.0, self._worst)
+
+    def stop(self):
+        self._stop = True
+        return self.worst()
+
+
 class Probe:
     """What a check is handed: the deadline, cancel, and a sleep that
     stops early when cancelled."""
@@ -220,12 +273,14 @@ class PreRoll:
     journal and never holds a show. `journal(text, fault=, outcome=)`,
     `alert(kind, text)` and `clear_alert(kind)` are the engine's.
     `skip()` -> a sentence when the pre-roll does not apply (Programming),
-    else ""."""
+    else "". `watch()` -> a started FreezeWatch (web.serve passes one);
+    without it a run never looks for its own freeze."""
 
     def __init__(self, checks, window_s=DEFAULT_S, journal=None, alert=None,
                  clear_alert=None, skip=None, clock=time.monotonic,
-                 open_alert=None, alert_id=None, on_pass=None):
+                 open_alert=None, alert_id=None, on_pass=None, watch=None):
         self.checks = list(checks)
+        self._watch = watch
         self.window_s = float(window_s)
         self._journal = journal or (lambda text, **kw: None)
         self._alert = alert
@@ -408,7 +463,8 @@ class PreRoll:
             r["by"] = str(by or "")
         # One run at a time: a Start now during a scheduled pre-roll waits
         # for it (its budget at most).
-        if not self._one.acquire(timeout=budget_s(self.window_s) + 2.0):
+        if not self._one.acquire(timeout=budget_s(self.window_s) + 2.0 +
+                                 (RETRY_S if self._watch else 0.0)):
             return self._finish(r, "failed", [self._item(
                 "Pre-roll", True, False, "another pre-roll did not finish "
                 "in time")], alerts, manual)
@@ -435,7 +491,7 @@ class PreRoll:
                 return self._finish(r, "cancelled", [], alerts, manual,
                                     why=self._cancel_why or "it was "
                                     "cancelled")
-            items = self._run_checks(stop, show)
+            items = self._checked(r, stop, show)
             if stop():
                 return self._finish(r, "cancelled", items, alerts, manual,
                                     why=self._cancel_why or "it was "
@@ -454,13 +510,75 @@ class PreRoll:
                 "text": str(text or "").strip().rstrip("."), "note": note,
                 "used": bool(used)}
 
-    def _run_checks(self, stop, show):
+    def _checked(self, r, stop, show):
+        """Every check, watched for this program's own freeze. A freeze of
+        FREEZE_S or more with a check failed: the failed ones are run once
+        more, and the journal says the program froze. Returns the
+        items."""
+        watch = None
+        if self._watch is not None:
+            try:
+                watch = self._watch()
+            except Exception:                    # noqa: BLE001
+                watch = None
+        try:
+            items = self._run_checks(stop, show)
+        finally:
+            froze = 0.0
+            if watch is not None:
+                try:
+                    froze = float(watch.stop())
+                except Exception:                # noqa: BLE001
+                    froze = 0.0
+        if froze < FREEZE_S or stop():
+            return items
+        label = r.get("label") or "the show"
+        r["froze_s"] = round(froze, 1)
+        arms = ("flamesafe disarms every flame group when no frame "
+                "reaches it for 500 ms, so look at the arm lamps: a group "
+                "that was armed needs arming again")
+        bad = [i["name"] for i in items if not i["ok"]]
+        if not bad:
+            self._note(f"LTC Player itself froze for {froze:.1f} s during "
+                       f"the rig check before {label}. Every check still "
+                       f"passed. {arms[0].upper() + arms[1:]}.",
+                       fault=True, outcome="froze")
+            return items
+        self._note(f"LTC Player itself froze for {froze:.1f} s during the "
+                   f"rig check before {label}: this program, not the rig. "
+                   f"A check that asks whether something was heard from "
+                   f"lately fails after that with nothing wrong, so the "
+                   f"{len(bad)} that failed ({', '.join(bad)}) are run "
+                   f"again now. {arms[0].upper() + arms[1:]}.", fault=True,
+                   outcome="froze")
+        again = {i["name"]: i for i in self._run_checks(
+            stop, show, only=bad,
+            deadline=max(self._deadline, self._clock() + RETRY_S))}
+        twice = (f"checked twice: this program froze for {froze:.1f} s "
+                 f"during the first check")
+        out = []
+        for i in items:
+            j = again.get(i["name"])
+            if j is None:
+                out.append(i)
+                continue
+            j = dict(j)
+            j["text"] = f"{j['text']}; {twice}" if j["text"] else twice
+            if j["ok"]:
+                j["note"] = True
+            out.append(j)
+        return out
+
+    def _run_checks(self, stop, show, only=None, deadline=None):
         start = self._clock()
-        deadline = start + budget_s(self.window_s)
+        if deadline is None:
+            deadline = start + budget_s(self.window_s)
+        self._deadline = deadline
         probe = Probe(deadline, stop, self._clock, show)
         got = {}
         threads = []
-        for name, required, fn in self.checks:
+        checks = [c for c in self.checks if only is None or c[0] in only]
+        for name, required, fn in checks:
             def one(_name=name, _fn=fn):
                 try:
                     got[_name] = _fn(probe)
@@ -474,14 +592,14 @@ class PreRoll:
         for t in threads:
             t.join(max(0.0, deadline - self._clock()) + 0.25)
         items = []
-        for name, required, _fn in self.checks:
+        for name, required, _fn in checks:
             res = got.get(name)
             if res is None:
                 # Unknown is failure (Jeff): not answered in time.
                 items.append(self._item(
                     name, required, False,
-                    f"no answer within {budget_s(self.window_s):g} s, so "
-                    f"it is not known to work"))
+                    f"no answer within {max(0.0, deadline - start):g} s, "
+                    f"so it is not known to work"))
                 continue
             ok, text = res
             if ok is None:

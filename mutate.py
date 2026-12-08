@@ -21834,6 +21834,21 @@ def build():
   '                items.append(self._item(\n                    name, required, False,\n                    f"no answer within',
   '                items.append(self._item(\n                    name, required, True,\n                    f"no answer within'),
 
+ ('pre-roll: a check that fails again after a freeze counts as passed',
+  'ltcplay/preroll.py',
+  '            if j["ok"]:\n'
+  '                j["note"] = True\n'
+  '            out.append(j)',
+  '            j["ok"] = j["note"] = True\n'
+  '            out.append(j)'),
+ ('pre-roll: a freeze that failed nothing never says to look at the arm '
+  'lamps',
+  'ltcplay/preroll.py',
+  '        if not bad:\n'
+  '            self._note(f"LTC Player itself froze for {froze:.1f} s during "',
+  '        if not bad:\n'
+  '            return items\n'
+  '            self._note(f"LTC Player itself froze for {froze:.1f} s during "'),
  ('pre-roll: a failed check raises no alert', 'ltcplay/preroll.py',
   '        if alerts and not manual:\n            self.raise_alert(r["alert"])',
   '        if False:\n            self.raise_alert(r["alert"])'),

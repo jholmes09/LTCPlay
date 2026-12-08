@@ -2701,6 +2701,8 @@
 "pre-roll: a broken check lets the show start": "test_preroll_start_now_checks_first_and_never_starts_on_a_failure",
 "pre-roll: a check with no answer in time counts as passed": "test_preroll_runner_unknown_is_failure_and_cancel_is_clean",
 "pre-roll: a failed check lets the scheduler start the show": "test_preroll_failure_holds_the_show_with_no_sound_and_no_fire",
+"pre-roll: a check that fails again after a freeze counts as passed": "test_preroll_names_its_own_freeze_and_checks_again",
+"pre-roll: a freeze that failed nothing never says to look at the arm lamps": "test_preroll_names_its_own_freeze_and_checks_again",
 "pre-roll: a failed check raises no alert": "test_preroll_runner_unknown_is_failure_and_cancel_is_clean",
 "pre-roll: a failed run reads as passed": "test_preroll_runner_unknown_is_failure_and_cancel_is_clean",
 "pre-roll: a pixel controller that never answered a ping holds every show": "test_preroll_wiring_in_the_engine",
