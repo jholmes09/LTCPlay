@@ -48961,8 +48961,10 @@ def test_fire_ice_status_mirror_reaches_the_flame_link():
         # through the conductor's own Blanking.
         la = getattr(httpd.morning, "laser_arm", None)
         check(la is not None and httpd.fire_ice.laser_arm is la and
-              la.on_permitted ==
-              httpd.fire_ice.runner.lasers_permitted and
+              la.on_permitted == (
+                  httpd.fire_ice.runner.lasers_permitted
+                  if httpd.fire_ice.runner is not None
+                  else httpd.conductor.lasers_armed) and
               la._output_obj() is httpd.fire_ice.devices.beyond and
               la.blank_now is not None and la.armed_ids() == [],
               "ltc serve hands the Morning page's laser arm (every laser "
