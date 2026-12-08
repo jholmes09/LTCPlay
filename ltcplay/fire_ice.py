@@ -66,7 +66,8 @@ KEYS = frozenset(("scheduler_performs", "auto_start", "show_cue",
                   "flame_controller", "notes", "show_name", "venue",
                   "beyond_blank", "beyond_black_hour", "beyond_timecode_ip",
                   "soak_only", "preroll_s", "preroll_video_unconfirmed_ok",
-                  "madmapper_output_check", "madmapper_output_monitor"))
+                  "madmapper_output_check", "madmapper_output_monitor",
+                  "beyond_follow_port"))
 
 # "auto_start": the ONE setting that decides whether the scheduler, once it
 # performs, starts a scheduled show by itself (an open question for Jeff,
@@ -112,7 +113,8 @@ class FireIceConfig:
                  beyond_blank=BEYOND_BLANK_DEFAULT, beyond_black_hour=23,
                  beyond_timecode_ip=None, soak_only=False, preroll_s=None,
                  preroll_video_unconfirmed_ok=False,
-                 madmapper_output_check=True, madmapper_output_monitor=0):
+                 madmapper_output_check=True, madmapper_output_monitor=0,
+                 beyond_follow_port=None):
         # How the lasers are kept dark (beyondtc.py): "osc" (beyond.py's
         # brightness 0/100, the default since Jeff 2026-10-07), "timecode"
         # (BEYOND's own timecode to the black zone) or "both".
@@ -155,6 +157,9 @@ class FireIceConfig:
         # the main one, as showpc.json's page_monitor counts).
         self.madmapper_output_check = madmapper_output_check
         self.madmapper_output_monitor = madmapper_output_monitor
+        # The loopback UDP port BEYOND's timeline mark is sent to
+        # (beyondfollow.py), or None: no check that BEYOND follows.
+        self.beyond_follow_port = beyond_follow_port
 
     @classmethod
     def parse(cls, doc, where=CONFIG_FILE):
@@ -270,11 +275,21 @@ class FireIceConfig:
                 f"MadMapper's output must fill, 1 the main one, 2 the next, "
                 f"or 0 for any display (a whole number from 0 to 8), not "
                 f"{mom!r}.")
+        bfp = doc.get("beyond_follow_port")
+        if bfp is not None and (isinstance(bfp, bool) or
+                                not isinstance(bfp, int) or
+                                not 1024 <= bfp <= 65535 or bfp == 8000):
+            raise FireIceConfigError(
+                f"{where}: 'beyond_follow_port' is the UDP port on this PC "
+                f"that BEYOND's timeline script sends to (a whole number "
+                f"from 1024 to 65535, never 8000, which is MadMapper's), "
+                f"not {bfp!r}.")
         titles.update(beyond_blank=blank, beyond_black_hour=hour,
                       beyond_timecode_ip=tip, soak_only=soak_only,
                       preroll_s=pre, preroll_video_unconfirmed_ok=vok,
                       madmapper_output_check=moc,
-                      madmapper_output_monitor=mom)
+                      madmapper_output_monitor=mom,
+                      beyond_follow_port=bfp)
         mm = bey = None
         if "madmapper" in doc:
             from . import madmapper as madmapper_mod
@@ -2748,6 +2763,15 @@ class ShowRunner:
         self._back = {}
         # False (the selftest): the checks run on the calling thread.
         self.threaded_checks = True
+        # Is BEYOND's timeline following the show's timecode
+        # (beyondfollow.py)? Set by web.serve when the settings name a
+        # beyond_follow_port: the listener, (text) -> the alert raised,
+        # () -> it cleared, () -> BEYOND running (True, False, None).
+        self.beyond_follow = None
+        self.follow_alert = None
+        self.follow_clear = None
+        self.beyond_running = None
+        self._follow = None         # {"show", "t0"}: a verdict is due
 
     # A flame link check this recent is not run again for the same arm.
     BACK_FRESH_S = 10.0
@@ -2983,6 +3007,50 @@ class ShowRunner:
                            outcome="error")
         self._spawn(look)
         return None
+    def _follow_begin(self, n, frame):
+        """The show's timecode is moving: BEYOND's verdict is due
+        beyondfollow.WAIT_S after it started."""
+        if self.beyond_follow is None:
+            return
+        try:
+            back = min(1.0, max(0.0, float(frame or 0) / 30.0))
+        except (TypeError, ValueError):
+            back = 0.0
+        self._follow = {"show": n, "t0": time.monotonic() - back}
+
+    def _follow_tick(self, state):
+        """Once per show, WAIT_S after its timecode started: BEYOND's
+        timeline mark came, or an alert says BEYOND is not following. A
+        show held or ended before then gets no verdict. Never raises."""
+        f = self._follow
+        if f is None:
+            return
+        try:
+            if state != "SHOW" or self.beyond_follow is None:
+                self._follow = None
+                return
+            from . import beyondfollow as BF
+            got = BF.verdict(self.beyond_follow.times(), f["t0"],
+                             time.monotonic())
+            if got is None:
+                return
+            self._follow = None
+            if got == "following":
+                self._note(f"BEYOND is following timecode (show "
+                           f"{f['show']}).", action="lasers",
+                           outcome="following", show=f["show"])
+                if self.follow_clear is not None:
+                    self.follow_clear()
+                return
+            run = self.beyond_running
+            if run is not None and run() is False:
+                return               # BEYOND not running has its own alert
+            self._note(BF.NOT_FOLLOWING, fault=True, action="lasers",
+                       outcome="not following", show=f["show"])
+            if self.follow_alert is not None:
+                self.follow_alert(BF.NOT_FOLLOWING)
+        except Exception:                        # noqa: BLE001
+            self._follow = None
 
     def _note(self, text, **fields):
         if self._journal is not None:
@@ -3482,6 +3550,7 @@ class ShowRunner:
             return
         self._closing_reported = False
         self._rearm_tick(state)
+        self._follow_tick(state)
         if state not in ("SHOW", "PAUSED"):
             self._degraded_over(off_seq)
         if cue is None:
@@ -3508,6 +3577,7 @@ class ShowRunner:
         if not cue["confirmed"] and mine and \
                 getattr(clk, "_last_frame", None) not in (None, 0):
             cue["confirmed"] = True
+            self._follow_begin(n, getattr(clk, "_last_frame", 0))
             self.svc.report("SHOW_CONFIRMED",
                             "the show timecode is moving", show=n)
             return

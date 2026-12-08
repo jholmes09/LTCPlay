@@ -2351,6 +2351,59 @@ def _output_seen_on(alerts, r, look=None):
     return False
 
 
+def _attach_beyond_follow(httpd, fire_ice, wiring, journal):
+    """With "beyond_follow_port" in the settings: listen for BEYOND's
+    timeline mark (beyondfollow.py) and give the show runner the listener,
+    its alert and BEYOND's link. A port that cannot be opened is said and
+    the check is off; the engine starts all the same. Never raises."""
+    port = getattr(fire_ice, "beyond_follow_port", None)
+    run = getattr(wiring, "runner", None)
+    if port is None or run is None:
+        return None
+    from . import beyondfollow as BF
+    try:
+        lis = BF.Listener(port).start()
+    except Exception as e:                           # noqa: BLE001
+        journal(f"BEYOND's timeline is not checked: port {port} could not "
+                f"be opened ({type(e).__name__}: {e}).", fault=True,
+                action="lasers", outcome="follow_off")
+        return None
+    remote = httpd.remote
+
+    def running():
+        w = getattr(remote, "beyond_watch", None)
+        link = w.state().get("link") if w is not None else "unknown"
+        return True if link == "up" else False if link == "lost" else None
+
+    def raise_(text):
+        a = remote.alerts.raise_("lasers", text)
+        run._follow_alert_id = getattr(a, "id", None)
+
+    def clear():
+        aid = getattr(run, "_follow_alert_id", None)
+        if aid is not None:
+            run._follow_alert_id = None
+            remote.alerts.clear(kind="lasers", id=aid, action="Confirm",
+                                who="LTC Player (BEYOND is following "
+                                    "timecode)", screen="engine")
+    run.beyond_follow = lis
+    run.follow_alert = raise_
+    run.follow_clear = clear
+    run.beyond_running = running
+    journal(f"BEYOND's timeline is checked at every show: its mark is "
+            f"listened for on port {port}.", action="lasers",
+            outcome="follow_on")
+    _close_before = httpd.server_close
+
+    def _close():
+        try:
+            lis.close()
+        finally:
+            _close_before()
+    httpd.server_close = _close
+    return lis
+
+
 def _attach_preroll(httpd, fire_ice, fstatus):
     """The pre-roll (preroll.py, Jeff 2026-10-28): the rig checked before
     every show the scheduler starts and before Start now, on the schedule
@@ -3359,6 +3412,8 @@ def serve(folder, port=7878, bind="127.0.0.1", defaults=None, sd=None,
             programming_lasers=httpd.remote.programming_lasers_refusal)
         httpd.conductor = wiring.conductor
         httpd.fire_ice = wiring
+        _attach_beyond_follow(httpd, fire_ice, wiring,
+                              _beyond_journal(httpd_schedule))
         # Every laser starts disarmed (Jeff, 2026-10-22): the blank and
         # BEYOND's DisableLaserOutput go out here, whatever happens to the
         # Morning page's laser arm below (review of PR #87, round 2, P3-5:

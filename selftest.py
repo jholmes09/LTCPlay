@@ -98189,6 +98189,124 @@ def test_group_disarm_across_two_screens_real_flamesafe():
     print("  ok")
 
 
+def test_beyond_timeline_following_is_checked_each_show():
+    section("BEYOND (2026-12-07, TC-IN off for seven shows): with a "
+            "beyond_follow_port, BEYOND's timeline mark is listened for; "
+            "a show whose mark comes is journaled as following, one whose "
+            "mark does not come raises 'BEYOND is not following timecode. "
+            "Turn TC-IN on in BEYOND.'; off without the setting")
+    import socket as _so
+    from ltcplay import beyondfollow as BF
+    F = _fi_mod()
+    check(F.FireIceConfig.parse({}).beyond_follow_port is None and
+          F.FireIceConfig.parse({"beyond_follow_port": 8101})
+          .beyond_follow_port == 8101, "the setting: off unless given")
+    for bad in (8000, 80, "8101", True, 70000):
+        try:
+            F.FireIceConfig.parse({"beyond_follow_port": bad})
+            check(False, f"beyond_follow_port {bad!r} was taken")
+        except F.FireIceConfigError as e:
+            check("never 8000, which is MadMapper's" in str(e),
+                  f"refused in a sentence: {e}")
+    # The message, and the verdict.
+    msg = b"/ltcplay/timeline\x00\x00\x00,f\x00\x00\x40\x00\x00\x00"
+    check(BF.osc_address(msg) == "/ltcplay/timeline" and
+          BF.osc_address(b"junk") is None and
+          BF.osc_address(b"\xff\x00") is None, "one OSC address is read")
+    t = [100.0]
+    lis = BF.Listener(8101, clock=lambda: t[0])
+    check(lis.note(msg) is True and lis.times() == [100.0] and
+          lis.note(b"/beyond/master/brightness\x00\x00\x00,f\x00\x00"
+                   b"\x00\x00\x00\x00") is False and lis.heard == 1,
+          "only the mark message counts")
+    V = BF.verdict
+    check(V([], 0.0, BF.WAIT_S - 0.1) is None, "too early: no verdict")
+    check(V([2.1], 0.0, 8.0) == "following",
+          "nothing in the first second, the mark at 2 s: following")
+    check(V([], 0.0, 8.0) == "not following", "no mark: not following")
+    check(V([0.4, 1.4, 2.4], 0.0, 8.0) == "not following",
+          "marks that never stopped (a timeline that did not go back to "
+          "the start): not following")
+    check(V([-3.0, 9.5], 0.0, 10.0) == "not following",
+          "a mark from before the show or after the wait does not count")
+    # A real socket on loopback.
+    real = BF.Listener(0).start()
+    port = real.port
+    try:
+        tx = _so.socket(_so.AF_INET, _so.SOCK_DGRAM)
+        tx.sendto(msg, ("127.0.0.1", port))
+        tx.close()
+        check(wait_for(lambda: real.heard == 1, 3),
+              "the listener hears the mark over loopback UDP")
+    finally:
+        real.close()
+    # The show runner: one verdict a show.
+    n = _fi_night()
+    if n.S is None:
+        return
+    S, svc, c, run = n.S, n.svc, n.c, n.w.runner
+    raised, cleared, times, alive = [], [], [], [True]
+    run.beyond_follow = types.SimpleNamespace(times=lambda: list(times))
+    run.follow_alert = raised.append
+    run.follow_clear = lambda: cleared.append(1)
+    run.beyond_running = lambda: alive[0]
+
+    def show(mark):
+        svc.tick()
+        _settle(svc, c)
+        r = svc.operator_press("start-now", "Andy", "Rack screen",
+                               surface=True, preroll=False)
+        _settle(svc, c)
+        n.sess.clock._last_frame = 3
+        run.poll()
+        check(run._follow is not None, f"a verdict is due: {r}")
+        t0 = run._follow["t0"] = time.monotonic() - BF.WAIT_S - 0.5
+        del times[:]
+        if mark:
+            times.append(t0 + BF.MARK_S)
+        del n.lines[:]
+        run.poll()
+        said = [x for x, _f in n.lines if "BEYOND" in x]
+        svc.report("SHOW_ENDED", "the cue ended", show=svc.machine.running)
+        run.poll()
+        _settle(svc, c)
+        return said
+    said = show(mark=False)
+    check(raised == [BF.NOT_FOLLOWING] and said == [BF.NOT_FOLLOWING] and
+          BF.NOT_FOLLOWING == "BEYOND is not following timecode. Turn "
+          "TC-IN on in BEYOND.",
+          f"no mark: an alert and a journal line that say what to do: "
+          f"{raised} {said}")
+    _no_dashes(BF.NOT_FOLLOWING, "the not following alert")
+    said = show(mark=True)
+    check(len(raised) == 1 and cleared == [1] and
+          len(said) == 1 and said[0].startswith("BEYOND is following "
+                                                "timecode (show "),
+          f"the mark came: said, and the alert cleared: {said} {cleared}")
+    alive[0] = False
+    show(mark=False)
+    check(len(raised) == 1, "BEYOND not running has its own alert: none "
+                            "here")
+    alive[0] = True
+    run.beyond_follow = None
+    svc.tick()
+    _settle(svc, c)
+    svc.operator_press("start-now", "Andy", "Rack screen", surface=True,
+                       preroll=False)
+    _settle(svc, c)
+    n.sess.clock._last_frame = 3
+    run.poll()
+    check(run._follow is None, "without the setting nothing is checked")
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "ltcplay", "web.py"),
+              encoding="utf-8") as fh:
+        src = fh.read()
+    check("_attach_beyond_follow(httpd, fire_ice, wiring," in src and
+          'remote.alerts.raise_("lasers", text)' in src,
+          "ltc serve starts the listener and raises a lasers alert")
+    print("  ok")
+
+
 def test_lasers_lamp_follows_the_beyond_link():
     section("BEYOND exited at 03:27 and the Lasers lamp said lit for hours "
             "(2026-10-23): the watch says up, lost or unknown, a look older "
@@ -143698,6 +143816,7 @@ if __name__ == "__main__":
         test_disarm_all_end_to_end_rearms_without_a_cycle,
         test_group_disarm_is_confirmed_or_forced,
         test_group_disarm_across_two_screens_real_flamesafe,
+        test_beyond_timeline_following_is_checked_each_show,
         test_lasers_lamp_follows_the_beyond_link,
         test_this_pc_includes_its_own_addresses_and_loopback_adapters,
         test_a_laser_without_its_calibration_cue_says_what_and_where,
