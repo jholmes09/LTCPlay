@@ -3910,9 +3910,8 @@ class Service:
                      if start_at is not None else "")
             back = [w for w in ("flames", "lasers") if w in off]
             again = ("" if not back else
-                     f" The {' and '.join(back)} were disarmed. To bring "
-                     f"them back in this show, arm them again: they are "
-                     f"checked again then.")
+                     f" The {' and '.join(back)} were disarmed. Arm again "
+                     f"to bring them back.")
             return {"ok": True, "text": f"Continue anyway: the show starts "
                                         f"now{where}, late. Left off for "
                                         f"this show: "

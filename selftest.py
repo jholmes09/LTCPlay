@@ -111569,12 +111569,12 @@ def test_rearming_brings_back_flames_and_lasers_left_off():
         return
     S, svc, c, run = n.S, n.svc, n.c, n.w.runner
     check(c.outputs_off == {"flames"} and len(n.disarms) == 1 and
-          "show 1 runs with the flames left off because the flame link "
-          "failed its check" in n.disarms[0] and n.groups[0] == set(),
+          n.disarms[0] == "show 1 runs with the flames off, the flame "
+          "link failed its check" and n.groups[0] == set(),
           f"the flames are left off, and every flame group is disarmed "
           f"for it, with why: {c.outputs_off} {n.disarms}")
-    check("The flames were disarmed. To bring them back in this show, arm "
-          "them again: they are checked again then." in n.answer,
+    check(n.answer.endswith("The flames were disarmed. Arm again to bring "
+                            "them back."),
           f"the answer says they were disarmed and how to get them back: "
           f"{n.answer}")
     _no_dashes(n.answer + n.disarms[0], "Continue anyway's answer")
@@ -111590,9 +111590,9 @@ def test_rearming_brings_back_flames_and_lasers_left_off():
                        "is no arm")
     # A hold from a screen: the check runs as the hold begins.
     ref = run.arm_refusal()
-    check(n.ran == ["Flame link"] and "left off for this show" in ref and
-          why in ref and "Nothing was armed" in ref and
-          "hold again in" not in ref,
+    check(n.ran == ["Flame link"] and ref == "Nothing was armed: the "
+          f"flame link still fails its check ({why}). Fix it, then hold "
+          "again.",
           f"a screen's hold with the link still failing is let go with "
           f"the reason: {ref}")
     _no_dashes(ref, "the arm refusal")
@@ -111608,9 +111608,9 @@ def test_rearming_brings_back_flames_and_lasers_left_off():
     said = [t for t, f in n.lines if "Flames NOT armed" in t]
     check(n.ran == ["Flame link"] and c.outputs_off == {"flames"} and
           ("flames", "release") not in _fi_log(n.calls) and
-          len(said) == 1 and "front row was armed in show 1, but the "
-          "flame link still fails its check" in said[0] and why in said[0]
-          and "every flame group was disarmed again" in said[0],
+          said == [f"Flames NOT armed: the flame link still fails its "
+                   f"check ({why}). Every flame group was disarmed again. "
+                   f"Fix it, then arm again."],
           f"armed with the link still failing: checked, nothing "
           f"released, and said: {n.ran} {said}")
     check(len(n.disarms) == 2 and n.groups[0] == set() and
@@ -111628,12 +111628,13 @@ def test_rearming_brings_back_flames_and_lasers_left_off():
     n.groups[0] = {"front row"}
     run.poll()
     _settle(svc, c)
-    said = [t for t, f in n.lines if "flame cues play" in t]
+    said = [t for t, f in n.lines if "flames are back" in t]
     check(c.outputs_off == frozenset() and
           ("flames", "release") in _fi_log(n.calls) and
-          c.snapshot()["applied"]["flames"] == "live" and len(said) == 1
-          and "front row armed again in show 1" in said[0] and
-          "An armed group fires." in said[0] and n.ran == ["Flame link"]
+          c.snapshot()["applied"]["flames"] == "live" and
+          said == ["front row armed in show 1. The flame link passes its "
+                   "check: flames are back for this show."] and
+          n.ran == ["Flame link"]
           and len(n.disarms) == 2 and not n.raised,
           f"armed with the link passing: the flame cues are released for "
           f"the rest of the show, said once, on the check the hold made, "
@@ -111649,8 +111650,10 @@ def test_rearming_brings_back_flames_and_lasers_left_off():
     n = _pr_continued({"Flame link": (False, why)}, armed=("cat-walk",),
                       can_disarm=False)
     S, svc, c, run = n.S, n.svc, n.c, n.w.runner
-    check(any(f and "no way to send it" in t and "Disarm at the Stream "
-              "Deck" in t for t, f in n.started),
+    check(any(f and t.startswith("The flame groups could not be "
+                                 "disarmed (show 1 runs") and
+              t.endswith("Disarm at the Stream Deck.")
+              for t, f in n.started),
           f"a disarm that cannot be sent is said as a fault: {n.started}")
     del n.results["Flame link"]
     for _ in range(3):
@@ -111695,16 +111698,19 @@ def test_rearming_brings_back_flames_and_lasers_left_off():
           f"the lasers are left off, and every laser is disarmed for it; "
           f"the flames are not touched: {c.outputs_off} "
           f"{n.arm.armed_ids()}")
-    check("The lasers were disarmed. To bring them back in this show, arm "
-          "them again" in n.answer, f"and the answer says so: {n.answer}")
+    check(n.answer.endswith("The lasers were disarmed. Arm again to bring "
+                            "them back."),
+          f"and the answer says so: {n.answer}")
     check(n.arm.on_permitted == run.lasers_permitted,
           "arming every laser tells the runner")
     n.arm.arm(list(n.arm.order), who="Andy", confirmed=True)
     _settle(svc, c)
     said = [t for t, f in n.lines if "Lasers NOT armed" in t]
     check(n.ran == ["Lasers"] and c.outputs_off == {"lasers"} and
-          ("lasers", "lit") not in _fi_log(n.calls) and len(said) == 1 and
-          lw in said[0] and n.arm.armed_ids() == [] and
+          ("lasers", "lit") not in _fi_log(n.calls) and
+          said == [f"Lasers NOT armed: the Lasers check still fails "
+                   f"({lw}). Every laser was disarmed again. Fix it, then "
+                   f"arm again."] and n.arm.armed_ids() == [] and
           n.raised == [("lasers", said[0])],
           f"armed with the Lasers check still failing: they stay dark, "
           f"are disarmed again, and an alert says why: {said} "

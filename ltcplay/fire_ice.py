@@ -2771,18 +2771,17 @@ class ShowRunner:
         raises."""
         fn = self.flames_disarm
         if fn is None:
-            self._note(f"Every flame group should be disarmed ({why}), but "
-                       f"this engine has no way to send it. Disarm at the "
-                       f"Stream Deck.", fault=True, action="flames off",
-                       outcome="no disarm")
+            self._note(f"The flame groups could not be disarmed ({why}). "
+                       f"Disarm at the Stream Deck.", fault=True,
+                       action="flames off", outcome="no disarm")
             return
         try:
             fn(why)
         except Exception as e:                   # noqa: BLE001
-            self._note(f"Every flame group should be disarmed ({why}), but "
-                       f"the disarm failed ({type(e).__name__}: {e}). "
-                       f"Disarm at the Stream Deck.", fault=True,
-                       action="flames off", outcome="disarm failed")
+            self._note(f"The flame groups could not be disarmed ({why}; "
+                       f"{type(e).__name__}: {e}). Disarm at the Stream "
+                       f"Deck.", fault=True, action="flames off",
+                       outcome="disarm failed")
 
     def _disarm_lasers(self, why):
         """Every laser disarmed through the conductor's own hook (the
@@ -2800,14 +2799,11 @@ class ShowRunner:
         how they come back (_rearm_tick, lasers_permitted)."""
         if "flames" in off:
             self._disarm_flames(
-                f"show {n} runs with the flames left off because the "
-                f"flame link failed its check; arm again to bring them "
-                f"back, and it is checked again then")
+                f"show {n} runs with the flames off, the flame link "
+                f"failed its check")
         if "lasers" in off:
             self._disarm_lasers(
-                f"show {n} runs with the lasers left off because their "
-                f"check failed; arm them again to bring them back, and "
-                f"they are checked again then")
+                f"show {n} runs with the lasers off, their check failed")
 
     def _check_one(self, name, show=None):
         """(ok, sentence) of one rig check run now. No rig check here:
@@ -2875,16 +2871,12 @@ class ShowRunner:
                 time.monotonic() - b["ok_at"] <= self.BACK_FRESH_S
             if not fresh and not self._flame_check(b):
                 b["want"] = None
-                text = (f"Flames NOT armed. {groups} was armed in show "
-                        f"{n}, but the flame link still fails its check "
-                        f"({b['fail'][0]}), so nothing can fire and every "
-                        f"flame group was disarmed again. Fix it, then "
-                        f"arm again: it is checked again then.")
+                text = (f"Flames NOT armed: the flame link still fails "
+                        f"its check ({b['fail'][0]}). Every flame group "
+                        f"was disarmed again. Fix it, then arm again.")
                 self._note(text, fault=True, action="flames back",
                            outcome="refused", show=n)
-                self._disarm_flames(
-                    f"{groups} was armed in show {n}, but the flame link "
-                    f"still fails its check")
+                self._disarm_flames("the flame link still fails its check")
                 self._alert("flames", text)
                 return
             with self._lock:
@@ -2899,10 +2891,8 @@ class ShowRunner:
             b["want"] = None
             self._no_longer_off("flames")
             self._note(
-                f"{groups} armed again in show {n}, whose flames "
-                f"Continue anyway had left off. The flame link passes its "
-                f"check now, so the flame cues play for the rest of this "
-                f"show. An armed group fires.", fault=True,
+                f"{groups} armed in show {n}. The flame link passes its "
+                f"check: flames are back for this show.", fault=True,
                 action="flames back", outcome="released", show=n)
         except Exception as e:                   # noqa: BLE001
             self._note(f"Bringing the flames back hit an error "
@@ -2930,9 +2920,8 @@ class ShowRunner:
                 return ""
             f = b.get("fail")
             if f is not None and now - f[1] <= self.BACK_FRESH_S:
-                return (f"The flames were left off for this show, and the "
-                        f"flame link still fails its check ({f[0]}). "
-                        f"Nothing was armed. Fix it, then hold again.")
+                return (f"Nothing was armed: the flame link still fails "
+                        f"its check ({f[0]}). Fix it, then hold again.")
             if not b.get("checking"):
                 b["checking"] = True
 
@@ -2944,10 +2933,9 @@ class ShowRunner:
                 self._spawn(look)
                 f = b.get("fail")
                 if f is not None:    # checked on this thread (selftest)
-                    return (f"The flames were left off for this show, and "
-                            f"the flame link still fails its check "
-                            f"({f[0]}). Nothing was armed. Fix it, then "
-                            f"hold again.")
+                    return (f"Nothing was armed: the flame link still "
+                            f"fails its check ({f[0]}). Fix it, then hold "
+                            f"again.")
             return ""
         except Exception:                        # noqa: BLE001
             return ""
@@ -2969,17 +2957,12 @@ class ShowRunner:
                 n = self._back.get("show")
                 ok, text = self._check_one("Lasers", n)
                 if not ok:
-                    said = (f"Lasers NOT armed. They were armed in show "
-                            f"{n}, but the Lasers check still fails "
-                            f"({text}), so they cannot light and every "
-                            f"laser was disarmed again. Fix it, then arm "
-                            f"the lasers again: they are checked again "
-                            f"then.")
+                    said = (f"Lasers NOT armed: the Lasers check still "
+                            f"fails ({text}). Every laser was disarmed "
+                            f"again. Fix it, then arm again.")
                     self._note(said, fault=True, action="lasers back",
                                outcome="refused", show=n)
-                    self._disarm_lasers(
-                        f"the lasers were armed in show {n}, but the "
-                        f"Lasers check still fails")
+                    self._disarm_lasers("the Lasers check still fails")
                     self._alert("lasers", said)
                     return
                 with self._lock:
@@ -2989,11 +2972,9 @@ class ShowRunner:
                 self.conductor.output_back("lasers", who, screen)
                 self._no_longer_off("lasers")
                 self._note(
-                    f"The lasers were armed again in show {n}, whose "
-                    f"lasers Continue anyway had left off. The Lasers "
-                    f"check passes now, so they light through the laser "
-                    f"gate.", fault=True, action="lasers back",
-                    outcome="released", show=n)
+                    f"Lasers armed in show {n}. The Lasers check passes: "
+                    f"lasers are back for this show.", fault=True,
+                    action="lasers back", outcome="released", show=n)
                 self.conductor.lasers_armed(who, screen)
             except Exception as e:               # noqa: BLE001
                 self._note(f"Bringing the lasers back hit an error "

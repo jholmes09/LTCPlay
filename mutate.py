@@ -16858,18 +16858,16 @@ def build():
  ('re-arm: flames armed with the link still failing stay armed, with no '
   'alert',
   'ltcplay/fire_ice.py',
-  '                self._disarm_flames(\n'
-  '                    f"{groups} was armed in show {n}, but the flame link "\n'
-  '                    f"still fails its check")\n'
+  '                self._disarm_flames("the flame link still fails its check")\n'
   '                self._alert("flames", text)',
   '                pass'),
  ("re-arm: a screen's hold to arm is let through while the flame link "
   "still fails",
   'ltcplay/fire_ice.py',
   '            if f is not None and now - f[1] <= self.BACK_FRESH_S:\n'
-  '                return (f"The flames were left off for this show, and the "',
+  '                return (f"Nothing was armed: the flame link still fails "',
   '            if False:\n'
-  '                return (f"The flames were left off for this show, and the "'),
+  '                return (f"Nothing was armed: the flame link still fails "'),
  ('re-arm: the lasers light though the Lasers check still fails',
   'ltcplay/fire_ice.py',
   '                ok, text = self._check_one("Lasers", n)\n'

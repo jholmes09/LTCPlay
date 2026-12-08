@@ -2480,15 +2480,10 @@ choices:
   when and every failed check. It is used once per failed check, and not for a check
   more than 10 minutes old. When the show ends, everything it left off
   is back for the next one, which is checked again in full. Flames or
-  lasers that are left off are also disarmed as the show starts (every
-  flame group, as Disarm all flame groups does; every laser), so no lamp
-  reads armed for something that cannot play. To get them back in that
-  same show, arm them again. Arming a flame group has the Flame link check
-  run again as the hold begins, and arming the lasers has the Lasers check
-  run again. Passing, they play for the rest of the show (an armed group
-  fires; the lasers light through the laser gate) and the journal says so.
-  Failing, they are disarmed again and an alert says why; a hold to arm a
-  flame group from a screen is let go with the reason.
+  lasers that are left off are disarmed as the show starts. To get them
+  back in that show, arm again: their check runs as you arm. Passing,
+  they play for the rest of the show. Failing, they are disarmed again
+  and an alert says why.
   Continue anyway
   never gets past a Stop under way, the hold to arm or the flame link's
   rules. The scheduler never continues by itself.
