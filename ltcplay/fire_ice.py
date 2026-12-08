@@ -2735,6 +2735,14 @@ class ShowRunner:
         # reports armed or asked for, or None while its status is not
         # fresh (remote.Remote.live_flame_armed_groups); set by web.serve.
         self.flame_groups = None
+        # (why) -> every flame group disarmed, the way the Rack screen's
+        # Disarm all flame groups does it (remote.Remote.disarm_all), and
+        # (kind, text) -> an alert on every screen; both set by web.serve.
+        # A show whose flames are left off has its groups disarmed, so no
+        # lamp reads armed for something that cannot play (Jeff,
+        # 2026-12-08).
+        self.flames_disarm = None
+        self.alert = None
         # What _rearm_tick knows about this show: the groups armed at the
         # last look, the groups newly armed ("want"), the last check.
         self._back = {}
@@ -2750,6 +2758,56 @@ class ShowRunner:
             return
         threading.Thread(target=fn, args=args, daemon=True,
                          name="ltcplay-rearm-check").start()
+
+    def _alert(self, kind, text):
+        try:
+            if self.alert is not None:
+                self.alert(kind, text)
+        except Exception:                        # noqa: BLE001
+            pass
+
+    def _disarm_flames(self, why):
+        """Every flame group disarmed (flames_disarm), said. Never
+        raises."""
+        fn = self.flames_disarm
+        if fn is None:
+            self._note(f"Every flame group should be disarmed ({why}), but "
+                       f"this engine has no way to send it. Disarm at the "
+                       f"Stream Deck.", fault=True, action="flames off",
+                       outcome="no disarm")
+            return
+        try:
+            fn(why)
+        except Exception as e:                   # noqa: BLE001
+            self._note(f"Every flame group should be disarmed ({why}), but "
+                       f"the disarm failed ({type(e).__name__}: {e}). "
+                       f"Disarm at the Stream Deck.", fault=True,
+                       action="flames off", outcome="disarm failed")
+
+    def _disarm_lasers(self, why):
+        """Every laser disarmed through the conductor's own hook (the
+        laser arm), said by the arm itself. Never raises."""
+        try:
+            fn = self.conductor.lasers_disarm
+            if fn is not None:
+                fn(why, "LTC Player", "engine")
+        except Exception:                        # noqa: BLE001
+            pass
+
+    def _left_off_disarmed(self, n, off):
+        """A show that starts with its flames or lasers left off: they
+        are disarmed too, so the lamps say what is true. Arming again is
+        how they come back (_rearm_tick, lasers_permitted)."""
+        if "flames" in off:
+            self._disarm_flames(
+                f"show {n} runs with the flames left off because the "
+                f"flame link failed its check; arm again to bring them "
+                f"back, and it is checked again then")
+        if "lasers" in off:
+            self._disarm_lasers(
+                f"show {n} runs with the lasers left off because their "
+                f"check failed; arm them again to bring them back, and "
+                f"they are checked again then")
 
     def _check_one(self, name, show=None):
         """(ok, sentence) of one rig check run now. No rig check here:
@@ -2817,14 +2875,17 @@ class ShowRunner:
                 time.monotonic() - b["ok_at"] <= self.BACK_FRESH_S
             if not fresh and not self._flame_check(b):
                 b["want"] = None
-                self._note(
-                    f"{groups} armed, but the flames stay off for show "
-                    f"{n}: they were left off by Continue anyway, and the "
-                    f"flame link still fails its check "
-                    f"({b['fail'][0]}). Nothing fires. Disarm, fix it, "
-                    f"then arm again: it is checked again then.",
-                    fault=True, action="flames back", outcome="refused",
-                    show=n)
+                text = (f"Flames NOT armed. {groups} was armed in show "
+                        f"{n}, but the flame link still fails its check "
+                        f"({b['fail'][0]}), so nothing can fire and every "
+                        f"flame group was disarmed again. Fix it, then "
+                        f"arm again: it is checked again then.")
+                self._note(text, fault=True, action="flames back",
+                           outcome="refused", show=n)
+                self._disarm_flames(
+                    f"{groups} was armed in show {n}, but the flame link "
+                    f"still fails its check")
+                self._alert("flames", text)
                 return
             with self._lock:
                 mine = self._off_seq == seq
@@ -2854,9 +2915,11 @@ class ShowRunner:
         """Why a screen's hold to arm a flame group would be for nothing
         right now, or "" (remote.Remote.arm_refusal, every heartbeat, so
         it never waits). In a show whose flames were left off: the flame
-        link is checked again first, in the background; the hold is let
-        through once that check has passed, and refused with the reason
-        while it fails."""
+        link is checked again in the background as the hold begins. The
+        hold goes on meanwhile (the check takes a fraction of the hold);
+        it is let go with the reason once the check has failed. A hold
+        that fills before a failing check ends is undone by _flames_back
+        (disarmed again, with an alert)."""
         try:
             if "flames" not in self.conductor.outputs_off:
                 return ""
@@ -2879,17 +2942,13 @@ class ShowRunner:
                     finally:
                         b["checking"] = False
                 self._spawn(look)
-                if b.get("ok_at") is not None:
-                    return ""        # checked on this thread (selftest)
                 f = b.get("fail")
-                if f is not None:
+                if f is not None:    # checked on this thread (selftest)
                     return (f"The flames were left off for this show, and "
                             f"the flame link still fails its check "
                             f"({f[0]}). Nothing was armed. Fix it, then "
                             f"hold again.")
-            return ("The flames were left off for this show. The flame "
-                    "link is being checked again now: hold again in 2 "
-                    "seconds.")
+            return ""
         except Exception:                        # noqa: BLE001
             return ""
 
@@ -2910,13 +2969,18 @@ class ShowRunner:
                 n = self._back.get("show")
                 ok, text = self._check_one("Lasers", n)
                 if not ok:
-                    self._note(
-                        f"The lasers were armed, but stay dark for show "
-                        f"{n}: they were left off by Continue anyway, and "
-                        f"the Lasers check still fails ({text}). Fix it, "
-                        f"then disarm and arm the lasers again.",
-                        fault=True, action="lasers back",
-                        outcome="refused", show=n)
+                    said = (f"Lasers NOT armed. They were armed in show "
+                            f"{n}, but the Lasers check still fails "
+                            f"({text}), so they cannot light and every "
+                            f"laser was disarmed again. Fix it, then arm "
+                            f"the lasers again: they are checked again "
+                            f"then.")
+                    self._note(said, fault=True, action="lasers back",
+                               outcome="refused", show=n)
+                    self._disarm_lasers(
+                        f"the lasers were armed in show {n}, but the "
+                        f"Lasers check still fails")
+                    self._alert("lasers", said)
                     return
                 with self._lock:
                     mine = self._off_seq == seq
@@ -3364,6 +3428,9 @@ class ShowRunner:
                        f"{', '.join(sorted(off))} left off for this show.",
                        fault=True, action="pre-roll", outcome="degraded",
                        show=n)
+            # Off the show's own start: the disarm takes the screens' arm
+            # lock and journals.
+            self._spawn(self._left_off_disarmed, n, frozenset(off))
         return frozenset(off)
 
     def _clear_look(self, s, n):

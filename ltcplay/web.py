@@ -3390,6 +3390,10 @@ def serve(folder, port=7878, bind="127.0.0.1", defaults=None, sd=None,
             wiring.runner.flame_groups = \
                 httpd.remote.live_flame_armed_groups
             httpd.remote.flames_off_refusal = wiring.runner.arm_refusal
+            wiring.runner.flames_disarm = lambda why: \
+                httpd.remote.disarm_all_because(why)
+            wiring.runner.alert = lambda kind, text: \
+                httpd.remote.alerts.raise_(kind, text)
         httpd_schedule.start()
         _close_before_fire_ice = httpd.server_close
 

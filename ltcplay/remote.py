@@ -10679,6 +10679,18 @@ class Remote:
                                "Resume."}
             return
 
+    def disarm_all_because(self, why):
+        """Every flame group disarmed by the engine itself, with why
+        (fire_ice.ShowRunner: a show that runs with its flames left off,
+        Jeff 2026-12-08: a lamp must not read armed for something that
+        cannot play). The Rack screen's Disarm all flame groups, pressed
+        by LTC Player: a plain disarm through the Stream Deck, or the
+        forced one when that cannot be trusted to land."""
+        self._journal("LTC Player", "engine", "disarm all", "engine",
+                      f"LTC Player disarms every flame group: {why}.",
+                      fault=True)
+        return self.disarm_all("LTC Player", "engine")
+
     def disarm_all(self, who, screen):
         """Disarm all flame groups: a PLAIN disarm (Jeff, 2026-10-23), the
         same thing a group's own Disarm is, for every group at once: handed

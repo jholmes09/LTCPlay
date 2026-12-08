@@ -16843,6 +16843,26 @@ def build():
   '            if not self._up_ok or self._look != PLAYING or \\\n'
   '                    self._done_gen != self._gen:',
   '            if False:'),
+ ('re-arm: a show with its flames left off leaves every group armed',
+  'ltcplay/fire_ice.py',
+  '        if "flames" in off:\n'
+  '            self._disarm_flames(',
+  '        if False:\n'
+  '            self._disarm_flames('),
+ ('re-arm: a show with its lasers left off leaves every laser armed',
+  'ltcplay/fire_ice.py',
+  '        if "lasers" in off:\n'
+  '            self._disarm_lasers(',
+  '        if False:\n'
+  '            self._disarm_lasers('),
+ ('re-arm: flames armed with the link still failing stay armed, with no '
+  'alert',
+  'ltcplay/fire_ice.py',
+  '                self._disarm_flames(\n'
+  '                    f"{groups} was armed in show {n}, but the flame link "\n'
+  '                    f"still fails its check")\n'
+  '                self._alert("flames", text)',
+  '                pass'),
  ("re-arm: a screen's hold to arm is let through while the flame link "
   "still fails",
   'ltcplay/fire_ice.py',
