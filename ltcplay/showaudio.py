@@ -1594,12 +1594,29 @@ def _raise_priority():
         pass
 
 
+def _keep_memory():
+    """Windows, in the installed app only (its ltcwin module): the audio
+    process's memory, the decoded show audio, stays in RAM
+    (ltcwin.keep_memory, show PC 2026-12-07: it was read back from disk
+    all through every show). Anywhere else it does nothing. Never
+    raises."""
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        import ltcwin
+        ltcwin.say_keep_memory("ltcplay audio", ltcwin.AUDIO_RAM_MB,
+                               share=16)
+    except Exception:
+        pass
+
+
 def child_main(conn, arr, spec):
     """The audio process. Runs until told to close, or until the main
     program goes away (its end of the pipe closes), so the sound never
     outlives the program that started it. Only one runs at a time on this
     computer: a second refuses, says so, and exits."""
     _raise_priority()
+    _keep_memory()
     try:
         from . import onlyone
         try:

@@ -48,6 +48,7 @@ def main():
     stopped = threading.Event()
     ending = ltcwin.stop_cleanly_at_shutdown("flamesafe", stopped)
     ltcwin.say_keep_time("flamesafe")
+    ltcwin.say_keep_memory("flamesafe")
     if ltcwin.boosted():
         # flamesafe's tick loop runs on this, its main thread.
         import threading

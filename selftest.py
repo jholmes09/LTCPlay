@@ -12389,6 +12389,136 @@ def _winpkg():
     return ltcwin, supervisor, done
 
 
+def test_windows_show_programs_keep_their_memory_in_ram():
+    section("show PC (2026-12-07): each show program asks Windows for "
+            "Normal memory priority and says what it was; the engine and "
+            "the show audio process also ask that their memory is never "
+            "taken out of RAM, capped by the PC's RAM; a refusal is said, "
+            "never raised")
+    ltcwin, _sup, done = _winpkg()
+
+    class K32:
+        def __init__(self, pri=2, ram_gb=16, ws_ok=(True,), set_ok=True):
+            self.pri, self.ram_gb, self.set_ok = pri, ram_gb, set_ok
+            self.ws_ok = list(ws_ok)
+            self.sets, self.ws = [], []
+
+        def GetCurrentProcess(self):
+            return -1
+
+        def GetProcessInformation(self, proc, cls, ref, n):
+            if self.pri is None:
+                return 0
+            ref._obj.value = self.pri
+            return 1
+
+        def SetProcessInformation(self, proc, cls, ref, n):
+            self.sets.append((cls, ref._obj.value, n))
+            return 1 if self.set_ok else 0
+
+        def GlobalMemoryStatusEx(self, ref):
+            ref._obj.ullTotalPhys = self.ram_gb << 30
+            return 1
+
+        def SetProcessWorkingSetSizeEx(self, proc, lo, hi, flags):
+            self.ws.append((lo, hi, flags))
+            return 1 if self.ws_ok.pop(0) else 0
+    try:
+        k = K32(pri=2)
+        got = ltcwin.keep_memory(k32=k)
+        check(got == ["memory priority Normal (it was Low)"] and
+              k.sets == [(0, 5, 4)] and not k.ws,
+              f"a low memory priority is set to Normal and said; with no "
+              f"size asked for, nothing else: {got} {k.sets}")
+        k = K32(pri=5)
+        got = ltcwin.keep_memory(k32=k)
+        check(got == ["memory priority Normal (as it was)"] and not k.sets,
+              f"already Normal: nothing is set: {got}")
+        k = K32(pri=None, set_ok=False)
+        got = ltcwin.keep_memory(k32=k)
+        check(len(got) == 1 and "NOT set to Normal" in got[0] and
+              "not known" in got[0],
+              f"Windows refusing is said, with what it was: {got}")
+        k = K32(pri=3)
+        got = ltcwin.keep_memory(ltcwin.ENGINE_RAM_MB, k32=k)
+        check(ltcwin.ENGINE_RAM_MB == 2048 and
+              got[1] == "2048 MB of its memory stays in RAM" and
+              k.ws == [(2048 << 20, 4096 << 20, 0x1 | 0x8)],
+              f"the engine on a 16 GB PC: a hard minimum of 2048 MB, no "
+              f"hard maximum: {got} {k.ws}")
+        k = K32(ram_gb=8)
+        got = ltcwin.keep_memory(ltcwin.ENGINE_RAM_MB, k32=k)
+        check(got[1].startswith("1024 MB") and k.ws[0][0] == 1024 << 20,
+              f"never more than an eighth of the PC's RAM: {got}")
+        k = K32(ram_gb=16)
+        got = ltcwin.keep_memory(ltcwin.AUDIO_RAM_MB, share=16, k32=k)
+        check(got[1].startswith("1024 MB"),
+              f"the show audio process: 1024 MB on a 16 GB PC: {got}")
+        k = K32(ws_ok=(False, True))
+        asked = []
+        got = ltcwin.keep_memory(256, k32=k,
+                                 allow=lambda: asked.append(1) or True)
+        check(asked == [1] and len(k.ws) == 2 and
+              got[1] == "256 MB of its memory stays in RAM",
+              f"refused at first: the right to raise the working set is "
+              f"switched on and it is asked again: {got}")
+        k = K32(ws_ok=(False,))
+        got = ltcwin.keep_memory(256, k32=k, allow=lambda: False)
+        check(len(k.ws) == 1 and "NOT kept in RAM (256 MB asked for" in
+              got[1], f"refused for good: said, not raised: {got}")
+
+        class Boom(K32):
+            def GetProcessInformation(self, *a):
+                raise OSError("no such call")
+        got = ltcwin.keep_memory(64, k32=Boom())
+        check(len(got) == 1 and got[0].startswith("could not ask Windows"),
+              f"a failure inside is one sentence: {got}")
+        if ltcwin.WINDOWS:
+            got = ltcwin.keep_memory(64)
+            check(len(got) == 2 and not any("NOT" in g or "could not" in g
+                                            for g in got),
+                  f"on this Windows machine both took: {got}")
+        else:
+            check(ltcwin.keep_memory(64) == [],
+                  "not Windows: it does nothing")
+        said = []
+        ltcwin.say_keep_memory("x", emit=said.append)
+        check(said == [] if not ltcwin.WINDOWS else
+              (len(said) == 1 and said[0].startswith("x: Windows memory: ")),
+              f"one line in the program's log: {said}")
+    finally:
+        done()
+    root = os.path.dirname(os.path.abspath(__file__))
+
+    def src(*parts):
+        with open(os.path.join(root, *parts), encoding="utf-8") as fh:
+            return fh.read()
+    eng = src("packaging", "windows", "entry_engine.py")
+    check('ltcwin.say_keep_memory("ltcplay", ltcwin.ENGINE_RAM_MB)' in eng
+          and '", ".join(ltcwin.keep_memory(64))' in eng,
+          "the engine asks at start, and its self-check says what the "
+          "built app got")
+    check('ltcwin.say_keep_memory("flamesafe")' in
+          src("packaging", "windows", "entry_flamesafe.py") and
+          'ltcwin.say_keep_memory("ltcplay-deck")' in
+          src("packaging", "windows", "entry_deck.py") and
+          "got = ltcwin.keep_memory()" in
+          src("packaging", "windows", "supervisor.py"),
+          "flamesafe, the Stream Deck program and the supervisor ask for "
+          "the memory priority only")
+    from ltcplay import showaudio as sa
+    import inspect
+    cm = inspect.getsource(sa.child_main)
+    check("_raise_priority()\n    _keep_memory()\n" in cm and
+          'say_keep_memory("ltcplay audio", ltcwin.AUDIO_RAM_MB,' in
+          inspect.getsource(sa._keep_memory),
+          "the show audio process asks for its own as it starts")
+    sa._keep_memory()
+    check(True, "and outside the installed Windows app that does nothing "
+                "and never raises")
+    print("  ok")
+
+
 def test_windows_supervisor_lock_is_machine_wide():
     section("Windows app: the supervisor's single-copy lock is a Global\\ "
             "mutex, so a second supervisor in another Windows session or "
@@ -142544,6 +142674,7 @@ if __name__ == "__main__":
         test_windows_shutdown_stops_the_show_programs_cleanly,
         test_windows_supervisor_end_of_session_and_engine_refusal,
         test_windows_supervisor_one_flamesafe_config_for_all,
+        test_windows_show_programs_keep_their_memory_in_ram,
         test_windows_supervisor_lock_is_machine_wide,
         test_the_scheduler_engine_is_pure,
         test_schedule_restart_keeps_tonight,
