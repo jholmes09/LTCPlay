@@ -16820,8 +16820,42 @@ def build():
   '            pass'),
  ('lasers: attaching the arm never tells it about the conductor',
   'ltcplay/fire_ice.py',
-  '            arm.on_permitted = self.conductor.lasers_armed',
+  '            arm.on_permitted = self.conductor.lasers_armed\n'
+  '            if self.runner is not None:\n'
+  '                arm.on_permitted = self.runner.lasers_permitted',
   '            pass'),
+ ('re-arm: the flame cues come back though the flame link still fails '
+  'its check',
+  'ltcplay/fire_ice.py',
+  '            if not fresh and not self._flame_check(b):',
+  '            if False:'),
+ ('re-arm: a flame group armed since before the show brings the flames '
+  'back',
+  'ltcplay/fire_ice.py',
+  '            if was is None:\n'
+  '                return\n'
+  '            if now - was:',
+  '            if was is None:\n'
+  '                was = frozenset()\n'
+  '            if now - was:'),
+ ('re-arm: the flame cues are released while the show is on Hold',
+  'ltcplay/conductor.py',
+  '            if not self._up_ok or self._look != PLAYING or \\\n'
+  '                    self._done_gen != self._gen:',
+  '            if False:'),
+ ("re-arm: a screen's hold to arm is let through while the flame link "
+  "still fails",
+  'ltcplay/fire_ice.py',
+  '            if f is not None and now - f[1] <= self.BACK_FRESH_S:\n'
+  '                return (f"The flames were left off for this show, and the "',
+  '            if False:\n'
+  '                return (f"The flames were left off for this show, and the "'),
+ ('re-arm: the lasers light though the Lasers check still fails',
+  'ltcplay/fire_ice.py',
+  '                ok, text = self._check_one("Lasers", n)\n'
+  '                if not ok:',
+  '                ok, text = self._check_one("Lasers", n)\n'
+  '                if False:'),
  ('lasers: ltc serve never hands the laser arm to the conductor',
   'ltcplay/web.py',
   '            httpd.fire_ice.attach_laser_arm(httpd.morning.laser_arm)',

@@ -1148,6 +1148,41 @@ class Conductor:
             return done("The lasers are armed and come back through the "
                         "laser gate.")
 
+    def output_back(self, output, who="", screen=""):
+        """A person armed again in a show whose `output` ("flames" or
+        "lasers") a Continue anyway left off, and its check passes now
+        (fire_ice.ShowRunner, Jeff 2026-12-08: getting up and running mid
+        show is better than no show): it is no longer left off.
+
+        Lasers: only the record changes; lasers_armed() lights them,
+        through the laser gate. Flames: the flame cues are released, and
+        only in a show that is up with nothing running (as lasers_armed);
+        anything else is refused and nothing changes, so the caller asks
+        again. flamesafe still decides what fires: a group that is not
+        armed stays at zero."""
+        with self._lock:
+            if output not in self.outputs_off:
+                return done(f"The {output} are not left off.")
+            if output == "lasers":
+                self.outputs_off = self.outputs_off - {output}
+                self._note(f"The lasers are no longer left off for this "
+                           f"show, asked for by {self._who(who, screen)}.",
+                           action="lasers back", who=who, screen=screen)
+                return done("The lasers are no longer left off.")
+            if output != "flames":
+                return self._refused("Bringing an output back", f"{output} "
+                                     "cannot be brought back this way.")
+            if not self._up_ok or self._look != PLAYING or \
+                    self._done_gen != self._gen:
+                return self._refused("Releasing the flame cues", "the show "
+                                     "is not up yet (on Hold, or still "
+                                     "coming up).")
+            self.outputs_off = self.outputs_off - {output}
+            self._accept("Flame cues back", PLAYING, who, screen,
+                         fade_s=0.0, resume=False, flames_only=True)
+            return done("The flame cues are released for the rest of this "
+                        "show.")
+
     def lasers_kept_armed(self):
         """True while the latest request is a Programming Pause that kept
         the lasers armed (hold with disarm_lasers False) and the look is
@@ -1306,7 +1341,7 @@ class Conductor:
                        outcome="cancelled")
             self._announcing = None
         self._gen += 1
-        if not params.get("lasers_only"):
+        if not (params.get("lasers_only") or params.get("flames_only")):
             self._up_ok = False
         self._accepted_at = time.monotonic()
         want = {"label": label, "look": look, "who": who, "screen": screen}
@@ -1581,6 +1616,12 @@ class Conductor:
         """PLAYING: music back, video and pixels up, then (once the timecode
         moves) the lasers through the gate and the flame cues last."""
         fade, a = want["fade_s"], self._applied
+        if want.get("flames_only"):
+            # output_back("flames"): the show is up already; only the
+            # flame cues, which a Continue anyway had left at zero.
+            self._step(gen, "flames", LIVE, "flame cues released", progress,
+                       self.show.flames_release)
+            return
         if want.get("lasers_only"):
             # lasers_armed(): the show is up already; only the lasers. A
             # Programming Play from's show waits for the timecode to move

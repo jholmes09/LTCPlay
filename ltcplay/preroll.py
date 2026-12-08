@@ -929,6 +929,26 @@ class PreRoll:
                        outcome="recheck failed")
             return []
 
+    def check_now(self, names, show=None):
+        """Run the named checks now (RETRY_S at most) and return their
+        items: a person armed again in a show whose flames or lasers were
+        left off (fire_ice.ShowRunner). Not a run: no verdict, alert or
+        journal line changes. A check that cannot be run (another check
+        under way, an error) comes back failed. Never raises."""
+        names = [n for n in names if any(c[0] == n for c in self.checks)]
+        try:
+            if not names or not self._one.acquire(timeout=RETRY_S + 1.0):
+                raise RuntimeError("the rig check is busy")
+            try:
+                return self._run_checks(lambda: False, show, only=names,
+                                        deadline=self._clock() + RETRY_S)
+            finally:
+                self._one.release()
+        except Exception as e:                   # noqa: BLE001
+            return [self._item(n, True, False,
+                               f"it could not be checked ({e})")
+                    for n in names]
+
     def consume(self, r):
         """Continue anyway used this failed check: never again."""
         with self._lock:

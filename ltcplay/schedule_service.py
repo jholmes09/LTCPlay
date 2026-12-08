@@ -3909,10 +3909,15 @@ class Service:
                             "off": off, "failed": failed}
             where = (f" from the cue {start_at['cue']['name']}"
                      if start_at is not None else "")
+            back = [w for w in ("flames", "lasers") if w in off]
+            again = ("" if not back else
+                     f" To bring the {' and '.join(back)} back in this "
+                     f"show, arm them again: they are checked again then.")
             return {"ok": True, "text": f"Continue anyway: the show starts "
                                         f"now{where}, late. Left off for "
                                         f"this show: "
-                                        f"{', '.join(sorted(off)) or 'nothing'}."}
+                                        f"{', '.join(sorted(off)) or 'nothing'}."
+                                        f"{again}"}
         self.performer.continue_off = None
         return got
 

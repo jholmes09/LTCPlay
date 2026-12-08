@@ -2350,6 +2350,10 @@ class Remote:
         # The rig check before each show (preroll.PreRoll), set by
         # web.serve with the scheduler's; None without one.
         self.preroll = None
+        # () -> why a hold to arm a flame group is for nothing in a show
+        # whose flames were left off, or "" (fire_ice.ShowRunner.
+        # arm_refusal), set by web.serve; None without Fire & Ice.
+        self.flames_off_refusal = None
         # Where this engine really listens, set by web.serve:
         # {"addresses": [...], "port": int, "why": sentence or ""}. None
         # (a Remote built without serve) reads "not known".
@@ -6113,6 +6117,14 @@ class Remote:
         why = self.live_flame_arm_refusal(gname)
         if why:
             return why
+        # A show whose flames a Continue anyway left off: the flame link
+        # is checked again before a hold is let through
+        # (fire_ice.ShowRunner.arm_refusal; set by web.serve).
+        off = getattr(self, "flames_off_refusal", None)
+        if off is not None:
+            why = off()
+            if why:
+                return why
         seen = self._deck_seen
         if seen is None or self.clock() - seen > self.DECK_QUIET_S:
             return (f"The Stream Deck program has not read this engine in "

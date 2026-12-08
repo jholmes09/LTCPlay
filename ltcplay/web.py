@@ -3384,6 +3384,12 @@ def serve(folder, port=7878, bind="127.0.0.1", defaults=None, sd=None,
         # The rig check before each show (preroll.py), before the
         # scheduler's first tick.
         _attach_preroll(httpd, fire_ice, fstatus)
+        if wiring.runner is not None:
+            # Arming again in a show whose flames were left off
+            # (fire_ice.ShowRunner._rearm_tick, arm_refusal).
+            wiring.runner.flame_groups = \
+                httpd.remote.live_flame_armed_groups
+            httpd.remote.flames_off_refusal = wiring.runner.arm_refusal
         httpd_schedule.start()
         _close_before_fire_ice = httpd.server_close
 

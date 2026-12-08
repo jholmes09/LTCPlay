@@ -2476,7 +2476,16 @@ choices:
   open so the booth sees what is degraded, and the journal records who,
   when and every failed check. It is used once per failed check, and not for a check
   more than 10 minutes old. When the show ends, everything it left off
-  is back for the next one, which is checked again in full. Continue anyway
+  is back for the next one, which is checked again in full. To get the
+  flames or the lasers back in that same show, arm them again: a flame
+  group newly armed has the Flame link check run again, and arming the
+  lasers has the Lasers check run again. Passing, they play for the rest
+  of the show (an armed group fires; the lasers light through the laser
+  gate) and the journal says so. Failing, they stay off and the journal
+  says why; a hold to arm a flame group from a screen is refused with the
+  reason until the check passes. A flame group that was already armed
+  when the show started does not count: disarm it and arm it again.
+  Continue anyway
   never gets past a Stop under way, the hold to arm or the flame link's
   rules. The scheduler never continues by itself.
 
