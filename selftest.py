@@ -53357,6 +53357,98 @@ def test_flame_link_encode_is_byte_for_byte_the_same():
     print("  ok")
 
 
+def test_flames_disarmed_by_flamesafe_itself_raise_an_alert():
+    section("flames (Jeff, 2026-12-08): a flame group that was armed and "
+            "is taken down by flamesafe itself, the Stream Deck still "
+            "asking for it, raises a 'flames' alert naming the groups and "
+            "the reason; a person's disarm, or a Stop, Hold or disarm "
+            "sent from here, raises none; it clears by itself once they "
+            "are armed again")
+    import tempfile
+    from ltcplay import remote as RM
+    t = [1000.0]
+    rm = RM.Remote(None, None, folder=tempfile.mkdtemp(), log=lambda x: None,
+                   clock=lambda: t[0])
+    groups = {}
+    stale = [False]
+
+    def g(name, armed, wanted, reason=""):
+        groups[name] = {"name": name, "armed": armed, "wanted": wanted,
+                        "reason": reason}
+    rm.flame_status = types.SimpleNamespace(
+        view=lambda: {"stale": stale[0], "groups": list(groups.values())})
+
+    def flames():
+        return [a for a in rm.alerts.open() if a.kind == "flames"]
+    for n in ("front row", "cat-walk", "wave flamer"):
+        g(n, "armed", True)
+    rm._self_disarm_work()
+    check(not flames(), "armed, the first look: nothing")
+    # The engine froze: flamesafe took two down, the deck still asks.
+    t[0] += 60
+    g("front row", "held", True, "cycle the arm")
+    g("cat-walk", "held", True, "cycle the arm")
+    rm._self_disarm_work()
+    al = flames()
+    check(len(al) == 1 and al[0].text.startswith(
+          "Flames DISARMED by flamesafe: front row, cat-walk (cycle the "
+          "arm). Disarm, then hold to arm."),
+          f"two groups taken down by flamesafe: one alert naming them and "
+          f"the reason: {[a.text for a in al]}")
+    _no_dashes(al[0].text if al else "", "the self disarm alert")
+    rm._self_disarm_work()
+    check(len(flames()) == 1, "said once, not on every look")
+    stale[0] = True
+    g("front row", "armed", True)
+    g("cat-walk", "armed", True)
+    rm._self_disarm_work()
+    check(len(flames()) == 1, "a status that is not fresh neither raises "
+                              "nor clears")
+    stale[0] = False
+    g("cat-walk", "held", True, "cycle the arm")
+    rm._self_disarm_work()
+    check(len(flames()) == 1, "one of them still down: the alert stays")
+    g("cat-walk", "off", False)          # a person disarmed it instead
+    rm._self_disarm_work()
+    check(not flames(), "every group it named armed again, or no longer "
+                        "asked for: it clears by itself")
+    # A person's disarm: no longer asked for. No alert.
+    g("wave flamer", "off", False)
+    rm._self_disarm_work()
+    check(not flames(), "a group a person disarmed is no alert")
+    # A Stop, Hold or disarm sent from here just now is that press's own.
+    g("front row", "armed", True)
+    rm._self_disarm_work()
+    rm.cancel_holds("Stop was pressed")
+    t[0] += 1.0
+    g("front row", "held", True, "cycle the arm")
+    rm._self_disarm_work()
+    check(not flames(), "taken down within 5 s of a Stop from here: that "
+                        "press's doing, no alert")
+    g("front row", "armed", True)
+    rm._self_disarm_work()
+    t[0] += rm.SELF_DISARM_QUIET_S + 1
+    g("front row", "held", True, "the show program stopped answering")
+    rm._self_disarm_work()
+    al = flames()
+    check(len(al) == 1 and al[0].text.startswith(
+          "Flames DISARMED by flamesafe: front row (the show program "
+          "stopped answering). Disarm, then hold to arm."),
+          f"later, by itself again: an alert for the one "
+                      f"group: {[a.text for a in al]}")
+    rm.alerts.clear(kind="flames", action="Acknowledge")
+    rm._self_disarm_work()
+    check(not flames() and rm._self_disarm is None,
+          "acknowledged: gone, and not raised again for the same loss")
+    rm.flame_status = None
+    rm._self_disarm_work()
+    check(True, "no flamesafe status in this engine: nothing, no raise")
+    import inspect
+    check("self._self_disarm_work()" in inspect.getsource(
+          RM.Remote._booth_work), "the alert worker looks on every beat")
+    print("  ok")
+
+
 def test_flame_frame_timing_alert_and_systems_line():
     section("flame link timing (2026-10-29): frames over 100 ms in the last "
             "hour raise a display only 'timing' alert in plain words (again "
@@ -143357,6 +143449,7 @@ if __name__ == "__main__":
         test_flame_link_frame_timing_counts_and_journals,
         test_flame_link_sender_not_held_by_other_threads,
         test_flame_link_encode_is_byte_for_byte_the_same,
+        test_flames_disarmed_by_flamesafe_itself_raise_an_alert,
         test_flame_frame_timing_alert_and_systems_line,
         test_flame_timing_alert_only_in_a_fire_window,
         test_flame_serve_keeps_frames_on_time,

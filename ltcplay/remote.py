@@ -2376,6 +2376,11 @@ class Remote:
         self.flame_link_get = None
         self._timing_said = 0
         self._timing_alert_id = None  # the "timing" alert raised here
+        # Flame groups flamesafe disarmed by itself (_self_disarm_work):
+        # each group's (armed, wanted) at the last look, and the alert
+        # raised for the groups it took down: (alert id, their names).
+        self._flames_seen = None
+        self._self_disarm = None
         self._timing_keep = False     # ...had a gap over TIMING_CLICK_MS
         self._timing_link = None      # ...from this link's counts
         self._timing_last_t = None    # the newest late frame handled
@@ -4298,6 +4303,7 @@ class Remote:
     def _booth_work(self):
         """The booth note again for alerts still open. Never raises."""
         self._frame_timing_work()
+        self._self_disarm_work()
         self._follow_work()
         try:
             self.alerts.tick()
@@ -4434,6 +4440,67 @@ class Remote:
     # acknowledges it; shorter ones clear by themselves once the last hour
     # has none (Jeff, 2026-11-18). Display only either way.
     TIMING_CLICK_MS = 250
+
+    # After a Stop, a Hold or a disarm sent from here, a group going down
+    # this soon is that press's doing, not flamesafe's own.
+    SELF_DISARM_QUIET_S = 5.0
+
+    def _self_disarm_work(self):
+        """A flame group that was armed and is not any more while the
+        Stream Deck still asks for it was taken down by flamesafe itself
+        (the show program stopped answering for 500 ms, a fault, a
+        lockout), not by a person: a "flames" alert on every screen names
+        the groups and flamesafe's own reason (Jeff, 2026-12-08: if
+        something gets disarmed automatically, the operator should know.
+        Show PC, 12-04 to 12-07: five engine freezes disarmed armed
+        groups, and the only sign was the Stream Deck's flashing keys).
+        A group a person disarmed is no longer asked for, and a Stop, Hold
+        or disarm sent from here in the last SELF_DISARM_QUIET_S is that
+        press's own. The alert clears by itself once every group it names
+        is armed again or no longer asked for. On the alert worker; sends
+        nothing anywhere. Never raises."""
+        try:
+            fs = self.flame_status
+            fl = fs.view() if fs is not None else None
+            if not fl or fl.get("stale"):
+                return                   # not known: neither raise nor clear
+            now = {g["name"]: (g.get("armed") == "armed", bool(g.get(
+                "wanted")), str(g.get("reason") or ""))
+                for g in fl.get("groups") or []}
+            was, self._flames_seen = self._flames_seen, now
+            up = self._self_disarm
+            if up is not None:
+                aid, names = up
+                if not any(a.id == aid for a in self.alerts.open()):
+                    self._self_disarm = None     # acknowledged
+                elif all(now.get(n, (False, False))[0] or
+                         not now.get(n, (False, False))[1] for n in names):
+                    self._self_disarm = None
+                    self.alerts.clear(kind="flames", id=aid,
+                                      action="Confirm",
+                                      who="LTC Player (the groups are "
+                                          "armed again, or disarmed by a "
+                                          "person)", screen="engine")
+            if was is None:
+                return
+            down = [n for n, (armed, wanted, _r) in now.items()
+                    if was.get(n, (False,))[0] and not armed and wanted]
+            if not down:
+                return
+            mono = self.clock()
+            with self._arm_lock:
+                cuts = [c for c in self._arm_cut.values() if c is not None]
+            if any(0 <= mono - c[0] <= self.SELF_DISARM_QUIET_S
+                   for c in cuts):
+                return                   # a Stop, Hold or disarm from here
+            why = "; ".join(sorted({now[n][2] for n in down if now[n][2]}))
+            text = (f"Flames DISARMED by flamesafe: {', '.join(down)}"
+                    + (f" ({why})" if why else "")
+                    + ". Disarm, then hold to arm.")
+            a = self.alerts.raise_("flames", text)
+            self._self_disarm = (getattr(a, "id", None), tuple(down))
+        except Exception:                        # noqa: BLE001
+            pass
 
     def _frame_timing_work(self):
         """Flame frames late (flamelink.FrameTiming, 2026-10-29): on the
