@@ -76,6 +76,10 @@ class Listener:
         s = (self._factory or (lambda: socket.socket(
             socket.AF_INET, socket.SOCK_DGRAM)))()
         s.bind((self.host, self.port))
+        try:
+            self.port = int(s.getsockname()[1])   # port 0: the one given
+        except Exception:                        # noqa: BLE001
+            pass
         s.settimeout(0.5)
         self._sock = s
         self._thread = threading.Thread(target=self._run, daemon=True,

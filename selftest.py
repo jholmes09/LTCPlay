@@ -97773,11 +97773,8 @@ def test_beyond_timeline_following_is_checked_each_show():
     check(V([-3.0, 9.5], 0.0, 10.0) == "not following",
           "a mark from before the show or after the wait does not count")
     # A real socket on loopback.
-    probe = _so.socket(_so.AF_INET, _so.SOCK_DGRAM)
-    probe.bind(("127.0.0.1", 0))
-    port = probe.getsockname()[1]
-    probe.close()
-    real = BF.Listener(port).start()
+    real = BF.Listener(0).start()
+    port = real.port
     try:
         tx = _so.socket(_so.AF_INET, _so.SOCK_DGRAM)
         tx.sendto(msg, ("127.0.0.1", port))
