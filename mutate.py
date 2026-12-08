@@ -16774,17 +16774,23 @@ def build():
   '        fn(f"{what} pressed by {self._who(who, screen)}", who, screen)\n'
   '        if False:\n'
   '            e = None'),
- ('lasers: re-arming lights a show whose flame cues are not released',
+ ('lasers: re-arming lights a show that did not finish coming up',
   'ltcplay/conductor.py',
   '            if self._look != PLAYING or self._done_gen != self._gen or \\\n'
-  '                    self._applied["flames"] != LIVE:',
+  '                    not self._up_ok:',
   '            if self._look != PLAYING or self._done_gen != self._gen:'),
  ('lasers: re-arming starts a new sequence over one still running',
   'ltcplay/conductor.py',
   '            if self._look != PLAYING or self._done_gen != self._gen or \\\n'
-  '                    self._applied["flames"] != LIVE:',
+  '                    not self._up_ok:',
   '            if self._look != PLAYING or \\\n'
-  '                    self._applied["flames"] != LIVE:'),
+  '                    not self._up_ok:'),
+ ('lasers: a show whose flames Continue anyway left off cannot have its '
+  'lasers armed back',
+  'ltcplay/conductor.py',
+  '        self._came_up(gen)\n'
+  '        if "flames" in off:',
+  '        if "flames" in off:'),
  ('lasers: re-arming runs the whole up sequence, not only the lasers',
   'ltcplay/conductor.py',
   '        if want.get("lasers_only"):\n'
