@@ -140635,6 +140635,57 @@ out.onSchedule = [TAB, ASKED, g("net-restart").disabled];
 # date is said on the Schedule tab and in the top line.
 # ---------------------------------------------------------------------------
 
+def test_ui2_page_asks_who_it_is_until_the_engine_says():
+    section("2.0 page: it asks the engine who it is until it is told, so a "
+            "rack screen whose first question went unanswered (the show PC "
+            "just started, 2026-12-07) is not left reading 'Only on the "
+            "show PC' with show control out of reach")
+    import shutil
+    _one, two = _ui2_pages()
+    check("\nwhoamiUntilKnown(true);\n</script>" in two,
+          "the page starts by asking until it knows")
+    node = shutil.which("node")
+    if not node:
+        check(not IN_CI, "node is missing on this CI runner")
+        print("  ok")
+        return
+    fn = _js_function(two, "whoamiUntilKnown") or ""
+    m = re.search(r"^const WHOAMI_RETRY_MS = \d+;$", two, re.M)
+    js = (m.group(0) if m else "") + "\n" + fn + r"""
+let ME = null, ASKED = 0, POLLS = 0, SAID = [], TIMERS = [], COACH = 0;
+const whoami = async () => { ASKED++; if(ASKED < 4) throw new Error("timed out"); ME = {local:true}; };
+const say = (a, b, c) => SAID.push(a);
+const startPolling = () => POLLS++;
+const coachMaybe = () => COACH++;
+globalThis.setTimeout = (f, ms) => TIMERS.push([f, ms]);
+(async () => {
+  const first = await whoamiUntilKnown(true);
+  const out = {first, asked1:ASKED, polls:POLLS, said:SAID.slice(), wait:TIMERS.map(t => t[1])};
+  for(let i = 0; i < 10 && !ME; i++){ const t = TIMERS.shift(); await t[0](); }
+  out.asked = ASKED; out.me = ME; out.said2 = SAID.length; out.polls2 = POLLS;
+  out.left = TIMERS.map(t => t[1]);
+  console.log(JSON.stringify(out));
+})();
+"""
+    r = _node_js(node, js, capture_output=True, text=True, timeout=30)
+    try:
+        o = json.loads(r.stdout)
+    except ValueError:
+        o = {}
+    check(o.get("first") is False and o.get("asked1") == 1 and
+          o.get("polls") == 1 and
+          o.get("said") == ["Cannot reach the show PC."] and
+          o.get("wait") == [1000],
+          f"unanswered: said once, the status loop started, and it asks "
+          f"again in a second: {o} {r.stderr[-300:]}")
+    check(o.get("asked") == 4 and o.get("me") == {"local": True} and
+          o.get("said2") == 1 and o.get("polls2") == 1 and
+          o.get("left") == [1500],
+          f"it goes on asking until it is answered, says nothing more, and "
+          f"then stops asking: {o}")
+    print("  ok")
+
+
 def test_special_dates_example_ships_no_closure():
     section("special dates (Thanksgiving 2026): the shipped example "
             "schedule closes no date and has no date exception at all; "
@@ -142830,6 +142881,7 @@ if __name__ == "__main__":
         test_ui2_show_pc_tools_driven,
         test_ui2_set_once_cards_are_on_settings_not_schedule,
         test_ui2_settings_tab_whole_reload_and_restart_poll,
+        test_ui2_page_asks_who_it_is_until_the_engine_says,
         test_ui2_op_text_shapes_text_with_dom_nodes_only,
         test_special_dates_example_ships_no_closure,
         test_special_dates_engine_round_trip_and_tonight_said,
