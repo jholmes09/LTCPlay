@@ -97820,6 +97820,10 @@ def test_lasers_lamp_follows_the_beyond_link():
           "BEYOND was running and is not any more" in al[0]["text"],
           f"and an alert says so: {al}")
     _no_dashes(al[0]["text"] if al else "", "the BEYOND alert")
+    check("Every laser was disarmed" in al[0]["text"] and
+          "arm the lasers again once it is back" in al[0]["text"],
+          f"the alert says the lasers were disarmed and need arming "
+          f"again: {al[0]['text']}")
     t[0] += 3600                         # hours later, still dead
     r.beyond_watch.check_once()
     check(lamp() == ("bad", "LINK LOST") and
@@ -97863,6 +97867,74 @@ def test_lasers_lamp_follows_the_beyond_link():
     st = r2.status(RM.Ctx(True, "127.0.0.1"))
     check((st.get("beyond_link") or {}).get("link") == "lost",
           f"the page is told: {st.get('beyond_link')}")
+    # 2026-12-07: BEYOND closed and reopened with every laser armed. The
+    # new BEYOND has its laser output off, so every laser is disarmed
+    # here and a person arms again.
+    disarmed = []
+    r3 = RM.Remote(types.SimpleNamespace(session=None), sched,
+                   folder=tempfile.gettempdir(), clock=lambda: t[0])
+    r3.morning = types.SimpleNamespace(
+        lasers_disarm_now=lambda why, who="", screen="":
+        disarmed.append((why, who, screen)))
+    seen = []
+
+    def probe():
+        return res[0]
+    probe.pids = frozenset({"20092"})
+    res[0] = True
+
+    def changed(link, why):
+        seen.append((link, why))
+        r3.beyond_link_changed(link, why)
+    r3.beyond_watch = BW.BeyondWatch(probe, clock=lambda: t[0],
+                                     on_change=changed)
+    r3.beyond_watch.check_once()
+    check(not disarmed, "BEYOND running: nothing is disarmed")
+    res[0] = False
+    r3.beyond_watch.check_once()
+    check(len(disarmed) == 1 and disarmed[0][1:] == ("LTC Player",
+                                                     "engine") and
+          "arm the lasers again once BEYOND is running" in disarmed[0][0],
+          f"BEYOND gone: every laser is disarmed, by the engine, with "
+          f"why: {disarmed}")
+    _no_dashes(disarmed[0][0] if disarmed else "", "the disarm's reason")
+    res[0] = True
+    probe.pids = frozenset({"14100"})
+    r3.beyond_watch.check_once()
+    check(len(disarmed) == 1 and seen[-1][0] == "up",
+          "BEYOND back: nothing arms by itself, and nothing more is "
+          "disarmed")
+    # Closed and started again between two looks: only the process id
+    # shows it. A loss, then back.
+    del seen[:]
+    probe.pids = frozenset({"777"})
+    r3.beyond_watch.check_once()
+    check([s[0] for s in seen] == ["lost", "up"] and
+          seen[0][1] == "BEYOND was closed and started again" and
+          len(disarmed) == 2,
+          f"a new process id is a restart: lost, then up, and every "
+          f"laser disarmed: {seen} {len(disarmed)}")
+    al = [a["text"] for a in r3.alerts.view() if a["kind"] == "lasers"]
+    check(al and al[-1].startswith(
+          "BEYOND was closed and started again. A BEYOND "
+          "that is started again has its laser output off, so every laser "
+          "was disarmed: arm the lasers again."),
+          f"and its alert says what to do: {al}")
+    del seen[:]
+    probe.pids = frozenset({"777", "778"})
+    r3.beyond_watch.check_once()
+    probe.pids = frozenset({"778"})
+    r3.beyond_watch.check_once()
+    check(seen == [] and len(disarmed) == 2,
+          "a process id still there from the last look is no restart")
+    out = '"BEYOND.exe","14100","Console","1","257,000 K"\r\n' \
+          '"explorer.exe","9","Console","1","1 K"\r\n'
+    got = BW.windows_probe(lambda *a, **k: types.SimpleNamespace(
+        stdout=out))
+    check(got is True and BW.windows_probe.pids == frozenset({"14100"}),
+          f"the Windows probe keeps BEYOND's process ids: "
+          f"{BW.windows_probe.pids}")
+    BW.windows_probe.pids = None
     print("  ok")
 
 
