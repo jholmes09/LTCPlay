@@ -809,9 +809,9 @@ function prerollChoice(pr, sch){
   return {continued:false, text:"The rig check before " + String(f.label || "the show") + " FAILED: " + bad.join("; ") + "." + re,
           // What failed is checked again at the press (2026-12-07), so
           // this says what is left off only as of the last check.
-          confirm:"Hold to continue anyway: what failed is checked once more as you press, and the show starts now, late, with whatever still fails left off for this show" +
-            (off.length ? " (as it stands: " + off.join(", ") + ")" : "") +
-            ". Failed at the last check: " + bad.join("; ") + ".",
+          confirm:"Hold to continue anyway. Failed checks run again first. The show starts now, late, without whatever still fails" +
+            (off.length ? " (now: " + off.join(", ") + ")" : "") +
+            ". Failed: " + bad.join("; ") + ".",
           holdMs:Math.round(1000 * (typeof p.continue_hold_s === "number" ? p.continue_hold_s : 1))};
 }
 // The alert hold (alerthold.py): the state card's word and sentence while

@@ -21905,10 +21905,10 @@ def build():
   'lamps',
   'ltcplay/preroll.py',
   '        if not bad:\n'
-  '            self._note(f"LTC Player itself froze for {froze:.1f} s during "',
+  '            self._note(f"LTC Player froze for {froze:.1f} s during "',
   '        if not bad:\n'
   '            return items\n'
-  '            self._note(f"LTC Player itself froze for {froze:.1f} s during "'),
+  '            self._note(f"LTC Player froze for {froze:.1f} s during "'),
  ('pre-roll: Continue anyway takes a check that still fails as passing',
   'ltcplay/preroll.py',
   '                r["items"] = [dict(got[i["name"]]) if i["name"] in got\n',

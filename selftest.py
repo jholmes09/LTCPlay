@@ -110584,14 +110584,13 @@ def test_preroll_names_its_own_freeze_and_checks_again():
           f"not, and the show is not held: {r['state']} {ran}")
     said = [t for t, k in lines if k.get("outcome") == "froze"]
     check(len(said) == 1 and
-          "LTC Player itself froze for 3.0 s during the rig check before "
-          "show 8 (19:15): this program, not the rig." in said[0] and
-          "the 2 that failed (Audio, Flame link) are run again now" in
-          said[0] and "needs arming again" in said[0],
+          said[0] == "LTC Player froze for 3.0 s during the rig check "
+          "before show 8 (19:15). Checking again: Audio, Flame link. Flame "
+          "groups that were armed need arming again." and True,
           f"the journal says the program froze, what is run again, and "
           f"that armed flame groups need arming again: {said}")
-    check("Audio OK (checked twice: this program froze for 3.0 s during "
-          "the first check)" in r["text"] and "Lasers OK" in r["text"] and
+    check("Audio OK (checked twice after a 3.0 s freeze)" in r["text"] and
+          "Lasers OK" in r["text"] and
           r.get("froze_s") == 3.0,
           f"the per-device line says which were checked twice: "
           f"{r['text']}")
@@ -110603,8 +110602,8 @@ def test_preroll_names_its_own_freeze_and_checks_again():
     pr = build()
     r = pr.run(("n", 9), "show 9")
     check(r["state"] == "failed" and r["failed"] == {"Audio"} and
-          "Audio FAILED: took no audio for a second; checked twice: this "
-          "program froze for 3.0 s during the first check" in r["text"] and
+          "Audio FAILED: took no audio for a second; checked twice after "
+          "a 3.0 s freeze" in r["text"] and
           ran.count("Audio") == 2,
           f"a device that is down fails twice and holds the show: "
           f"{r['state']} {r['text']}")
@@ -110628,8 +110627,9 @@ def test_preroll_names_its_own_freeze_and_checks_again():
     r = pr.run(("n", 11), "show 11")
     said = [t for t, k in lines if k.get("outcome") == "froze"]
     check(r["state"] == "passed" and len(ran) == 3 and len(said) == 1 and
-          "froze for 1.2 s" in said[0] and "Every check still passed" in
-          said[0] and "needs arming again" in said[0],
+          said[0] == "LTC Player froze for 1.2 s during the rig check "
+          "before show 11. Every check passed. Flame groups that were "
+          "armed need arming again.",
           f"a freeze that failed nothing is still said, with the arm "
           f"lamps: {said}")
     # Without a watch (every other PreRoll): exactly as before.
@@ -111454,7 +111454,7 @@ def test_preroll_continue_anyway_checks_again_before_leaving_anything_off():
     rows = [x["text"] for x in svc.journal
             if x.get("action") == "continue anyway"]
     check(rows and "the Stream Deck program is not live (not heard)" in
-          rows[-1] and "checked again just now, Flame link passing" in
+          rows[-1] and "; now passing: Flame link" in
           rows[-1] and "with lasers left off for this show" in rows[-1],
           f"journaled: what failed, what passes now, what is left off: "
           f"{rows[-1:]}")
@@ -111870,7 +111870,7 @@ const t = (c, m) => { if(!c) out.push(m); };
 const pr = {state:"failed", continue_hold_s:1, show_check:{label:"show 1 (18:00)", off:["video"], items:[{name:"Audio", ok:true, required:true}, {name:"Video", ok:false, required:true, text:"MadMapper did not answer the timecode"}]}};
 const ch = prerollChoice(pr, {state:"HOLD"});
 t(ch && /FAILED: Video: MadMapper did not answer the timecode\./.test(ch.text) && !/Audio/.test(ch.text), "the failed items: " + JSON.stringify(ch));
-t(ch && /what failed is checked once more as you press, and the show starts now, late, with whatever still fails left off for this show \(as it stands: video\)/.test(ch.confirm) && /Failed at the last check: Video/.test(ch.confirm) && ch.holdMs === 1000, "the confirm text: " + JSON.stringify(ch));
+t(ch && /^Hold to continue anyway\. Failed checks run again first\. The show starts now, late, without whatever still fails \(now: video\)\. Failed: Video/.test(ch.confirm) && ch.holdMs === 1000, "the confirm text: " + JSON.stringify(ch));
 t(prerollChoice(pr, {state:"SHOW"}) === null, "not during a show");
 const cont = prerollChoice({continued:{by:"Andy", off:["lasers", "video"], failed:"Video: x"}}, {state:"SHOW"});
 t(cont && cont.continued && /Continued anyway by Andy, late\. Left off for this show: lasers, video/.test(cont.text), "during the continued show: " + JSON.stringify(cont));

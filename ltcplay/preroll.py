@@ -538,28 +538,23 @@ class PreRoll:
             return items
         label = r.get("label") or "the show"
         r["froze_s"] = round(froze, 1)
-        arms = ("flamesafe disarms every flame group when no frame "
-                "reaches it for 500 ms, so look at the arm lamps: a group "
-                "that was armed needs arming again")
+        # flamesafe disarms every group after 500 ms without a frame.
+        arms = "Flame groups that were armed need arming again."
         bad = [i["name"] for i in items if not i["ok"]]
         if not bad:
-            self._note(f"LTC Player itself froze for {froze:.1f} s during "
-                       f"the rig check before {label}. Every check still "
-                       f"passed. {arms[0].upper() + arms[1:]}.",
+            self._note(f"LTC Player froze for {froze:.1f} s during "
+                       f"the rig check before {label}. Every check "
+                       f"passed. {arms}",
                        fault=True, outcome="froze")
             return items
-        self._note(f"LTC Player itself froze for {froze:.1f} s during the "
-                   f"rig check before {label}: this program, not the rig. "
-                   f"A check that asks whether something was heard from "
-                   f"lately fails after that with nothing wrong, so the "
-                   f"{len(bad)} that failed ({', '.join(bad)}) are run "
-                   f"again now. {arms[0].upper() + arms[1:]}.", fault=True,
+        self._note(f"LTC Player froze for {froze:.1f} s during the rig "
+                   f"check before {label}. Checking again: "
+                   f"{', '.join(bad)}. {arms}", fault=True,
                    outcome="froze")
         again = {i["name"]: i for i in self._run_checks(
             stop, show, only=bad,
             deadline=max(self._deadline, self._clock() + RETRY_S))}
-        twice = (f"checked twice: this program froze for {froze:.1f} s "
-                 f"during the first check")
+        twice = f"checked twice after a {froze:.1f} s freeze"
         out = []
         for i in items:
             j = again.get(i["name"])
@@ -914,18 +909,17 @@ class PreRoll:
                     if i["required"] and not i["ok"])
             label = r.get("label") or "the show"
             self._note(
-                f"Continue anyway{' by ' + str(by) if by else ''}: the "
-                f"{len(bad)} check(s) that failed before {label} were run "
-                f"again first. "
+                f"Continue anyway{' by ' + str(by) if by else ''}, "
+                f"checked again before {label}. "
                 + (f"Passing now: {', '.join(fixed)}. " if fixed else "")
                 + (f"Still failing: {', '.join(still)}."
-                   if still else "Nothing fails any more."),
+                   if still else "All pass now."),
                 fault=bool(still), outcome="rechecked")
             return fixed
         except Exception as e:                   # noqa: BLE001
-            self._note(f"Continue anyway: the failed checks could not be "
-                       f"run again ({type(e).__name__}: {e}); what failed "
-                       f"before stays failed.", fault=True,
+            self._note(f"Continue anyway: the checks could not be run "
+                       f"again ({type(e).__name__}: {e}). What failed "
+                       f"stays failed.", fault=True,
                        outcome="recheck failed")
             return []
 
