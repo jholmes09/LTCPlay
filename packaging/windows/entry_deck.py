@@ -39,6 +39,7 @@ def main():
     # The arm link's keepalive must not be throttled either; the deck
     # keeps its normal priority (it is not the frame sender).
     ltcwin.say_keep_time("ltcplay-deck", above_normal=False)
+    ltcwin.say_keep_memory("ltcplay-deck")
     from ltcplay import streamdeck
     _bench_virtual_deck(streamdeck)
     _bench_deck_pacing(streamdeck)

@@ -1700,6 +1700,11 @@ def run_loop(open_page=False):
         "threads at Highest, the Stream Deck program at Above normal; each "
         "program's log says what Windows agreed to" if priority_boost_on()
         else "OFF (showpc.json \"priority_boost\": false)"))
+    # The supervisor's own memory priority, which the programs it starts
+    # may take after it (ltcwin.keep_memory; each also asks for its own).
+    got = ltcwin.keep_memory()
+    if got:
+        log("Windows memory: " + ", ".join(got))
     keep_awake(True)
     contained = start_containment()
     next_contain = 0.0
