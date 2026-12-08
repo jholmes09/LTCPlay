@@ -97820,8 +97820,8 @@ def test_lasers_lamp_follows_the_beyond_link():
           "BEYOND was running and is not any more" in al[0]["text"],
           f"and an alert says so: {al}")
     _no_dashes(al[0]["text"] if al else "", "the BEYOND alert")
-    check("Every laser was disarmed" in al[0]["text"] and
-          "arm the lasers again once it is back" in al[0]["text"],
+    check("Every laser was disarmed. Arm them again once BEYOND is back."
+          in al[0]["text"],
           f"the alert says the lasers were disarmed and need arming "
           f"again: {al[0]['text']}")
     t[0] += 3600                         # hours later, still dead
@@ -97894,7 +97894,8 @@ def test_lasers_lamp_follows_the_beyond_link():
     r3.beyond_watch.check_once()
     check(len(disarmed) == 1 and disarmed[0][1:] == ("LTC Player",
                                                      "engine") and
-          "arm the lasers again once BEYOND is running" in disarmed[0][0],
+          disarmed[0][0] == "BEYOND stopped or restarted. Arm the lasers "
+          "again once it is running",
           f"BEYOND gone: every laser is disarmed, by the engine, with "
           f"why: {disarmed}")
     _no_dashes(disarmed[0][0] if disarmed else "", "the disarm's reason")
@@ -97910,15 +97911,14 @@ def test_lasers_lamp_follows_the_beyond_link():
     probe.pids = frozenset({"777"})
     r3.beyond_watch.check_once()
     check([s[0] for s in seen] == ["lost", "up"] and
-          seen[0][1] == "BEYOND was closed and started again" and
+          seen[0][1] == "BEYOND restarted" and
           len(disarmed) == 2,
           f"a new process id is a restart: lost, then up, and every "
           f"laser disarmed: {seen} {len(disarmed)}")
     al = [a["text"] for a in r3.alerts.view() if a["kind"] == "lasers"]
     check(al and al[-1].startswith(
-          "BEYOND was closed and started again. A BEYOND "
-          "that is started again has its laser output off, so every laser "
-          "was disarmed: arm the lasers again."),
+          "BEYOND restarted. Every laser was disarmed. Arm them "
+          "again."),
           f"and its alert says what to do: {al}")
     del seen[:]
     probe.pids = frozenset({"777", "778"})

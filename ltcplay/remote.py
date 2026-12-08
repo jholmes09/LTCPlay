@@ -11462,17 +11462,14 @@ class Remote:
             # (up, unknown, lost is a loss too: review of PR #97, P3).
             self._beyond_was_up = False
             from . import beyondwatch as _bw
-            text = (f"BEYOND was closed and started again. A BEYOND that "
-                    f"is started again has its laser output off, so every "
-                    f"laser was disarmed: arm the lasers again."
+            text = (f"BEYOND restarted. Every laser was disarmed. Arm "
+                    f"them again."
                     if why == _bw.RESTARTED else
                     f"BEYOND was running and is not any more ({why}). "
                     f"Nothing sent to it lands, so the Lasers lamp reads "
                     f"LINK LOST until it is back. Start BEYOND and its show again; the lasers are "
                     f"not lit by this program meanwhile. Every laser was "
-                    f"disarmed: a BEYOND that is started again has its "
-                    f"laser output off, so arm the lasers again once it "
-                    f"is back.")
+                    f"disarmed. Arm them again once BEYOND is back.")
             try:
                 self.alerts.raise_("lasers", text)
             except Exception:                    # noqa: BLE001
@@ -11494,10 +11491,8 @@ class Remote:
         try:
             fn = getattr(self.morning, "lasers_disarm_now", None)
             if fn is not None:
-                fn("BEYOND stopped or was started again, and a BEYOND that "
-                   "is started again has its laser output off: arm the "
-                   "lasers again once BEYOND is running", "LTC Player",
-                   "engine")
+                fn("BEYOND stopped or restarted. Arm the lasers again once "
+                   "it is running", "LTC Player", "engine")
         except Exception:                        # noqa: BLE001
             pass
 

@@ -42,7 +42,7 @@ from . import thispc
 INTERVAL_S = 3.0      # one look at the process list every this long
 STALE_S = 10.0        # a look older than this says nothing any more
 # What the watch says of a BEYOND running under new process ids.
-RESTARTED = "BEYOND was closed and started again"
+RESTARTED = "BEYOND restarted"
 IMAGES = ("beyond*.exe",)   # soak_apps.APPS["BEYOND"]["exe"], lower case
 
 
