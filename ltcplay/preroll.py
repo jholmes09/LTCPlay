@@ -909,18 +909,17 @@ class PreRoll:
                     if i["required"] and not i["ok"])
             label = r.get("label") or "the show"
             self._note(
-                f"Continue anyway{' by ' + str(by) if by else ''}: the "
-                f"{len(bad)} check(s) that failed before {label} were run "
-                f"again first. "
+                f"Continue anyway{' by ' + str(by) if by else ''}, "
+                f"checked again before {label}. "
                 + (f"Passing now: {', '.join(fixed)}. " if fixed else "")
                 + (f"Still failing: {', '.join(still)}."
-                   if still else "Nothing fails any more."),
+                   if still else "All pass now."),
                 fault=bool(still), outcome="rechecked")
             return fixed
         except Exception as e:                   # noqa: BLE001
-            self._note(f"Continue anyway: the failed checks could not be "
-                       f"run again ({type(e).__name__}: {e}); what failed "
-                       f"before stays failed.", fault=True,
+            self._note(f"Continue anyway: the checks could not be run "
+                       f"again ({type(e).__name__}: {e}). What failed "
+                       f"stays failed.", fault=True,
                        outcome="recheck failed")
             return []
 

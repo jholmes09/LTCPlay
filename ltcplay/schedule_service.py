@@ -3868,8 +3868,7 @@ class Service:
         off = outputs_off(r["items"])
         bad = [i for i in r["items"] if i["required"] and not i["ok"]]
         if fixed:
-            failed += (f"; checked again just now, "
-                       f"{', '.join(fixed)} passing")
+            failed += f"; now passing: {', '.join(fixed)}"
         left = (", ".join(sorted(off)) + " left off for this show"
                 if off else "nothing left off")
         if any(i["name"] == "MadMapper output" for i in bad):

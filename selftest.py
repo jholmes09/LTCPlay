@@ -111451,7 +111451,7 @@ def test_preroll_continue_anyway_checks_again_before_leaving_anything_off():
     rows = [x["text"] for x in svc.journal
             if x.get("action") == "continue anyway"]
     check(rows and "the Stream Deck program is not live (not heard)" in
-          rows[-1] and "checked again just now, Flame link passing" in
+          rows[-1] and "; now passing: Flame link" in
           rows[-1] and "with lasers left off for this show" in rows[-1],
           f"journaled: what failed, what passes now, what is left off: "
           f"{rows[-1:]}")
@@ -111624,7 +111624,7 @@ const t = (c, m) => { if(!c) out.push(m); };
 const pr = {state:"failed", continue_hold_s:1, show_check:{label:"show 1 (18:00)", off:["video"], items:[{name:"Audio", ok:true, required:true}, {name:"Video", ok:false, required:true, text:"MadMapper did not answer the timecode"}]}};
 const ch = prerollChoice(pr, {state:"HOLD"});
 t(ch && /FAILED: Video: MadMapper did not answer the timecode\./.test(ch.text) && !/Audio/.test(ch.text), "the failed items: " + JSON.stringify(ch));
-t(ch && /what failed is checked once more as you press, and the show starts now, late, with whatever still fails left off for this show \(as it stands: video\)/.test(ch.confirm) && /Failed at the last check: Video/.test(ch.confirm) && ch.holdMs === 1000, "the confirm text: " + JSON.stringify(ch));
+t(ch && /^Hold to continue anyway\. Failed checks run again first\. The show starts now, late, without whatever still fails \(now: video\)\. Failed: Video/.test(ch.confirm) && ch.holdMs === 1000, "the confirm text: " + JSON.stringify(ch));
 t(prerollChoice(pr, {state:"SHOW"}) === null, "not during a show");
 const cont = prerollChoice({continued:{by:"Andy", off:["lasers", "video"], failed:"Video: x"}}, {state:"SHOW"});
 t(cont && cont.continued && /Continued anyway by Andy, late\. Left off for this show: lasers, video/.test(cont.text), "during the continued show: " + JSON.stringify(cont));
