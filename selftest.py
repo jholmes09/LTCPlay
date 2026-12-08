@@ -53440,6 +53440,23 @@ def test_flames_disarmed_by_flamesafe_itself_raise_an_alert():
     rm._self_disarm_work()
     check(not flames() and rm._self_disarm is None,
           "acknowledged: gone, and not raised again for the same loss")
+    # The show's Stop, however long ago this engine sent it (the bench
+    # soak, 2026-12-08: a Stop raised this alert): flamesafe's own reason
+    # says it was commanded.
+    # flamesafe's words, read from its file: nothing here imports it.
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "flamesafe", "composer.py"),
+              encoding="utf-8") as fh:
+        m = re.search(r'^ABORT_DISARMED = "([^"]+)"$', fh.read(), re.M)
+    stopped = m.group(1) if m else ""
+    check(stopped.startswith(rm.STOP_DISARMED) and stopped,
+          f"the reason looked for is flamesafe's own: {stopped!r}")
+    g("cat-walk", "armed", True)
+    rm._self_disarm_work()
+    t[0] += 600
+    g("cat-walk", "held", True, stopped)
+    rm._self_disarm_work()
+    check(not flames(), "a group the show's Stop took down is no alert")
     rm.flame_status = None
     rm._self_disarm_work()
     check(True, "no flamesafe status in this engine: nothing, no raise")
