@@ -84,6 +84,10 @@ def _self_check():
         if bad:
             raise RuntimeError("Windows timekeeping: " + "; ".join(bad))
         yield "Windows timekeeping: " + ", ".join(got)
+        # Said, never a failed self-check: a PC that refuses it still
+        # runs the show as it did before (the selftest on Windows is what
+        # proves the calls).
+        yield "Windows memory: " + ", ".join(ltcwin.keep_memory(64))
 
 
 def main():
@@ -106,6 +110,9 @@ def main():
         # gets the engine's own clean stop, the rig's blackout included.
         ending[0] = ltcwin.stop_cleanly_at_shutdown("ltcplay", stopped)
         ltcwin.say_keep_time("ltcplay")
+        # Its own memory stays in RAM (ltcwin.keep_memory). The show
+        # audio's own process asks for its own (showaudio.child_main).
+        ltcwin.say_keep_memory("ltcplay", ltcwin.ENGINE_RAM_MB)
         if ltcwin.boosted():
             # The flame link's sender at Highest. The show audio's own
             # process raises itself (showaudio.child_main).

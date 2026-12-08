@@ -2350,6 +2350,10 @@ class Remote:
         # The rig check before each show (preroll.PreRoll), set by
         # web.serve with the scheduler's; None without one.
         self.preroll = None
+        # () -> why a hold to arm a flame group is for nothing in a show
+        # whose flames were left off, or "" (fire_ice.ShowRunner.
+        # arm_refusal), set by web.serve; None without Fire & Ice.
+        self.flames_off_refusal = None
         # Where this engine really listens, set by web.serve:
         # {"addresses": [...], "port": int, "why": sentence or ""}. None
         # (a Remote built without serve) reads "not known".
@@ -2372,6 +2376,11 @@ class Remote:
         self.flame_link_get = None
         self._timing_said = 0
         self._timing_alert_id = None  # the "timing" alert raised here
+        # Flame groups flamesafe disarmed by itself (_self_disarm_work):
+        # each group's (armed, wanted) at the last look, and the alert
+        # raised for the groups it took down: (alert id, their names).
+        self._flames_seen = None
+        self._self_disarm = None
         self._timing_keep = False     # ...had a gap over TIMING_CLICK_MS
         self._timing_link = None      # ...from this link's counts
         self._timing_last_t = None    # the newest late frame handled
@@ -4294,6 +4303,7 @@ class Remote:
     def _booth_work(self):
         """The booth note again for alerts still open. Never raises."""
         self._frame_timing_work()
+        self._self_disarm_work()
         self._follow_work()
         try:
             self.alerts.tick()
@@ -4430,6 +4440,67 @@ class Remote:
     # acknowledges it; shorter ones clear by themselves once the last hour
     # has none (Jeff, 2026-11-18). Display only either way.
     TIMING_CLICK_MS = 250
+
+    # After a Stop, a Hold or a disarm sent from here, a group going down
+    # this soon is that press's doing, not flamesafe's own.
+    SELF_DISARM_QUIET_S = 5.0
+
+    def _self_disarm_work(self):
+        """A flame group that was armed and is not any more while the
+        Stream Deck still asks for it was taken down by flamesafe itself
+        (the show program stopped answering for 500 ms, a fault, a
+        lockout), not by a person: a "flames" alert on every screen names
+        the groups and flamesafe's own reason (Jeff, 2026-12-08: if
+        something gets disarmed automatically, the operator should know.
+        Show PC, 12-04 to 12-07: five engine freezes disarmed armed
+        groups, and the only sign was the Stream Deck's flashing keys).
+        A group a person disarmed is no longer asked for, and a Stop, Hold
+        or disarm sent from here in the last SELF_DISARM_QUIET_S is that
+        press's own. The alert clears by itself once every group it names
+        is armed again or no longer asked for. On the alert worker; sends
+        nothing anywhere. Never raises."""
+        try:
+            fs = self.flame_status
+            fl = fs.view() if fs is not None else None
+            if not fl or fl.get("stale"):
+                return                   # not known: neither raise nor clear
+            now = {g["name"]: (g.get("armed") == "armed", bool(g.get(
+                "wanted")), str(g.get("reason") or ""))
+                for g in fl.get("groups") or []}
+            was, self._flames_seen = self._flames_seen, now
+            up = self._self_disarm
+            if up is not None:
+                aid, names = up
+                if not any(a.id == aid for a in self.alerts.open()):
+                    self._self_disarm = None     # acknowledged
+                elif all(now.get(n, (False, False))[0] or
+                         not now.get(n, (False, False))[1] for n in names):
+                    self._self_disarm = None
+                    self.alerts.clear(kind="flames", id=aid,
+                                      action="Confirm",
+                                      who="LTC Player (the groups are "
+                                          "armed again, or disarmed by a "
+                                          "person)", screen="engine")
+            if was is None:
+                return
+            down = [n for n, (armed, wanted, _r) in now.items()
+                    if was.get(n, (False,))[0] and not armed and wanted]
+            if not down:
+                return
+            mono = self.clock()
+            with self._arm_lock:
+                cuts = [c for c in self._arm_cut.values() if c is not None]
+            if any(0 <= mono - c[0] <= self.SELF_DISARM_QUIET_S
+                   for c in cuts):
+                return                   # a Stop, Hold or disarm from here
+            why = "; ".join(sorted({now[n][2] for n in down if now[n][2]}))
+            text = (f"Flames DISARMED by flamesafe: {', '.join(down)}"
+                    + (f" ({why})" if why else "")
+                    + ". Disarm, then hold to arm.")
+            a = self.alerts.raise_("flames", text)
+            self._self_disarm = (getattr(a, "id", None), tuple(down))
+        except Exception:                        # noqa: BLE001
+            pass
 
     def _frame_timing_work(self):
         """Flame frames late (flamelink.FrameTiming, 2026-10-29): on the
@@ -6113,6 +6184,14 @@ class Remote:
         why = self.live_flame_arm_refusal(gname)
         if why:
             return why
+        # A show whose flames a Continue anyway left off: the flame link
+        # is checked again before a hold is let through
+        # (fire_ice.ShowRunner.arm_refusal; set by web.serve).
+        off = getattr(self, "flames_off_refusal", None)
+        if off is not None:
+            why = off()
+            if why:
+                return why
         seen = self._deck_seen
         if seen is None or self.clock() - seen > self.DECK_QUIET_S:
             return (f"The Stream Deck program has not read this engine in "
@@ -10667,6 +10746,18 @@ class Remote:
                                "Resume."}
             return
 
+    def disarm_all_because(self, why):
+        """Every flame group disarmed by the engine itself, with why
+        (fire_ice.ShowRunner: a show that runs with its flames left off,
+        Jeff 2026-12-08: a lamp must not read armed for something that
+        cannot play). The Rack screen's Disarm all flame groups, pressed
+        by LTC Player: a plain disarm through the Stream Deck, or the
+        forced one when that cannot be trusted to land."""
+        self._journal("LTC Player", "engine", "disarm all", "engine",
+                      f"LTC Player disarms every flame group: {why}.",
+                      fault=True)
+        return self.disarm_all("LTC Player", "engine")
+
     def disarm_all(self, who, screen):
         """Disarm all flame groups: a PLAIN disarm (Jeff, 2026-10-23), the
         same thing a group's own Disarm is, for every group at once: handed
@@ -11452,6 +11543,7 @@ class Remote:
                 self._beyond_lost_ver = (self._lasers_ver(cond),)
         if link == "lost":
             self._beyond_lost_ver = ("pending",)
+            self._beyond_gone_disarm()
         if link == "lost" and not getattr(self, "_beyond_was_up", False):
             self._journal("system", "engine", "lasers", "link lost",
                           f"BEYOND: {why}. The Lasers lamp reads LINK LOST "
@@ -11460,10 +11552,15 @@ class Remote:
             # Seen running since the last loss, whatever came between
             # (up, unknown, lost is a loss too: review of PR #97, P3).
             self._beyond_was_up = False
-            text = (f"BEYOND was running and is not any more ({why}). "
+            from . import beyondwatch as _bw
+            text = (f"BEYOND restarted. Every laser was disarmed. Arm "
+                    f"them again."
+                    if why == _bw.RESTARTED else
+                    f"BEYOND was running and is not any more ({why}). "
                     f"Nothing sent to it lands, so the Lasers lamp reads "
                     f"LINK LOST until it is back. Start BEYOND and its show again; the lasers are "
-                    f"not lit by this program meanwhile.")
+                    f"not lit by this program meanwhile. Every laser was "
+                    f"disarmed. Arm them again once BEYOND is back.")
             try:
                 self.alerts.raise_("lasers", text)
             except Exception:                    # noqa: BLE001
@@ -11473,6 +11570,22 @@ class Remote:
             self._journal("system", "engine", "lasers", "link back",
                           "BEYOND is running again on this PC.")
         self._beyond_said = link
+
+    def _beyond_gone_disarm(self):
+        """BEYOND is not running, or was started again (show PC,
+        2026-12-07: BEYOND was closed and reopened with every laser
+        armed here; the new BEYOND had its laser output off and was never
+        sent EnableLaserOutput, while the Laser arm lamp read ARMED for
+        five minutes). Every laser is disarmed, as an engine start does,
+        so the lamp is true and a person arms again, which sends
+        EnableLaserOutput to the BEYOND now running. Never raises."""
+        try:
+            fn = getattr(self.morning, "lasers_disarm_now", None)
+            if fn is not None:
+                fn("BEYOND stopped or restarted. Arm the lasers again once "
+                   "it is running", "LTC Player", "engine")
+        except Exception:                        # noqa: BLE001
+            pass
 
     def laser_fault(self):
         """beyondtc.NOT_SET_UP while the conductor's laser blanking has no

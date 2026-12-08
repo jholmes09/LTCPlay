@@ -10926,7 +10926,23 @@ placeAnn();
 window.addEventListener("resize", placeAnn);
 showTab((location.hash || "").replace("#", ""));
 UI2_READY = true;
-whoami().then(() => setTimeout(coachMaybe, 1500)).catch(e => { say("Cannot reach the show PC.", e.message, "bad"); startPolling(); });
+// The page asks who it is until the engine has said (2026-12-07: on the
+// show PC after a restart the one question it asked went unanswered, so
+// the rack screen read "Only on the show PC" and show control could not
+// be turned on until the page was opened again; a show was lost). The
+// status loop starts at once either way.
+const WHOAMI_RETRY_MS = 1000;
+async function whoamiUntilKnown(first){
+  try{ await whoami(); }
+  catch(e){
+    if(first){ say("Cannot reach the show PC.", e.message, "bad"); startPolling(); }
+    setTimeout(() => whoamiUntilKnown(false), WHOAMI_RETRY_MS);
+    return false;
+  }
+  setTimeout(coachMaybe, 1500);
+  return true;
+}
+whoamiUntilKnown(true);
 </script>
 </body>
 </html>

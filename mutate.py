@@ -16774,17 +16774,23 @@ def build():
   '        fn(f"{what} pressed by {self._who(who, screen)}", who, screen)\n'
   '        if False:\n'
   '            e = None'),
- ('lasers: re-arming lights a show whose flame cues are not released',
+ ('lasers: re-arming lights a show that did not finish coming up',
   'ltcplay/conductor.py',
   '            if self._look != PLAYING or self._done_gen != self._gen or \\\n'
-  '                    self._applied["flames"] != LIVE:',
+  '                    not self._up_ok:',
   '            if self._look != PLAYING or self._done_gen != self._gen:'),
  ('lasers: re-arming starts a new sequence over one still running',
   'ltcplay/conductor.py',
   '            if self._look != PLAYING or self._done_gen != self._gen or \\\n'
-  '                    self._applied["flames"] != LIVE:',
+  '                    not self._up_ok:',
   '            if self._look != PLAYING or \\\n'
-  '                    self._applied["flames"] != LIVE:'),
+  '                    not self._up_ok:'),
+ ('lasers: a show whose flames Continue anyway left off cannot have its '
+  'lasers armed back',
+  'ltcplay/conductor.py',
+  '        self._came_up(gen)\n'
+  '        if "flames" in off:',
+  '        if "flames" in off:'),
  ('lasers: re-arming runs the whole up sequence, not only the lasers',
   'ltcplay/conductor.py',
   '        if want.get("lasers_only"):\n'
@@ -16812,10 +16818,77 @@ def build():
   'ltcplay/fire_ice.py',
   '            arm.disarm_all(reason, who, screen, defer=True)',
   '            pass'),
+ ('lasers: BEYOND stopping or starting again leaves every laser armed',
+  'ltcplay/remote.py',
+  '            self._beyond_lost_ver = ("pending",)\n'
+  '            self._beyond_gone_disarm()',
+  '            self._beyond_lost_ver = ("pending",)'),
+ ('lasers: a BEYOND closed and started again between two looks is not '
+  'seen',
+  'ltcplay/beyondwatch.py',
+  '        if got is True and was and pids and not (pids & was) and \\\n',
+  '        if False and \\\n'),
+ ('flames: a group flamesafe took down by itself raises no alert',
+  'ltcplay/remote.py',
+  '            a = self.alerts.raise_("flames", text)\n'
+  '            self._self_disarm = (getattr(a, "id", None), tuple(down))',
+  '            self._self_disarm = (None, tuple(down))'),
  ('lasers: attaching the arm never tells it about the conductor',
   'ltcplay/fire_ice.py',
-  '            arm.on_permitted = self.conductor.lasers_armed',
+  '            arm.on_permitted = self.conductor.lasers_armed\n'
+  '            if self.runner is not None:\n'
+  '                arm.on_permitted = self.runner.lasers_permitted',
   '            pass'),
+ ('re-arm: the flame cues come back though the flame link still fails '
+  'its check',
+  'ltcplay/fire_ice.py',
+  '            if not fresh and not self._flame_check(b):',
+  '            if False:'),
+ ('re-arm: a flame group armed since before the show brings the flames '
+  'back',
+  'ltcplay/fire_ice.py',
+  '            if was is None:\n'
+  '                return\n'
+  '            if now - was:',
+  '            if was is None:\n'
+  '                was = frozenset()\n'
+  '            if now - was:'),
+ ('re-arm: the flame cues are released while the show is on Hold',
+  'ltcplay/conductor.py',
+  '            if not self._up_ok or self._look != PLAYING or \\\n'
+  '                    self._done_gen != self._gen:',
+  '            if False:'),
+ ('re-arm: a show with its flames left off leaves every group armed',
+  'ltcplay/fire_ice.py',
+  '        if "flames" in off:\n'
+  '            self._disarm_flames(',
+  '        if False:\n'
+  '            self._disarm_flames('),
+ ('re-arm: a show with its lasers left off leaves every laser armed',
+  'ltcplay/fire_ice.py',
+  '        if "lasers" in off:\n'
+  '            self._disarm_lasers(',
+  '        if False:\n'
+  '            self._disarm_lasers('),
+ ('re-arm: flames armed with the link still failing stay armed, with no '
+  'alert',
+  'ltcplay/fire_ice.py',
+  '                self._disarm_flames("the flame link still fails its check")\n'
+  '                self._alert("flames", text)',
+  '                pass'),
+ ("re-arm: a screen's hold to arm is let through while the flame link "
+  "still fails",
+  'ltcplay/fire_ice.py',
+  '            if f is not None and now - f[1] <= self.BACK_FRESH_S:\n'
+  '                return (f"Nothing was armed: the flame link still fails "',
+  '            if False:\n'
+  '                return (f"Nothing was armed: the flame link still fails "'),
+ ('re-arm: the lasers light though the Lasers check still fails',
+  'ltcplay/fire_ice.py',
+  '                ok, text = self._check_one("Lasers", n)\n'
+  '                if not ok:',
+  '                ok, text = self._check_one("Lasers", n)\n'
+  '                if False:'),
  ('lasers: ltc serve never hands the laser arm to the conductor',
   'ltcplay/web.py',
   '            httpd.fire_ice.attach_laser_arm(httpd.morning.laser_arm)',
@@ -17072,8 +17145,8 @@ def build():
   '                pass'),
  ('beyond watch: a process list without BEYOND reads as running',
   'ltcplay/beyondwatch.py',
-  '            return True\n    return False\n',
-  '            return True\n    return True\n'),
+  '    return bool(pids)\n',
+  '    return True\n'),
  ('madmapper watch: a process list without MadMapper reads as running',
   'ltcplay/madmapperwatch.py',
   'IMAGES = ("madmapper*.exe",)',
@@ -21834,6 +21907,25 @@ def build():
   '                items.append(self._item(\n                    name, required, False,\n                    f"no answer within',
   '                items.append(self._item(\n                    name, required, True,\n                    f"no answer within'),
 
+ ('pre-roll: a check that fails again after a freeze counts as passed',
+  'ltcplay/preroll.py',
+  '            if j["ok"]:\n'
+  '                j["note"] = True\n'
+  '            out.append(j)',
+  '            j["ok"] = j["note"] = True\n'
+  '            out.append(j)'),
+ ('pre-roll: a freeze that failed nothing never says to look at the arm '
+  'lamps',
+  'ltcplay/preroll.py',
+  '        if not bad:\n'
+  '            self._note(f"LTC Player froze for {froze:.1f} s during "',
+  '        if not bad:\n'
+  '            return items\n'
+  '            self._note(f"LTC Player froze for {froze:.1f} s during "'),
+ ('pre-roll: Continue anyway takes a check that still fails as passing',
+  'ltcplay/preroll.py',
+  '                r["items"] = [dict(got[i["name"]]) if i["name"] in got\n',
+  '                r["items"] = [dict(got[i["name"]], ok=True) if i["name"] in got\n'),
  ('pre-roll: a failed check raises no alert', 'ltcplay/preroll.py',
   '        if alerts and not manual:\n            self.raise_alert(r["alert"])',
   '        if False:\n            self.raise_alert(r["alert"])'),

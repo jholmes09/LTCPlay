@@ -2464,7 +2464,10 @@ choices:
 - **Hold to continue anyway** (signed in, with the Start now permission):
   hold the button until its dark bar has run across it (the same hold
   time as ever), like Hold to arm; a tap does nothing.
-  Its text lists exactly what is still failing. The show starts NOW, late,
+  Its text lists what failed. At the press the failed checks run again
+  (3 seconds at most), and only what still fails is left off; the answer
+  and the journal say what that was. The show
+  starts NOW, late,
   and what failed stays OFF for that one show: a failed Video gets no
   bank select, no fade up and no timecode; failed Lasers stay blanked
   with no laser output; a failed Flame link leaves every flame cue at
@@ -2476,9 +2479,32 @@ choices:
   open so the booth sees what is degraded, and the journal records who,
   when and every failed check. It is used once per failed check, and not for a check
   more than 10 minutes old. When the show ends, everything it left off
-  is back for the next one, which is checked again in full. Continue anyway
+  is back for the next one, which is checked again in full. Flames or
+  lasers that are left off are disarmed as the show starts. To get them
+  back in that show, arm again: their check runs as you arm. Passing,
+  they play for the rest of the show. Failing, they are disarmed again
+  and an alert says why.
+  Continue anyway
   never gets past a Stop under way, the hold to arm or the flame link's
   rules. The scheduler never continues by itself.
+
+## Is BEYOND following timecode
+
+BEYOND's TC-IN button decides whether its timeline follows the timecode
+LTC Player sends. With it off, every laser command still goes out and
+BEYOND plays no show cue. BEYOND says nothing back by itself, so it is
+made to: a background PangoScript in BEYOND sends one OSC message when
+its timeline passes 2 seconds.
+
+- In ltcplay_fire_ice.json set `beyond_follow_port` (a spare UDP port on
+  this PC, for example 8101; never 8000, which is MadMapper's), then
+  Reload engine. Without the setting nothing is checked.
+- In BEYOND turn OSC output on, to 127.0.0.1 and that port, and run the
+  script that sends `/ltcplay/timeline`.
+- At every show, 8 seconds after its timecode starts: the message came,
+  and the journal says "BEYOND is following timecode"; or it did not, and
+  a Lasers alert says "BEYOND is not following timecode. Turn TC-IN on in
+  BEYOND." The alert clears at the next show that follows.
 
 ## Start at a cue (play-from cues, Show mode)
 
