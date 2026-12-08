@@ -111510,7 +111510,7 @@ def test_preroll_continue_anyway_checks_again_before_leaving_anything_off():
 
 
 def _pr_continued(bad, names=("Audio", "Flame link", "Lasers"),
-                  armed=(), can_disarm=True):
+                  armed=(), can_disarm=True, laser_disarm=True):
     """A night whose rig check failed with `bad`, held at its time, then
     started by Andy's Continue anyway and confirmed. The runner's checks
     run on the calling thread. `n.groups[0]` is what flamesafe reports
@@ -111539,6 +111539,8 @@ def _pr_continued(bad, names=("Audio", "Flame link", "Lasers"),
         n.groups[0] = set()
     if can_disarm:
         run.flames_disarm = disarm
+    if not laser_disarm:
+        c.lasers_disarm = None
     run.alert = lambda kind, text: n.raised.append((kind, text))
     n.now[0] = _den(S, 18, 0, 32)
     r = svc.continue_anyway("Andy", "Rack screen")
@@ -111731,6 +111733,16 @@ def test_rearming_brings_back_flames_and_lasers_left_off():
     n.arm.disarm(list(n.arm.order), who="Andy")
     n.arm.arm(list(n.arm.order), who="Andy", confirmed=True)
     check(n.ran == [], "with nothing left off, no check is run")
+    # The disarm did not reach the laser arm: every laser is still armed
+    # as the show comes up, and left off still keeps them dark.
+    n = _pr_continued({"Lasers": (False, lw)}, laser_disarm=False)
+    S, svc, c, run = n.S, n.svc, n.c, n.w.runner
+    check(len(n.arm.armed_ids()) == 2 and c.outputs_off == {"lasers"} and
+          c.snapshot()["applied"]["lasers"] != "lit" and
+          any("Continue anyway leaves them off" in t for t, _f in
+              n.started + n.lines),
+          f"lasers still armed, left off: the gate is not asked and they "
+          f"stay dark: {c.snapshot()['applied']}")
     # The engine's own disarm is the Rack screen's Disarm all, said.
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, "ltcplay", "web.py"),

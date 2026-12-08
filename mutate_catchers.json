@@ -762,7 +762,7 @@
 "continue anyway: a tap is enough": "test_preroll_continue_anyway_needs_a_signed_in_hold",
 "continue anyway: a used failure can be continued again": "test_preroll_continue_anyway_starts_now_with_failed_outputs_off",
 "continue anyway: an unsigned screen may continue": "test_preroll_continue_anyway_needs_a_signed_in_hold",
-"continue anyway: failed lasers are lit through the gate": "test_preroll_continue_anyway_starts_now_with_failed_outputs_off",
+"continue anyway: failed lasers are lit through the gate": "test_rearming_brings_back_flames_and_lasers_left_off",
 "continue anyway: the choice is not journaled": "test_preroll_continue_anyway_starts_now_with_failed_outputs_off",
 "continue anyway: the flame cues are released after the flame link failed": "test_preroll_continue_anyway_starts_now_with_failed_outputs_off",
 "continue anyway: the next show's check does not end the Continue": "test_preroll_continue_anyway_starts_now_with_failed_outputs_off",
