@@ -53732,6 +53732,192 @@ def test_flame_serve_keeps_frames_on_time():
     print("  ok")
 
 
+def test_collector_keeps_full_collections_off_show_time():
+    section("garbage collection (2026-12-07): Python starts no full "
+            "collection by itself; the engine runs one only between shows, "
+            "sets what it walked aside so the next is short, walks "
+            "everything again only with no show near, and journals any "
+            "collection that held it up")
+    import datetime as _dt
+    import types
+    from ltcplay import collector as CO
+    calls, lines = [], []
+    now, perf = [1000.0], [0.0]
+    cost = {"collect": 0.004}
+    fgc = types.SimpleNamespace(
+        callbacks=[], get_threshold=lambda: (700, 10, 10),
+        set_threshold=lambda *a: calls.append(("threshold",) + a),
+        unfreeze=lambda: calls.append(("unfreeze",)),
+        freeze=lambda: calls.append(("freeze",)))
+
+    def collect():
+        calls.append(("collect",))
+        for cb in list(fgc.callbacks):
+            cb("start", {"generation": 2})
+        perf[0] += cost["collect"]
+        for cb in list(fgc.callbacks):
+            cb("stop", {"generation": 2})
+    fgc.collect = collect
+    state = {"busy": "", "quiet": False}
+    c = CO.Collector(lambda: state["busy"], quiet=lambda: state["quiet"],
+                     journal=lambda t, **f: lines.append((t, f)),
+                     gc_mod=fgc, clock=lambda: now[0],
+                     perf=lambda: perf[0])
+    line = c.setup()
+    check(calls == [("threshold", 700, 10, CO.NEVER)] and
+          len(fgc.callbacks) == 1 and "only between shows" in line and
+          "\u2013" not in line and "\u2014" not in line,
+          f"set up: the third threshold is out of reach, the small "
+          f"collections are as they were, and one plain line: {calls} "
+          f"{line}")
+    del calls[:]
+    check(c.tick() == "idle" and not calls, "nothing is due at once")
+    now[0] += CO.FULL_EVERY_S
+    check(c.tick() == "collected" and
+          calls == [("collect",), ("freeze",)] and not lines,
+          f"idle for long enough: one collection, then what it walked is "
+          f"set aside; a quick one is not journaled: {calls} {lines}")
+    del calls[:]
+    state["busy"] = "a show is up"
+    now[0] += 3 * CO.FULL_EVERY_S
+    check(c.tick() == "waiting" and not calls,
+          "a show is up: no collection, however long it has been")
+    state["busy"] = ""
+    now[0] += 1.0
+    check(c.tick() == "collected" and
+          calls == [("collect",), ("freeze",)],
+          f"the show has ended: one runs at once: {calls}")
+    del calls[:]
+    now[0] += 1.0
+    check(c.tick() == "idle" and not calls, "and then not again until due")
+    # The deep one: only when quiet, at most every DEEP_EVERY_S.
+    now[0] += CO.DEEP_EVERY_S
+    check(c.tick() == "collected" and ("unfreeze",) not in calls,
+          f"a deep collection is due but a show is near: an ordinary one "
+          f"only: {calls}")
+    del calls[:]
+    state["quiet"] = True
+    cost["collect"] = 2.9
+    now[0] += 5.0
+    check(c.tick() == "deep" and
+          calls == [("unfreeze",), ("collect",), ("freeze",)] and
+          len(lines) == 1 and "deep collection" in lines[0][0] and
+          lines[0][0] == "Garbage collection: the deep collection took "
+          "2900 ms." and not lines[0][1].get("fault"),
+          f"quiet: everything is walked again, and how long it took is "
+          f"journaled once, not as a fault: {calls} {lines}")
+    del calls[:], lines[:]
+    now[0] += CO.FULL_EVERY_S
+    cost["collect"] = 0.004
+    check(c.tick() == "collected" and ("unfreeze",) not in calls,
+          "and not again for hours")
+    # A collection Python started itself that held the engine up.
+    for cb in fgc.callbacks:
+        cb("start", {"generation": 1})
+    perf[0] += 0.75
+    for cb in fgc.callbacks:
+        cb("stop", {"generation": 1})
+    check(not lines, "the callback only writes the number down (it can "
+                     "run on any thread, under any lock)")
+    c.tick()
+    check(len(lines) == 1 and lines[0][0] == "Garbage collection: a small "
+          "collection froze the engine for 750 ms (started by Python)."
+          and lines[0][1].get("fault") is True,
+          f"the next beat journals it as a fault, with what it costs: "
+          f"{lines}")
+    del calls[:], lines[:]
+    # Busy without a break: one anyway after MAX_WAIT_S, said.
+    state["busy"] = "a show is up"
+    c.tick()
+    now[0] += CO.MAX_WAIT_S + 1
+    check(c.tick() == "collected" and calls[:1] == [("collect",)] and
+          len(lines) == 1 and lines[0][0].startswith(
+              "Garbage collection: ran while busy, 60 minutes since the "
+              "last (a show is up). It took "),
+          f"busy for an hour: one collection anyway, and said: {lines}")
+    check(c.snapshot()["full"] == 6 and c.snapshot()["deep"] == 1 and
+          c.snapshot()["worst_ms"] >= 2900,
+          f"the counts are kept: {c.snapshot()}")
+
+    def boom(*a):
+        raise RuntimeError("no")
+    bad = CO.Collector(boom, gc_mod=types.SimpleNamespace(
+        get_threshold=boom, set_threshold=boom, callbacks=[]))
+    check("could not be kept off show time" in bad.setup() and
+          bad.tick() == "idle",
+          "a failure is one sentence, and the beat never raises")
+    del calls[:]
+    c.close()
+    check(fgc.callbacks == [] and calls == [("threshold", 700, 10, 10)],
+          f"close takes the timer off and hands collection back to Python "
+          f"as it was: {calls}")
+    # The real collector: set up, one collection, close, as it was.
+    import gc as _gc
+    was = _gc.get_threshold()
+    frozen = _gc.get_freeze_count()
+    real = CO.Collector(lambda: "", quiet=lambda: True)
+    real.setup()
+    real._last_full = real._last_deep = None
+    got = real.tick()
+    real.close()
+    _gc.unfreeze()
+    check(got == "deep" and _gc.get_threshold() == was and
+          real.snapshot()["deep"] == 1 and real.last_ms is not None,
+          f"with Python's own collector: a deep collection runs and close "
+          f"restores the thresholds: {got} {_gc.get_threshold()}")
+    if frozen:
+        _gc.freeze()
+    # What `ltc serve` counts as busy and as quiet.
+    t0 = _dt.datetime(2026, 12, 7, 19, 0, tzinfo=_dt.timezone.utc)
+    m = types.SimpleNamespace(state="IDLE", slot=None)
+    m.next_slot = lambda: m.slot
+    run = [True]
+    sched = types.SimpleNamespace(machine=m, preroll=None, clock=lambda: t0,
+                                  _run_pressed=lambda: run[0])
+    look = ["BETWEEN"]
+    cond = types.SimpleNamespace(look_and_keep=lambda: (look[0], False))
+    busy, quiet = CO.busy_for(sched, cond), CO.quiet_for(sched)
+    check(busy() == "" and quiet() is True, "idle, no show to come: free")
+    m.slot = types.SimpleNamespace(
+        start=t0 + _dt.timedelta(seconds=CO.NEAR_SHOW_S - 1))
+    check(busy() == "a show starts in 89 s" and quiet() is False,
+          f"a show within {CO.NEAR_SHOW_S:g} s: busy: {busy()}")
+    m.slot.start = t0 + _dt.timedelta(seconds=CO.DEEP_CLEAR_S - 1)
+    check(busy() == "" and quiet() is False,
+          "a show in under 20 minutes: an ordinary collection may run, a "
+          "deep one may not")
+    run[0] = False
+    check(quiet() is True, "show control off: quiet")
+    run[0] = True
+    m.slot.start = t0 + _dt.timedelta(seconds=CO.DEEP_CLEAR_S)
+    check(quiet() is True, "no show for 20 minutes: quiet")
+    m.state = "SHOW"
+    check(busy() == "a show is up" and quiet() is False, "in a show: busy")
+    m.state = "IDLE"
+    look[0] = "PLAYING"
+    check(busy() == "a show is up",
+          "a Programming Play from (the conductor's look): busy")
+    look[0] = "BETWEEN"
+    sched.preroll = types.SimpleNamespace(checking=lambda: True)
+    check(busy() == "the rig is being checked", "a rig check: busy")
+    sched.preroll = None
+    sched.clock = boom
+    check(busy().startswith("the schedule could not be read") and
+          quiet() is False, "what cannot be read is busy, and not quiet")
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "ltcplay", "cli.py"),
+              encoding="utf-8") as fh:
+        src = fh.read()
+    i = src.find("httpd.collector.setup()")
+    check(src.find("keep_flame_frames_on_time()") < i and
+          src.rfind("if _link is not None:", 0, i) > 0 and
+          src.find("httpd.collector.start()", i) > i and
+          src.find("httpd.serve_forever", i) > i,
+          "cli serve sets it up with a flame link only, after the start "
+          "up objects are set aside, before it serves")
+    print("  ok")
+
+
 def test_flame_link_end_to_end_against_the_real_flamesafe():
     section("flame link end to end: the real flamesafe in its own process, "
             "the real FlameLink, a deck sending real arm frames, over "
@@ -143102,6 +143288,7 @@ if __name__ == "__main__":
         test_flame_frame_timing_alert_and_systems_line,
         test_flame_timing_alert_only_in_a_fire_window,
         test_flame_serve_keeps_frames_on_time,
+        test_collector_keeps_full_collections_off_show_time,
         test_flame_link_end_to_end_against_the_real_flamesafe,
         test_the_gpl_path_never_loads_the_flame_link,
         test_remote_no_sign_in_over_the_network,

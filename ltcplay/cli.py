@@ -1622,6 +1622,21 @@ def _cmd_serve(args):
         _say = getattr(_link, "journal_line", None)
         if _say is not None:
             _say(_line, action="flame_link", outcome="timing_setup")
+    if _link is not None:
+        # Full garbage collections only between shows (2026-12-07): see
+        # collector.py. After keep_flame_frames_on_time's own freeze.
+        from . import collector as _col
+        _sched = getattr(httpd, "schedule", None)
+        _say = getattr(_link, "journal_line", None)
+        httpd.collector = _col.Collector(
+            _col.busy_for(_sched, getattr(httpd, "conductor", None)),
+            quiet=_col.quiet_for(_sched),
+            journal=_say)
+        _line = httpd.collector.setup()
+        print(_line)
+        if _say is not None:
+            _say(_line, action="collector", outcome="setup")
+        httpd.collector.start()
     # A closed Terminal window is a SIGHUP and a `kill` is a SIGTERM, and
     # neither used to reach this. The rig was left holding whatever frame was
     # last sent, while the page cheerfully said the show was still running.
@@ -1641,6 +1656,9 @@ def _cmd_serve(args):
         pass
     finally:
         print("\nstopping")
+        _col = getattr(httpd, "collector", None)
+        if _col is not None:
+            _col.close()
         sess = httpd.control.session
         _shutdown(httpd)
         _say_blackout(sess)
