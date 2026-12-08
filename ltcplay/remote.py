@@ -4490,13 +4490,9 @@ class Remote:
                    for c in cuts):
                 return                   # a Stop, Hold or disarm from here
             why = "; ".join(sorted({now[n][2] for n in down if now[n][2]}))
-            text = (f"Flames DISARMED by flamesafe, not by a person: "
-                    f"{', '.join(down)}"
+            text = (f"Flames DISARMED by flamesafe: {', '.join(down)}"
                     + (f" ({why})" if why else "")
-                    + f". {'It was' if len(down) == 1 else 'They were'} "
-                      f"armed, and nothing fires from "
-                      f"{'it' if len(down) == 1 else 'them'} now. To arm "
-                      f"again: disarm, then hold to arm.")
+                    + ". Disarm, then hold to arm.")
             a = self.alerts.raise_("flames", text)
             self._self_disarm = (getattr(a, "id", None), tuple(down))
         except Exception:                        # noqa: BLE001

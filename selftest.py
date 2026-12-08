@@ -53258,9 +53258,8 @@ def test_flames_disarmed_by_flamesafe_itself_raise_an_alert():
     rm._self_disarm_work()
     al = flames()
     check(len(al) == 1 and al[0].text.startswith(
-          "Flames DISARMED by flamesafe, not by a person: front row, "
-          "cat-walk (cycle the arm). They were armed, and nothing fires "
-          "from them now. To arm again: disarm, then hold to arm."),
+          "Flames DISARMED by flamesafe: front row, cat-walk (cycle the "
+          "arm). Disarm, then hold to arm."),
           f"two groups taken down by flamesafe: one alert naming them and "
           f"the reason: {[a.text for a in al]}")
     _no_dashes(al[0].text if al else "", "the self disarm alert")
@@ -53299,9 +53298,10 @@ def test_flames_disarmed_by_flamesafe_itself_raise_an_alert():
     g("front row", "held", True, "the show program stopped answering")
     rm._self_disarm_work()
     al = flames()
-    check(len(al) == 1 and "front row (the show program stopped "
-          "answering). It was armed, and nothing fires from it now." in
-          al[0].text, f"later, by itself again: an alert for the one "
+    check(len(al) == 1 and al[0].text.startswith(
+          "Flames DISARMED by flamesafe: front row (the show program "
+          "stopped answering). Disarm, then hold to arm."),
+          f"later, by itself again: an alert for the one "
                       f"group: {[a.text for a in al]}")
     rm.alerts.clear(kind="flames", action="Acknowledge")
     rm._self_disarm_work()
