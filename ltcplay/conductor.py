@@ -804,6 +804,14 @@ class Conductor:
         # (lasers_armed) then waits for the timecode to move too (cold
         # review of #223, M1).
         self._programming_start = False
+        # The show now up finished coming up: its up sequence reached the
+        # lasers (on a Resume, after the timecode was seen moving). False
+        # from every newer request but a laser arm's own relight. What
+        # lasers_armed() asks, where it once asked whether the flame cues
+        # were released: a show started by Continue anyway with the flames
+        # left off never releases them, and its lasers could then not be
+        # armed back for the whole show (the 2026-12-07 incident).
+        self._up_ok = False
         self._async_seq = {}         # output -> the device's latest seq
         self._async = frozenset(getattr(devices, "async_outputs", ()) or ())
         # Continue anyway (preroll.py, Jeff 2026-10-28): the outputs left
@@ -1119,14 +1127,16 @@ class Conductor:
         """Every laser has just been armed (laserarm.LaserArm's
         on_permitted). After a Hold and its Resume, or a Stop, the lasers
         come back only this way (ruling 3): a show that is already up
-        (look PLAYING, nothing running, its
-        flame cues released, so the up sequence finished) has its lasers
+        (look PLAYING, nothing running, and its up sequence finished:
+        _up_ok, whether or not the flame cues were released, so a show
+        whose flames a Continue anyway left off still gets its lasers
+        back) has them
         restored, through the laser gate like every other light. Anything
         else changes nothing here: a show start or a Resume still under
         way asks the gate itself, and between shows the lasers stay dark."""
         with self._lock:
             if self._look != PLAYING or self._done_gen != self._gen or \
-                    self._applied["flames"] != LIVE:
+                    not self._up_ok:
                 return done("The lasers are armed; they light at the next "
                             "show start or Resume, through the laser gate.")
             # A Programming Play from's show: the relight waits for the
@@ -1296,6 +1306,8 @@ class Conductor:
                        outcome="cancelled")
             self._announcing = None
         self._gen += 1
+        if not params.get("lasers_only"):
+            self._up_ok = False
         self._accepted_at = time.monotonic()
         want = {"label": label, "look": look, "who": who, "screen": screen}
         want.update(params)
@@ -1627,6 +1639,7 @@ class Conductor:
                        f"lasers stay dark. Pause, then Continue, or Play "
                        f"from again, to try again.", fault=True,
                        action="lasers", outcome="unconfirmed")
+            self._came_up(gen)
             self._step(gen, "lasers", BLACK, "lasers blanked", progress,
                        self.devices.lasers_blank)
             if "flames" in off:
@@ -1638,6 +1651,7 @@ class Conductor:
             return
         elif want.get("confirm_moving"):
             progress.append("timecode moving")
+        self._came_up(gen)
         if "flames" in off:
             self._restore_lasers(gen, progress)
             progress.append("flame cues left at zero (the flame link failed "
@@ -1646,6 +1660,13 @@ class Conductor:
         self._restore_lasers(gen, progress)
         self._step(gen, "flames", LIVE, "flame cues released", progress,
                    self.show.flames_release)
+
+    def _came_up(self, gen):
+        """The up sequence has reached the lasers (see _up_ok). Nothing is
+        recorded for a request that is no longer the latest."""
+        with self._lock:
+            self._check(gen)
+            self._up_ok = True
 
     def _pause_output_off(self, gen, want, progress):
         """A Programming Pause (hold with disarm_lasers False), right after
