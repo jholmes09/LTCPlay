@@ -95307,11 +95307,57 @@ def test_laser_arm_stop_and_hold_disarm_and_need_rearming():
     check(c._gen == gen, "a show that is up but still running a sequence "
                          "starts nothing new either")
     c.run_pending()
-    c._applied["flames"] = "zero"
+    c.lasers_armed("Andy", "rack")
     gen = c._gen
     c.lasers_armed("Andy", "rack")
-    check(c._gen == gen, "a show whose flame cues are not released (an "
-                         "unconfirmed Resume) is not lit")
+    check(c.snapshot()["busy"] and c._gen == gen,
+          "nor does a second arm while the first one's relight is still "
+          "running")
+    c.run_pending()
+    # An unconfirmed Resume (the timecode never seen moving) did not
+    # finish coming up: arming lights nothing, as its own line says.
+    c.hold("Andy", "rack screen")
+    c.run_pending()
+    rig.never_move = True
+    c.resume("Andy", "rack screen")
+    c.run_pending()
+    gen = c._gen
+    del rig.calls[:]
+    c.lasers_armed("Andy", "rack")
+    check(c._gen == gen and rig.count("lasers_restore") == 0 and
+          any(f and "lasers stay dark" in t for t, f in lines),
+          "a Resume whose timecode was not seen moving is not lit by "
+          "arming")
+    # The 2026-12-07 incident: a show started by Continue anyway with the
+    # flames left off never releases its flame cues. Its lasers still come
+    # back when they are armed again, at the start and after a Hold.
+    c, rig, T, lines, arm, out = _arm_cond()
+    c.outputs_off = frozenset(("flames",))
+    c.show_starting("Andy", "rack screen")
+    c.run_pending()
+    check(rig.count("flames_release") == 0 and
+          rig.count("lasers_restore") == 0,
+          "Continue anyway with the flames off: no flame cue is released, "
+          "and the lasers are dark until armed")
+    rig.frozen_at = rig.moving_at = None
+    del rig.calls[:]
+    ok, text = arm.arm(["l1", "l2"], who="Andy", confirmed=True)
+    c.run_pending()
+    check(ok and rig.names() == ["lasers_restore"],
+          f"arming them in that show lights them, flames off or not: "
+          f"{text} {rig.names()}")
+    c.hold("Andy", "rack screen")
+    arm.run_pending()
+    c.run_pending()
+    c.resume("Andy", "rack screen")
+    c.run_pending()
+    del rig.calls[:]
+    ok, text = arm.arm(["l1", "l2"], who="Andy", confirmed=True)
+    c.run_pending()
+    check(ok and rig.names() == ["lasers_restore"] and
+          rig.count("flames_release") == 0,
+          f"and again after its Hold and Resume; the flames stay off: "
+          f"{text} {rig.names()}")
     # A laser disarm hook that raises never stops a Stop.
     c, rig, T, lines = _cond(lasers_disarm=lambda r, w, s: 1 / 0)
     _cond_live(c, rig)
