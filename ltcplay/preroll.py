@@ -538,28 +538,23 @@ class PreRoll:
             return items
         label = r.get("label") or "the show"
         r["froze_s"] = round(froze, 1)
-        arms = ("flamesafe disarms every flame group when no frame "
-                "reaches it for 500 ms, so look at the arm lamps: a group "
-                "that was armed needs arming again")
+        # flamesafe disarms every group after 500 ms without a frame.
+        arms = "Flame groups that were armed need arming again."
         bad = [i["name"] for i in items if not i["ok"]]
         if not bad:
-            self._note(f"LTC Player itself froze for {froze:.1f} s during "
-                       f"the rig check before {label}. Every check still "
-                       f"passed. {arms[0].upper() + arms[1:]}.",
+            self._note(f"LTC Player froze for {froze:.1f} s during "
+                       f"the rig check before {label}. Every check "
+                       f"passed. {arms}",
                        fault=True, outcome="froze")
             return items
-        self._note(f"LTC Player itself froze for {froze:.1f} s during the "
-                   f"rig check before {label}: this program, not the rig. "
-                   f"A check that asks whether something was heard from "
-                   f"lately fails after that with nothing wrong, so the "
-                   f"{len(bad)} that failed ({', '.join(bad)}) are run "
-                   f"again now. {arms[0].upper() + arms[1:]}.", fault=True,
+        self._note(f"LTC Player froze for {froze:.1f} s during the rig "
+                   f"check before {label}. Checking again: "
+                   f"{', '.join(bad)}. {arms}", fault=True,
                    outcome="froze")
         again = {i["name"]: i for i in self._run_checks(
             stop, show, only=bad,
             deadline=max(self._deadline, self._clock() + RETRY_S))}
-        twice = (f"checked twice: this program froze for {froze:.1f} s "
-                 f"during the first check")
+        twice = f"checked twice after a {froze:.1f} s freeze"
         out = []
         for i in items:
             j = again.get(i["name"])
