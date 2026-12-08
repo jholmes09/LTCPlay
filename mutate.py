@@ -16828,6 +16828,10 @@ def build():
   'ltcplay/beyondwatch.py',
   '        if got is True and was and pids and not (pids & was) and \\\n',
   '        if False and \\\n'),
+ ("flames: the show's Stop raises the disarmed by flamesafe alert",
+  'ltcplay/remote.py',
+  '                    and not r.startswith(self.STOP_DISARMED)]',
+  '                    ]'),
  ('flames: a group flamesafe took down by itself raises no alert',
   'ltcplay/remote.py',
   '            a = self.alerts.raise_("flames", text)\n'
