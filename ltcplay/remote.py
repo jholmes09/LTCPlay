@@ -11476,6 +11476,7 @@ class Remote:
                 self._beyond_lost_ver = (self._lasers_ver(cond),)
         if link == "lost":
             self._beyond_lost_ver = ("pending",)
+            self._beyond_gone_disarm()
         if link == "lost" and not getattr(self, "_beyond_was_up", False):
             self._journal("system", "engine", "lasers", "link lost",
                           f"BEYOND: {why}. The Lasers lamp reads LINK LOST "
@@ -11484,10 +11485,15 @@ class Remote:
             # Seen running since the last loss, whatever came between
             # (up, unknown, lost is a loss too: review of PR #97, P3).
             self._beyond_was_up = False
-            text = (f"BEYOND was running and is not any more ({why}). "
+            from . import beyondwatch as _bw
+            text = (f"BEYOND restarted. Every laser was disarmed. Arm "
+                    f"them again."
+                    if why == _bw.RESTARTED else
+                    f"BEYOND was running and is not any more ({why}). "
                     f"Nothing sent to it lands, so the Lasers lamp reads "
                     f"LINK LOST until it is back. Start BEYOND and its show again; the lasers are "
-                    f"not lit by this program meanwhile.")
+                    f"not lit by this program meanwhile. Every laser was "
+                    f"disarmed. Arm them again once BEYOND is back.")
             try:
                 self.alerts.raise_("lasers", text)
             except Exception:                    # noqa: BLE001
@@ -11497,6 +11503,22 @@ class Remote:
             self._journal("system", "engine", "lasers", "link back",
                           "BEYOND is running again on this PC.")
         self._beyond_said = link
+
+    def _beyond_gone_disarm(self):
+        """BEYOND is not running, or was started again (show PC,
+        2026-12-07: BEYOND was closed and reopened with every laser
+        armed here; the new BEYOND had its laser output off and was never
+        sent EnableLaserOutput, while the Laser arm lamp read ARMED for
+        five minutes). Every laser is disarmed, as an engine start does,
+        so the lamp is true and a person arms again, which sends
+        EnableLaserOutput to the BEYOND now running. Never raises."""
+        try:
+            fn = getattr(self.morning, "lasers_disarm_now", None)
+            if fn is not None:
+                fn("BEYOND stopped or restarted. Arm the lasers again once "
+                   "it is running", "LTC Player", "engine")
+        except Exception:                        # noqa: BLE001
+            pass
 
     def laser_fault(self):
         """beyondtc.NOT_SET_UP while the conductor's laser blanking has no

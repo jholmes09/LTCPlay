@@ -20,8 +20,16 @@ without psutil). That is a LINK check, never a laser check:
              the process list
              could not be read, or no look in the last STALE_S.
 
-Display only. Nothing here sends anything to BEYOND or the rig, and
-nothing here can blank, unblank, arm or disarm a laser.
+A BEYOND that was started again (show PC, 2026-12-07: closed and reopened
+between two looks, or seen gone and back) comes up with its laser output
+off, whatever this program sent the one before. windows_probe keeps the
+process ids it saw (windows_probe.pids); when BEYOND is running under ids
+none of which were there at the last look, the watch reports "lost" and
+then "up", so what a loss does (remote.Remote.beyond_link_changed: every
+laser disarmed, an alert) is done for a quick restart too.
+
+Nothing here sends anything to BEYOND or the rig, and nothing here can
+blank, unblank, arm or disarm a laser: the watch only reports.
 """
 import fnmatch
 import subprocess
@@ -33,6 +41,8 @@ from . import thispc
 
 INTERVAL_S = 3.0      # one look at the process list every this long
 STALE_S = 10.0        # a look older than this says nothing any more
+# What the watch says of a BEYOND running under new process ids.
+RESTARTED = "BEYOND restarted"
 IMAGES = ("beyond*.exe",)   # soak_apps.APPS["BEYOND"]["exe"], lower case
 
 
@@ -56,11 +66,19 @@ def windows_probe(run=subprocess.run):
         return None
     if not isinstance(out, str) or not out.strip():
         return None
+    pids = set()
     for ln in out.splitlines():
-        name = ln.strip().split('","')[0].strip('"').lower()
+        cols = ln.strip().split('","')
+        name = cols[0].strip('"').lower()
         if any(fnmatch.fnmatch(name, p) for p in IMAGES):
-            return True
-    return False
+            pids.add(cols[1].strip('"') if len(cols) > 1 else "")
+    # The process ids of this look, for BeyondWatch (a BEYOND started
+    # again between two looks).
+    windows_probe.pids = frozenset(pids)
+    return bool(pids)
+
+
+windows_probe.pids = None
 
 
 def probe_for(host, windows=None):
@@ -104,6 +122,7 @@ class BeyondWatch:
         self.on_change = on_change
         self._last = None          # (result, clock()) of the last look
         self._said = None          # the link word last handed on_change
+        self._pids = None          # BEYOND's process ids at the last look
         self._stop = threading.Event()
         self._thread = None
 
@@ -114,6 +133,21 @@ class BeyondWatch:
             got = None
         if got not in (True, False):
             got = None
+        pids = getattr(self._probe, "pids", None) if got is True else None
+        was, self._pids = self._pids, (pids if got is True else
+                                       (None if got is False else
+                                        self._pids))
+        if got is True and was and pids and not (pids & was) and \
+                self._said == "up":
+            # Running, but not one process of the last look is left: it
+            # was closed and started again in between. A loss, then back.
+            self._said = "lost"
+            cb = self.on_change
+            if cb is not None:
+                try:
+                    cb("lost", RESTARTED)
+                except Exception:                # noqa: BLE001
+                    pass
         self._last = (got, self._clock())
         self._tell()
         return got
