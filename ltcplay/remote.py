@@ -4444,6 +4444,11 @@ class Remote:
     # After a Stop, a Hold or a disarm sent from here, a group going down
     # this soon is that press's doing, not flamesafe's own.
     SELF_DISARM_QUIET_S = 5.0
+    # flamesafe's own reason for a group the show's Stop (or any disarm
+    # sent from this engine through the flame link) took down: commanded,
+    # not flamesafe's own doing. The selftest holds it to flamesafe's
+    # words (composer.ABORT_DISARMED).
+    STOP_DISARMED = "Disarmed by the show's Stop"
 
     def _self_disarm_work(self):
         """A flame group that was armed and is not any more while the
@@ -4454,9 +4459,10 @@ class Remote:
         something gets disarmed automatically, the operator should know.
         Show PC, 12-04 to 12-07: five engine freezes disarmed armed
         groups, and the only sign was the Stream Deck's flashing keys).
-        A group a person disarmed is no longer asked for, and a Stop, Hold
-        or disarm sent from here in the last SELF_DISARM_QUIET_S is that
-        press's own. The alert clears by itself once every group it names
+        A group a person disarmed is no longer asked for; one flamesafe
+        says the show's Stop took down (STOP_DISARMED) was commanded; and
+        a Stop, Hold or disarm sent from here in the last
+        SELF_DISARM_QUIET_S is that press's own. The alert clears by itself once every group it names
         is armed again or no longer asked for. On the alert worker; sends
         nothing anywhere. Never raises."""
         try:
@@ -4483,8 +4489,9 @@ class Remote:
                                           "person)", screen="engine")
             if was is None:
                 return
-            down = [n for n, (armed, wanted, _r) in now.items()
-                    if was.get(n, (False,))[0] and not armed and wanted]
+            down = [n for n, (armed, wanted, r) in now.items()
+                    if was.get(n, (False,))[0] and not armed and wanted
+                    and not r.startswith(self.STOP_DISARMED)]
             if not down:
                 return
             mono = self.clock()

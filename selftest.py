@@ -53440,6 +53440,18 @@ def test_flames_disarmed_by_flamesafe_itself_raise_an_alert():
     rm._self_disarm_work()
     check(not flames() and rm._self_disarm is None,
           "acknowledged: gone, and not raised again for the same loss")
+    # The show's Stop, however long ago this engine sent it (the bench
+    # soak, 2026-12-08: a Stop raised this alert): flamesafe's own reason
+    # says it was commanded.
+    from flamesafe import composer as _fc
+    check(_fc.ABORT_DISARMED.startswith(rm.STOP_DISARMED),
+          f"the reason looked for is flamesafe's own: {_fc.ABORT_DISARMED}")
+    g("cat-walk", "armed", True)
+    rm._self_disarm_work()
+    t[0] += 600
+    g("cat-walk", "held", True, _fc.ABORT_DISARMED)
+    rm._self_disarm_work()
+    check(not flames(), "a group the show's Stop took down is no alert")
     rm.flame_status = None
     rm._self_disarm_work()
     check(True, "no flamesafe status in this engine: nothing, no raise")
