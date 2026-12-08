@@ -270,6 +270,31 @@ def on_this_pc(host):
     return _thispc.on_this_pc(host)
 
 
+_MONITORINFO = None
+
+
+def monitorinfo_type():
+    """Windows' MONITORINFO structure, built ONCE (the supervisor's own
+    monitors() uses it too).
+
+    ctypes keeps every POINTER(some structure) it is asked for, for good.
+    monitors() built this structure on every call and asked for its
+    pointer type, so each look at the displays left 6.5 KB behind that
+    nothing could free: the MadMapper output watch looks every 2 s (show
+    PC, 2026-12-08: the engine grew 10 MB an hour idle, the supervisor
+    22 MB an hour, 2 GB in four days)."""
+    global _MONITORINFO
+    if _MONITORINFO is None:
+        import ctypes
+        from ctypes import wintypes as W
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", W.DWORD), ("rcMonitor", W.RECT),
+                        ("rcWork", W.RECT), ("dwFlags", W.DWORD)]
+        _MONITORINFO = MONITORINFO
+    return _MONITORINFO
+
+
 class Win32:
     """The user32 and kernel32 calls this module needs, through ctypes.
     Windows only: building one anywhere else raises OSError."""
@@ -489,10 +514,7 @@ class Win32:
         (supervisor.monitors' order, which page_monitor counts in)."""
         c, W = self._c, self._w
         found = []
-
-        class MONITORINFO(c.Structure):
-            _fields_ = [("cbSize", W.DWORD), ("rcMonitor", W.RECT),
-                        ("rcWork", W.RECT), ("dwFlags", W.DWORD)]
+        MONITORINFO = monitorinfo_type()
         self.u.GetMonitorInfoW.argtypes = (W.HMONITOR,
                                            c.POINTER(MONITORINFO))
         self.u.GetMonitorInfoW.restype = W.BOOL

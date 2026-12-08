@@ -2033,11 +2033,9 @@ def monitors():
                 pass
             return 96
 
-        class MONITORINFO(ctypes.Structure):
-            _fields_ = [("cbSize", wintypes.DWORD),
-                        ("rcMonitor", wintypes.RECT),
-                        ("rcWork", wintypes.RECT),
-                        ("dwFlags", wintypes.DWORD)]
+        # Built once (showwindows.monitorinfo_type): built here on every
+        # call it left 6.5 KB behind each time, 22 MB an hour.
+        MONITORINFO = showwindows.monitorinfo_type()
         u32.GetMonitorInfoW.argtypes = (wintypes.HMONITOR,
                                         ctypes.POINTER(MONITORINFO))
         u32.GetMonitorInfoW.restype = wintypes.BOOL
