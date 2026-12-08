@@ -21851,10 +21851,10 @@ def build():
   'lamps',
   'ltcplay/preroll.py',
   '        if not bad:\n'
-  '            self._note(f"LTC Player itself froze for {froze:.1f} s during "',
+  '            self._note(f"LTC Player froze for {froze:.1f} s during "',
   '        if not bad:\n'
   '            return items\n'
-  '            self._note(f"LTC Player itself froze for {froze:.1f} s during "'),
+  '            self._note(f"LTC Player froze for {froze:.1f} s during "'),
  ('pre-roll: a failed check raises no alert', 'ltcplay/preroll.py',
   '        if alerts and not manual:\n            self.raise_alert(r["alert"])',
   '        if False:\n            self.raise_alert(r["alert"])'),
