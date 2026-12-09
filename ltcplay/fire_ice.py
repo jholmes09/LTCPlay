@@ -66,7 +66,8 @@ KEYS = frozenset(("scheduler_performs", "auto_start", "show_cue",
                   "flame_controller", "notes", "show_name", "venue",
                   "beyond_blank", "beyond_black_hour", "beyond_timecode_ip",
                   "soak_only", "preroll_s", "preroll_video_unconfirmed_ok",
-                  "madmapper_output_check", "madmapper_output_monitor"))
+                  "madmapper_output_check", "madmapper_output_monitor",
+                  "beyond_follow_port"))
 
 # "auto_start": the ONE setting that decides whether the scheduler, once it
 # performs, starts a scheduled show by itself (an open question for Jeff,
@@ -112,7 +113,8 @@ class FireIceConfig:
                  beyond_blank=BEYOND_BLANK_DEFAULT, beyond_black_hour=23,
                  beyond_timecode_ip=None, soak_only=False, preroll_s=None,
                  preroll_video_unconfirmed_ok=False,
-                 madmapper_output_check=True, madmapper_output_monitor=0):
+                 madmapper_output_check=True, madmapper_output_monitor=0,
+                 beyond_follow_port=None):
         # How the lasers are kept dark (beyondtc.py): "osc" (beyond.py's
         # brightness 0/100, the default since Jeff 2026-10-07), "timecode"
         # (BEYOND's own timecode to the black zone) or "both".
@@ -155,6 +157,9 @@ class FireIceConfig:
         # the main one, as showpc.json's page_monitor counts).
         self.madmapper_output_check = madmapper_output_check
         self.madmapper_output_monitor = madmapper_output_monitor
+        # The loopback UDP port BEYOND's timeline mark is sent to
+        # (beyondfollow.py), or None: no check that BEYOND follows.
+        self.beyond_follow_port = beyond_follow_port
 
     @classmethod
     def parse(cls, doc, where=CONFIG_FILE):
@@ -270,11 +275,21 @@ class FireIceConfig:
                 f"MadMapper's output must fill, 1 the main one, 2 the next, "
                 f"or 0 for any display (a whole number from 0 to 8), not "
                 f"{mom!r}.")
+        bfp = doc.get("beyond_follow_port")
+        if bfp is not None and (isinstance(bfp, bool) or
+                                not isinstance(bfp, int) or
+                                not 1024 <= bfp <= 65535 or bfp == 8000):
+            raise FireIceConfigError(
+                f"{where}: 'beyond_follow_port' is the UDP port on this PC "
+                f"that BEYOND's timeline script sends to (a whole number "
+                f"from 1024 to 65535, never 8000, which is MadMapper's), "
+                f"not {bfp!r}.")
         titles.update(beyond_blank=blank, beyond_black_hour=hour,
                       beyond_timecode_ip=tip, soak_only=soak_only,
                       preroll_s=pre, preroll_video_unconfirmed_ok=vok,
                       madmapper_output_check=moc,
-                      madmapper_output_monitor=mom)
+                      madmapper_output_monitor=mom,
+                      beyond_follow_port=bfp)
         mm = bey = None
         if "madmapper" in doc:
             from . import madmapper as madmapper_mod
@@ -2730,6 +2745,333 @@ class ShowRunner:
         # over to the next night, a Stop while closing, a schedule saved
         # with "close"), the pixels go black (_held_look_over).
         self._idle_held = None
+        # Arming again in a show whose flames or lasers a Continue anyway
+        # left off (Jeff, 2026-12-08). () -> the flame groups flamesafe
+        # reports armed or asked for, or None while its status is not
+        # fresh (remote.Remote.live_flame_armed_groups); set by web.serve.
+        self.flame_groups = None
+        # (why) -> every flame group disarmed, the way the Rack screen's
+        # Disarm all flame groups does it (remote.Remote.disarm_all), and
+        # (kind, text) -> an alert on every screen; both set by web.serve.
+        # A show whose flames are left off has its groups disarmed, so no
+        # lamp reads armed for something that cannot play (Jeff,
+        # 2026-12-08).
+        self.flames_disarm = None
+        self.alert = None
+        # What _rearm_tick knows about this show: the groups armed at the
+        # last look, the groups newly armed ("want"), the last check.
+        self._back = {}
+        # False (the selftest): the checks run on the calling thread.
+        self.threaded_checks = True
+        # Is BEYOND's timeline following the show's timecode
+        # (beyondfollow.py)? Set by web.serve when the settings name a
+        # beyond_follow_port: the listener, (text) -> the alert raised,
+        # () -> it cleared, () -> BEYOND running (True, False, None).
+        self.beyond_follow = None
+        self.follow_alert = None
+        self.follow_clear = None
+        self.beyond_running = None
+        # () -> BEYOND's TC-IN turned on (beyondfollow.Enabler.send), at
+        # the start of every rig check and of every show.
+        self.beyond_tc_on = None
+        self._was_checking = False
+        self._follow = None         # {"show", "t0"}: a verdict is due
+
+    # A flame link check this recent is not run again for the same arm.
+    BACK_FRESH_S = 10.0
+
+    def _spawn(self, fn, *args):
+        if not self.threaded_checks:
+            fn(*args)
+            return
+        threading.Thread(target=fn, args=args, daemon=True,
+                         name="ltcplay-rearm-check").start()
+
+    def _alert(self, kind, text):
+        try:
+            if self.alert is not None:
+                self.alert(kind, text)
+        except Exception:                        # noqa: BLE001
+            pass
+
+    def _disarm_flames(self, why):
+        """Every flame group disarmed (flames_disarm), said. Never
+        raises."""
+        fn = self.flames_disarm
+        if fn is None:
+            self._note(f"The flame groups could not be disarmed ({why}). "
+                       f"Disarm at the Stream Deck.", fault=True,
+                       action="flames off", outcome="no disarm")
+            return
+        try:
+            fn(why)
+        except Exception as e:                   # noqa: BLE001
+            self._note(f"The flame groups could not be disarmed ({why}; "
+                       f"{type(e).__name__}: {e}). Disarm at the Stream "
+                       f"Deck.", fault=True, action="flames off",
+                       outcome="disarm failed")
+
+    def _disarm_lasers(self, why):
+        """Every laser disarmed through the conductor's own hook (the
+        laser arm), said by the arm itself. Never raises."""
+        try:
+            fn = self.conductor.lasers_disarm
+            if fn is not None:
+                fn(why, "LTC Player", "engine")
+        except Exception:                        # noqa: BLE001
+            pass
+
+    def _left_off_disarmed(self, n, off):
+        """A show that starts with its flames or lasers left off: they
+        are disarmed too, so the lamps say what is true. Arming again is
+        how they come back (_rearm_tick, lasers_permitted)."""
+        if "flames" in off:
+            self._disarm_flames(
+                f"show {n} runs with the flames off, the flame link "
+                f"failed its check")
+        if "lasers" in off:
+            self._disarm_lasers(
+                f"show {n} runs with the lasers off, their check failed")
+
+    def _check_one(self, name, show=None):
+        """(ok, sentence) of one rig check run now. No rig check here:
+        not ok."""
+        pr = getattr(self.svc, "preroll", None)
+        if pr is None:
+            return False, "there is no rig check in this engine"
+        items = pr.check_now([name], show=show)
+        if not items:
+            return False, f"this show has no {name} check"
+        return bool(items[0]["ok"]), str(items[0]["text"])
+
+    def _no_longer_off(self, output):
+        """The screens' record of what this show runs without."""
+        try:
+            pr = self.svc.preroll
+            c = pr.continued
+            if c is not None and output in c["off"]:
+                pr.continued = dict(c, off=frozenset(c["off"]) - {output})
+        except Exception:                        # noqa: BLE001
+            pass
+
+    def _flame_check(self, b):
+        """Run the Flame link check for this show's re-arm and keep the
+        answer in `b`. True when it passes."""
+        ok, text = self._check_one("Flame link", b.get("show"))
+        if ok:
+            b["ok_at"], b["fail"] = time.monotonic(), None
+        else:
+            b["ok_at"], b["fail"] = None, (text, time.monotonic())
+        return ok
+
+    def _rearm_tick(self, state):
+        """In a show whose flames a Continue anyway left off: a flame
+        group newly armed (or asked for) on flamesafe has the Flame link
+        check run again; when it passes, the flame cues are released for
+        the rest of the show (conductor.output_back). What was armed when
+        the show started is no re-arm. Never raises."""
+        try:
+            if state not in ("SHOW", "PAUSED") or \
+                    "flames" not in self.conductor.outputs_off:
+                return
+            fg = self.flame_groups
+            now = fg() if fg is not None else None
+            if now is None:
+                return               # flamesafe's status is not fresh
+            now = frozenset(now)
+            b = self._back
+            was, b["armed"] = b.get("armed"), now
+            if was is None:
+                return
+            if now - was:
+                b["want"] = sorted(now - was)
+            if b.get("want") and not b.get("busy"):
+                b["busy"] = True
+                self._spawn(self._flames_back, b, self._off_seq)
+        except Exception:                        # noqa: BLE001
+            pass
+
+    def _flames_back(self, b, seq):
+        try:
+            groups = ", ".join(b.get("want") or ()) or "A flame group"
+            n = b.get("show")
+            fresh = b.get("ok_at") is not None and \
+                time.monotonic() - b["ok_at"] <= self.BACK_FRESH_S
+            if not fresh and not self._flame_check(b):
+                b["want"] = None
+                text = (f"Flames NOT armed: the flame link still fails "
+                        f"its check ({b['fail'][0]}). Every flame group "
+                        f"was disarmed again. Fix it, then arm again.")
+                self._note(text, fault=True, action="flames back",
+                           outcome="refused", show=n)
+                self._disarm_flames("the flame link still fails its check")
+                self._alert("flames", text)
+                return
+            with self._lock:
+                mine = self._off_seq == seq
+            if not mine:
+                b["want"] = None
+                return
+            r = self.conductor.output_back("flames", "LTC Player",
+                                           "engine")
+            if not getattr(r, "ok", False):
+                return               # on Hold or still coming up: again
+            b["want"] = None
+            self._no_longer_off("flames")
+            self._note(
+                f"{groups} armed in show {n}. The flame link passes its "
+                f"check: flames are back for this show.", fault=True,
+                action="flames back", outcome="released", show=n)
+        except Exception as e:                   # noqa: BLE001
+            self._note(f"Bringing the flames back hit an error "
+                       f"({type(e).__name__}: {e}); they stay off.",
+                       fault=True, action="flames back", outcome="error")
+        finally:
+            b["busy"] = False
+
+    def arm_refusal(self):
+        """Why a screen's hold to arm a flame group would be for nothing
+        right now, or "" (remote.Remote.arm_refusal, every heartbeat, so
+        it never waits). In a show whose flames were left off: the flame
+        link is checked again in the background as the hold begins. The
+        hold goes on meanwhile (the check takes a fraction of the hold);
+        it is let go with the reason once the check has failed. A hold
+        that fills before a failing check ends is undone by _flames_back
+        (disarmed again, with an alert)."""
+        try:
+            if "flames" not in self.conductor.outputs_off:
+                return ""
+            b = self._back
+            now = time.monotonic()
+            if b.get("ok_at") is not None and \
+                    now - b["ok_at"] <= self.BACK_FRESH_S:
+                return ""
+            f = b.get("fail")
+            if f is not None and now - f[1] <= self.BACK_FRESH_S:
+                return (f"Nothing was armed: the flame link still fails "
+                        f"its check ({f[0]}). Fix it, then hold again.")
+            if not b.get("checking"):
+                b["checking"] = True
+
+                def look(b=b):
+                    try:
+                        self._flame_check(b)
+                    finally:
+                        b["checking"] = False
+                self._spawn(look)
+                f = b.get("fail")
+                if f is not None:    # checked on this thread (selftest)
+                    return (f"Nothing was armed: the flame link still "
+                            f"fails its check ({f[0]}). Fix it, then hold "
+                            f"again.")
+            return ""
+        except Exception:                        # noqa: BLE001
+            return ""
+
+    def lasers_permitted(self, who="", screen=""):
+        """Every laser has just been armed (laserarm.LaserArm's
+        on_permitted). In a show whose lasers a Continue anyway left off,
+        the Lasers check is run again first: passing, they are no longer
+        left off and the conductor lights them through the gate; failing,
+        they stay dark and the journal says why. Any other time, the
+        conductor is told at once, as before."""
+        if "lasers" not in self.conductor.outputs_off:
+            return self.conductor.lasers_armed(who, screen)
+
+        def look():
+            try:
+                with self._lock:
+                    seq = self._off_seq
+                n = self._back.get("show")
+                ok, text = self._check_one("Lasers", n)
+                if not ok:
+                    said = (f"Lasers NOT armed: the Lasers check still "
+                            f"fails ({text}). Every laser was disarmed "
+                            f"again. Fix it, then arm again.")
+                    self._note(said, fault=True, action="lasers back",
+                               outcome="refused", show=n)
+                    self._disarm_lasers("the Lasers check still fails")
+                    self._alert("lasers", said)
+                    return
+                with self._lock:
+                    mine = self._off_seq == seq
+                if not mine:
+                    return
+                self.conductor.output_back("lasers", who, screen)
+                self._no_longer_off("lasers")
+                self._note(
+                    f"Lasers armed in show {n}. The Lasers check passes: "
+                    f"lasers are back for this show.", fault=True,
+                    action="lasers back", outcome="released", show=n)
+                self.conductor.lasers_armed(who, screen)
+            except Exception as e:               # noqa: BLE001
+                self._note(f"Bringing the lasers back hit an error "
+                           f"({type(e).__name__}: {e}); they stay dark.",
+                           fault=True, action="lasers back",
+                           outcome="error")
+        self._spawn(look)
+        return None
+    def _follow_begin(self, n, frame):
+        """The show's timecode is moving: BEYOND's verdict is due
+        beyondfollow.WAIT_S after it started."""
+        if self.beyond_follow is None:
+            return
+        try:
+            back = min(1.0, max(0.0, float(frame or 0) / 30.0))
+        except (TypeError, ValueError):
+            back = 0.0
+        self._follow = {"show": n, "t0": time.monotonic() - back}
+
+    def _tc_on(self):
+        """BEYOND's TC-IN on (beyond_tc_on). Never raises."""
+        try:
+            if self.beyond_tc_on is not None:
+                self.beyond_tc_on()
+        except Exception:                        # noqa: BLE001
+            pass
+
+    def _follow_tick(self, state):
+        """BEYOND's TC-IN is turned on as every rig check begins. And once
+        per show, WAIT_S after its timecode started: BEYOND's heartbeat
+        came, or an alert says BEYOND is not following. A show held or
+        ended before then gets no verdict. Never raises."""
+        try:
+            pr = getattr(self.svc, "preroll", None)
+            now_checking = bool(pr is not None and pr.checking())
+        except Exception:                        # noqa: BLE001
+            now_checking = False
+        was, self._was_checking = self._was_checking, now_checking
+        if now_checking and not was:
+            self._tc_on()
+        f = self._follow
+        if f is None:
+            return
+        try:
+            if state != "SHOW" or self.beyond_follow is None:
+                self._follow = None
+                return
+            from . import beyondfollow as BF
+            got = BF.verdict(self.beyond_follow.times(), f["t0"],
+                             time.monotonic())
+            if got is None:
+                return
+            self._follow = None
+            if got == "following":
+                self._note(f"BEYOND is following timecode (show "
+                           f"{f['show']}).", action="lasers",
+                           outcome="following", show=f["show"])
+                if self.follow_clear is not None:
+                    self.follow_clear()
+                return
+            run = self.beyond_running
+            if run is not None and run() is False:
+                return               # BEYOND not running has its own alert
+            self._note(BF.NOT_FOLLOWING, fault=True, action="lasers",
+                       outcome="not following", show=f["show"])
+            if self.follow_alert is not None:
+                self.follow_alert(BF.NOT_FOLLOWING)
+        except Exception:                        # noqa: BLE001
+            self._follow = None
 
     def _note(self, text, **fields):
         if self._journal is not None:
@@ -2944,6 +3286,7 @@ class ShowRunner:
             with self._lock:
                 self._cue = {"show": n, "failed": why, "nothing_sent": True}
             return C.failed(f"Show {n} was not started: {why}.")
+        self._tc_on()
         off = self._outputs_off(clk, n, cont)
         if self.mm is not None and "video" not in off:
             try:
@@ -3136,6 +3479,8 @@ class ShowRunner:
         off, who = got if got else (frozenset(), "")
         with self._lock:
             self._off_seq += 1
+        # What a re-arm in this show starts from (_rearm_tick).
+        self._back = {"show": n}
         try:
             self.conductor.outputs_off = frozenset(off)
             out = getattr(clk, "out", None)
@@ -3154,6 +3499,9 @@ class ShowRunner:
                        f"{', '.join(sorted(off))} left off for this show.",
                        fault=True, action="pre-roll", outcome="degraded",
                        show=n)
+            # Off the show's own start: the disarm takes the screens' arm
+            # lock and journals.
+            self._spawn(self._left_off_disarmed, n, frozenset(off))
         return frozenset(off)
 
     def _clear_look(self, s, n):
@@ -3223,6 +3571,8 @@ class ShowRunner:
                 self._close(after_show=was in ("SHOW", "PAUSED"))
             return
         self._closing_reported = False
+        self._rearm_tick(state)
+        self._follow_tick(state)
         if state not in ("SHOW", "PAUSED"):
             self._degraded_over(off_seq)
         if cue is None:
@@ -3249,6 +3599,7 @@ class ShowRunner:
         if not cue["confirmed"] and mine and \
                 getattr(clk, "_last_frame", None) not in (None, 0):
             cue["confirmed"] = True
+            self._follow_begin(n, getattr(clk, "_last_frame", 0))
             self.svc.report("SHOW_CONFIRMED",
                             "the show timecode is moving", show=n)
             return
@@ -3506,10 +3857,15 @@ class Wiring:
         """The Morning page's laser arm (laserarm.LaserArm), once it is
         built: the laser gate and the Blanking's arm_check ask it, Abort and
         Hold disarm through it, and arming every laser tells the conductor
-        (lasers_armed) so a show already up lights them again."""
+        (lasers_armed, through the runner's lasers_permitted) so a show
+        already up lights them again."""
         self._arm_slot["arm"] = arm
         if arm is not None:
+            # Through the runner, which checks the lasers again first in
+            # a show whose lasers were left off (lasers_permitted).
             arm.on_permitted = self.conductor.lasers_armed
+            if self.runner is not None:
+                arm.on_permitted = self.runner.lasers_permitted
 
     def close(self):
         try:

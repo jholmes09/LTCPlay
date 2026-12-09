@@ -399,6 +399,193 @@ def keep_time(above_normal=True):
     return out
 
 
+# What keep_memory() asks to stay in RAM, in MB: the engine's own memory
+# and the show audio process's decoded audio. Never more than an eighth
+# (the engine) or a sixteenth (the audio) of the PC's RAM.
+ENGINE_RAM_MB = 2048
+AUDIO_RAM_MB = 1024
+_MEMORY_PRIORITY = {1: "Very low", 2: "Low", 3: "Medium", 4: "Below normal",
+                    5: "Normal"}
+
+
+def _last_error():
+    import ctypes
+    return getattr(ctypes, "get_last_error", lambda: 0)()
+
+
+def _ram_mb(k32):
+    """The PC's RAM in MB (GlobalMemoryStatusEx), or None."""
+    import ctypes
+    from ctypes import wintypes
+
+    class _Mem(ctypes.Structure):
+        _fields_ = [("dwLength", wintypes.DWORD),
+                    ("dwMemoryLoad", wintypes.DWORD),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+    try:
+        m = _Mem()
+        m.dwLength = ctypes.sizeof(m)
+        if not k32.GlobalMemoryStatusEx(ctypes.byref(m)):
+            return None
+        return int(m.ullTotalPhys) >> 20
+    except Exception:
+        return None
+
+
+def _allow_working_set():
+    """Turn on this process's own right to raise its working set
+    (SeIncreaseWorkingSetPrivilege: every user has it, switched off).
+    True when Windows took it. Never raises."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        adv = ctypes.WinDLL("advapi32", use_last_error=True)
+
+        class _Luid(ctypes.Structure):
+            _fields_ = [("LowPart", wintypes.DWORD),
+                        ("HighPart", wintypes.LONG)]
+
+        class _Priv(ctypes.Structure):
+            _fields_ = [("PrivilegeCount", wintypes.DWORD),
+                        ("Luid", _Luid),
+                        ("Attributes", wintypes.DWORD)]
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        adv.OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD,
+                                         ctypes.POINTER(wintypes.HANDLE))
+        adv.OpenProcessToken.restype = wintypes.BOOL
+        adv.LookupPrivilegeValueW.argtypes = (wintypes.LPCWSTR,
+                                              wintypes.LPCWSTR,
+                                              ctypes.POINTER(_Luid))
+        adv.LookupPrivilegeValueW.restype = wintypes.BOOL
+        adv.AdjustTokenPrivileges.argtypes = (
+            wintypes.HANDLE, wintypes.BOOL, ctypes.POINTER(_Priv),
+            wintypes.DWORD, wintypes.LPVOID, wintypes.LPVOID)
+        adv.AdjustTokenPrivileges.restype = wintypes.BOOL
+        tok = wintypes.HANDLE()
+        # TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY
+        if not adv.OpenProcessToken(wintypes.HANDLE(k32.GetCurrentProcess()),
+                                    0x0020 | 0x0008, ctypes.byref(tok)):
+            return False
+        try:
+            p = _Priv()
+            p.PrivilegeCount = 1
+            p.Attributes = 0x2                       # SE_PRIVILEGE_ENABLED
+            if not adv.LookupPrivilegeValueW(
+                    None, "SeIncreaseWorkingSetPrivilege",
+                    ctypes.byref(p.Luid)):
+                return False
+            ctypes.set_last_error(0)
+            if not adv.AdjustTokenPrivileges(tok, False, ctypes.byref(p), 0,
+                                             None, None):
+                return False
+            return ctypes.get_last_error() == 0      # 1300: not all assigned
+        finally:
+            k32.CloseHandle(tok)
+    except Exception:
+        return False
+
+
+def keep_memory(min_mb=0, share=8, k32=None, allow=None):
+    """Windows only: ask Windows to leave this process's memory in RAM.
+
+    The show PC, 2026-12-07: the engine held 1.5 GB of its own memory with
+    50 MB of it in RAM, the rest taken out again within two minutes of
+    every use (3.5 thousand million page faults in four days). A walk
+    through that memory then froze every thread while it was read back:
+    11 freezes of 0.1 to 3 s in three days, one of which cut the flames
+    and failed the rig check before a show. The show programs are started
+    by a scheduled task, and Windows gives what a task starts a lower
+    memory priority than a program a person starts. So:
+      - the memory priority is set to Normal, and the sentence says what
+        it was;
+      - with `min_mb`, that much of the working set may never be taken
+        out (a hard minimum working set), capped at one `share`th of the
+        PC's RAM.
+    `k32` and `allow` are for the selftest. Returns one sentence per step,
+    saying whether it took. Never raises."""
+    if k32 is None and not WINDOWS:
+        return []
+    out = []
+    try:
+        import ctypes
+        from ctypes import wintypes
+        if k32 is None:
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.GetCurrentProcess.restype = wintypes.HANDLE
+            for fn in (k32.GetProcessInformation, k32.SetProcessInformation):
+                fn.argtypes = (wintypes.HANDLE, ctypes.c_int,
+                               wintypes.LPVOID, wintypes.DWORD)
+                fn.restype = wintypes.BOOL
+            k32.SetProcessWorkingSetSizeEx.argtypes = (
+                wintypes.HANDLE, ctypes.c_size_t, ctypes.c_size_t,
+                wintypes.DWORD)
+            k32.SetProcessWorkingSetSizeEx.restype = wintypes.BOOL
+            k32.GlobalMemoryStatusEx.argtypes = (wintypes.LPVOID,)
+            k32.GlobalMemoryStatusEx.restype = wintypes.BOOL
+        proc = wintypes.HANDLE(k32.GetCurrentProcess())
+        # ProcessMemoryPriority = 0; MEMORY_PRIORITY_NORMAL = 5.
+        pri = ctypes.c_uint32(0)
+        was = None
+        if k32.GetProcessInformation(proc, 0, ctypes.byref(pri),
+                                     ctypes.sizeof(pri)):
+            was = int(pri.value)
+        said = _MEMORY_PRIORITY.get(was, "not known" if was is None
+                                    else str(was))
+        if was == 5:
+            out.append("memory priority Normal (as it was)")
+        else:
+            pri = ctypes.c_uint32(5)
+            ok = k32.SetProcessInformation(proc, 0, ctypes.byref(pri),
+                                           ctypes.sizeof(pri))
+            out.append(f"memory priority Normal (it was {said})" if ok else
+                       f"memory priority NOT set to Normal (it is {said}; "
+                       f"error {_last_error()})")
+        try:
+            want = int(min_mb or 0)
+        except (TypeError, ValueError):
+            want = 0
+        if want > 0:
+            ram = _ram_mb(k32)
+            if ram:
+                want = max(16, min(want, ram // max(1, int(share))))
+            lo = want << 20
+            # QUOTA_LIMITS_HARDWS_MIN_ENABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE
+            ok = k32.SetProcessWorkingSetSizeEx(proc, lo, lo * 2, 0x1 | 0x8)
+            err = 0 if ok else _last_error()
+            if not ok and (allow or _allow_working_set)():
+                ok = k32.SetProcessWorkingSetSizeEx(proc, lo, lo * 2,
+                                                    0x1 | 0x8)
+                err = 0 if ok else _last_error()
+            out.append(f"{want} MB of its memory stays in RAM" if ok else
+                       f"its memory is NOT kept in RAM ({want} MB asked "
+                       f"for; error {err})")
+    except Exception as e:
+        out.append(f"could not ask Windows to keep its memory in RAM: "
+                   f"{type(e).__name__}: {e}")
+    return out
+
+
+def say_keep_memory(program, min_mb=0, share=8, emit=None):
+    """keep_memory(), and one line on stdout (the program's log) saying
+    what took. Never raises."""
+    got = keep_memory(min_mb, share)
+    if got:
+        line = f"{program}: Windows memory: {', '.join(got)}"
+        if emit is not None:
+            emit(line)
+        else:
+            print(line, flush=True)
+    return got
+
+
 PRIORITY_ENV = "LTCPLAY_PRIORITY"      # "high": set by the supervisor
 # The ONE flamesafe config every show program uses, set by the supervisor
 # from showpc.json (review of PR #38, P1-4). flamesafe and the deck get it on

@@ -2351,6 +2351,64 @@ def _output_seen_on(alerts, r, look=None):
     return False
 
 
+def _attach_beyond_follow(httpd, fire_ice, wiring, journal):
+    """With "beyond_follow_port" in the settings: listen for BEYOND's
+    timeline mark (beyondfollow.py) and give the show runner the listener,
+    its alert and BEYOND's link. A port that cannot be opened is said and
+    the check is off; the engine starts all the same. Never raises."""
+    port = getattr(fire_ice, "beyond_follow_port", None)
+    run = getattr(wiring, "runner", None)
+    if port is None or run is None:
+        return None
+    from . import beyondfollow as BF
+    try:
+        lis = BF.Listener(port).start()
+    except Exception as e:                           # noqa: BLE001
+        journal(f"BEYOND's timeline is not checked: port {port} could not "
+                f"be opened ({type(e).__name__}: {e}).", fault=True,
+                action="lasers", outcome="follow_off")
+        return None
+    remote = httpd.remote
+
+    def running():
+        w = getattr(remote, "beyond_watch", None)
+        link = w.state().get("link") if w is not None else "unknown"
+        return True if link == "up" else False if link == "lost" else None
+
+    def raise_(text):
+        a = remote.alerts.raise_("lasers", text)
+        run._follow_alert_id = getattr(a, "id", None)
+
+    def clear():
+        aid = getattr(run, "_follow_alert_id", None)
+        if aid is not None:
+            run._follow_alert_id = None
+            remote.alerts.clear(kind="lasers", id=aid, action="Confirm",
+                                who="LTC Player (BEYOND is following "
+                                    "timecode)", screen="engine")
+    run.beyond_follow = lis
+    run.follow_alert = raise_
+    run.follow_clear = clear
+    run.beyond_running = running
+    bey = getattr(fire_ice, "beyond", None)
+    if bey is not None:
+        run.beyond_tc_on = BF.Enabler(bey.host, bey.port).send
+    journal(f"BEYOND's timeline is checked at every show: its heartbeat is "
+            f"listened for on port {port}"
+            + (", and TC-IN is turned on before every rig check and show."
+               if bey is not None else "."), action="lasers",
+            outcome="follow_on")
+    _close_before = httpd.server_close
+
+    def _close():
+        try:
+            lis.close()
+        finally:
+            _close_before()
+    httpd.server_close = _close
+    return lis
+
+
 def _attach_preroll(httpd, fire_ice, fstatus):
     """The pre-roll (preroll.py, Jeff 2026-10-28): the rig checked before
     every show the scheduler starts and before Start now, on the schedule
@@ -2454,7 +2512,8 @@ def _attach_preroll(httpd, fire_ice, fstatus):
             checks, window_s=fire_ice.preroll_s, journal=note,
             on_pass=lambda r: _output_seen_on(
                 remote.alerts, r, getattr(remote, "mm_output", None)),
-            skip=skip, **P.alert_hooks(remote.alerts))
+            skip=skip, watch=lambda: P.FreezeWatch().start(),
+            **P.alert_hooks(remote.alerts))
         svc.preroll = pr
         remote.preroll = pr
         return pr
@@ -3358,6 +3417,8 @@ def serve(folder, port=7878, bind="127.0.0.1", defaults=None, sd=None,
             programming_lasers=httpd.remote.programming_lasers_refusal)
         httpd.conductor = wiring.conductor
         httpd.fire_ice = wiring
+        _attach_beyond_follow(httpd, fire_ice, wiring,
+                              _beyond_journal(httpd_schedule))
         # Every laser starts disarmed (Jeff, 2026-10-22): the blank and
         # BEYOND's DisableLaserOutput go out here, whatever happens to the
         # Morning page's laser arm below (review of PR #87, round 2, P3-5:
@@ -3383,6 +3444,16 @@ def serve(folder, port=7878, bind="127.0.0.1", defaults=None, sd=None,
         # The rig check before each show (preroll.py), before the
         # scheduler's first tick.
         _attach_preroll(httpd, fire_ice, fstatus)
+        if wiring.runner is not None:
+            # Arming again in a show whose flames were left off
+            # (fire_ice.ShowRunner._rearm_tick, arm_refusal).
+            wiring.runner.flame_groups = \
+                httpd.remote.live_flame_armed_groups
+            httpd.remote.flames_off_refusal = wiring.runner.arm_refusal
+            wiring.runner.flames_disarm = lambda why: \
+                httpd.remote.disarm_all_because(why)
+            wiring.runner.alert = lambda kind, text: \
+                httpd.remote.alerts.raise_(kind, text)
         httpd_schedule.start()
         _close_before_fire_ice = httpd.server_close
 

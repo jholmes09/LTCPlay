@@ -1700,6 +1700,11 @@ def run_loop(open_page=False):
         "threads at Highest, the Stream Deck program at Above normal; each "
         "program's log says what Windows agreed to" if priority_boost_on()
         else "OFF (showpc.json \"priority_boost\": false)"))
+    # The supervisor's own memory priority, which the programs it starts
+    # may take after it (ltcwin.keep_memory; each also asks for its own).
+    got = ltcwin.keep_memory()
+    if got:
+        log("Windows memory: " + ", ".join(got))
     keep_awake(True)
     contained = start_containment()
     next_contain = 0.0
@@ -2028,11 +2033,9 @@ def monitors():
                 pass
             return 96
 
-        class MONITORINFO(ctypes.Structure):
-            _fields_ = [("cbSize", wintypes.DWORD),
-                        ("rcMonitor", wintypes.RECT),
-                        ("rcWork", wintypes.RECT),
-                        ("dwFlags", wintypes.DWORD)]
+        # Built once (showwindows.monitorinfo_type): built here on every
+        # call it left 6.5 KB behind each time, 22 MB an hour.
+        MONITORINFO = showwindows.monitorinfo_type()
         u32.GetMonitorInfoW.argtypes = (wintypes.HMONITOR,
                                         ctypes.POINTER(MONITORINFO))
         u32.GetMonitorInfoW.restype = wintypes.BOOL

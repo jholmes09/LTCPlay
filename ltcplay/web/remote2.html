@@ -4063,9 +4063,9 @@ async function eonTap(e){
   if(!step.fire){
     eonTapDone();
     EON_TAP = step.next;
-    EON_TIMER = setTimeout(() => { eonTapDone(); say(EON_WORDS.missed, "One tap is not End of night: tap it twice within " + (STOP_TAP_MS / 1000) + " s. It ends the idle look and signs everyone out.", "warn"); drawEon(); }, STOP_TAP_MS);
+    EON_TIMER = setTimeout(() => { eonTapDone(); say(EON_WORDS.missed, "One tap is not End of night: tap it twice within " + (STOP_TAP_MS / 1000) + " s. It ends the idle look, signs everyone out and turns show control off.", "warn"); drawEon(); }, STOP_TAP_MS);
     EON_TICK = setInterval(drawEon, 250);
-    say(EON_WORDS.first, "Tap End of night again within " + (STOP_TAP_MS / 1000) + " s: the idle look ends, and everyone is signed out on every screen.", "warn");
+    say(EON_WORDS.first, "Tap End of night again within " + (STOP_TAP_MS / 1000) + " s: the idle look ends, everyone is signed out on every screen, and show control goes off.", "warn");
     drawEon();
     return;
   }
@@ -10926,7 +10926,23 @@ placeAnn();
 window.addEventListener("resize", placeAnn);
 showTab((location.hash || "").replace("#", ""));
 UI2_READY = true;
-whoami().then(() => setTimeout(coachMaybe, 1500)).catch(e => { say("Cannot reach the show PC.", e.message, "bad"); startPolling(); });
+// The page asks who it is until the engine has said (2026-12-07: on the
+// show PC after a restart the one question it asked went unanswered, so
+// the rack screen read "Only on the show PC" and show control could not
+// be turned on until the page was opened again; a show was lost). The
+// status loop starts at once either way.
+const WHOAMI_RETRY_MS = 1000;
+async function whoamiUntilKnown(first){
+  try{ await whoami(); }
+  catch(e){
+    if(first){ say("Cannot reach the show PC.", e.message, "bad"); startPolling(); }
+    setTimeout(() => whoamiUntilKnown(false), WHOAMI_RETRY_MS);
+    return false;
+  }
+  setTimeout(coachMaybe, 1500);
+  return true;
+}
+whoamiUntilKnown(true);
 </script>
 </body>
 </html>

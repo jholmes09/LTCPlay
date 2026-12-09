@@ -12389,6 +12389,211 @@ def _winpkg():
     return ltcwin, supervisor, done
 
 
+def test_ctypes_structures_are_built_once_not_on_every_call():
+    section("memory (show PC, 2026-12-08: the supervisor grew 22 MB an "
+            "hour, the engine 10 MB an hour idle): ctypes keeps every "
+            "POINTER(structure) for good, so no function may build a "
+            "structure and ask for its pointer type on every call; the "
+            "three that did build theirs once")
+    import ast
+    import ctypes
+    from ltcplay import showwindows as SW, thispc as TP
+    a, b = SW.monitorinfo_type(), SW.monitorinfo_type()
+    check(a is b and [f[0] for f in a._fields_] ==
+          ["cbSize", "rcMonitor", "rcWork", "dwFlags"],
+          "MONITORINFO is one type, however often it is asked for")
+    x, y = TP._adapter_types(), TP._adapter_types()
+    check(x is y and x._fields_[2][0] == "Next",
+          "the adapter structure too")
+    before = len(ctypes._pointer_type_cache)
+    for _ in range(200):
+        ctypes.POINTER(SW.monitorinfo_type())
+        ctypes.POINTER(TP._adapter_types())
+    check(len(ctypes._pointer_type_cache) - before <= 2,
+          f"asking 200 times leaves no more pointer types behind: "
+          f"{len(ctypes._pointer_type_cache) - before}")
+    # No other function builds a structure and asks for its pointer type.
+    root = os.path.dirname(os.path.abspath(__file__))
+    # The builders that run once, and ltcwin's privilege call, which a
+    # program makes once as it starts.
+    once = {("ltcplay/thispc.py", "_adapter_types"),
+            ("packaging/windows/bench_probe.py", "_pmc"),
+            ("packaging/windows/ltcwin.py", "_allow_working_set")}
+    found = []
+    for folder in ("ltcplay", "flamesafe", os.path.join("packaging",
+                                                        "windows")):
+        for name in sorted(os.listdir(os.path.join(root, folder))):
+            if not name.endswith(".py"):
+                continue
+            rel = f"{folder}/{name}".replace(os.sep, "/")
+            with open(os.path.join(root, folder, name),
+                      encoding="utf-8") as fh:
+                tree = ast.parse(fh.read())
+            for fn in ast.walk(tree):
+                if not isinstance(fn, (ast.FunctionDef,
+                                       ast.AsyncFunctionDef)):
+                    continue
+                made = {n.name for n in ast.walk(fn)
+                        if isinstance(n, ast.ClassDef) and any(
+                            getattr(base, "attr", "") in ("Structure",
+                                                          "Union")
+                            for base in n.bases)}
+                asked = {arg.id for n in ast.walk(fn)
+                         if isinstance(n, ast.Call) and
+                         getattr(n.func, "attr", "") == "POINTER"
+                         for arg in n.args if isinstance(arg, ast.Name)}
+                if made & asked and (rel, fn.name) not in once:
+                    found.append(f"{rel}: {fn.name} ({sorted(made & asked)})")
+    check(not found, f"a structure built and pointed at on every call "
+                     f"(6.5 KB kept each time): {found}")
+    with open(os.path.join(root, "packaging", "windows", "supervisor.py"),
+              encoding="utf-8") as fh:
+        check("MONITORINFO = showwindows.monitorinfo_type()" in fh.read(),
+              "the supervisor's own monitors() uses the one MONITORINFO")
+    if sys.platform == "win32":
+        api = SW.Win32()
+        api.monitors()
+        before = len(ctypes._pointer_type_cache)
+        for _ in range(50):
+            api.monitors()
+            TP._windows_adapters()
+        check(len(ctypes._pointer_type_cache) == before,
+              f"on Windows, 50 real looks at the displays and adapters "
+              f"leave nothing behind: "
+              f"{len(ctypes._pointer_type_cache) - before}")
+    print("  ok")
+
+
+def test_windows_show_programs_keep_their_memory_in_ram():
+    section("show PC (2026-12-07): each show program asks Windows for "
+            "Normal memory priority and says what it was; the engine and "
+            "the show audio process also ask that their memory is never "
+            "taken out of RAM, capped by the PC's RAM; a refusal is said, "
+            "never raised")
+    ltcwin, _sup, done = _winpkg()
+
+    class K32:
+        def __init__(self, pri=2, ram_gb=16, ws_ok=(True,), set_ok=True):
+            self.pri, self.ram_gb, self.set_ok = pri, ram_gb, set_ok
+            self.ws_ok = list(ws_ok)
+            self.sets, self.ws = [], []
+
+        def GetCurrentProcess(self):
+            return -1
+
+        def GetProcessInformation(self, proc, cls, ref, n):
+            if self.pri is None:
+                return 0
+            ref._obj.value = self.pri
+            return 1
+
+        def SetProcessInformation(self, proc, cls, ref, n):
+            self.sets.append((cls, ref._obj.value, n))
+            return 1 if self.set_ok else 0
+
+        def GlobalMemoryStatusEx(self, ref):
+            ref._obj.ullTotalPhys = self.ram_gb << 30
+            return 1
+
+        def SetProcessWorkingSetSizeEx(self, proc, lo, hi, flags):
+            self.ws.append((lo, hi, flags))
+            return 1 if self.ws_ok.pop(0) else 0
+    try:
+        k = K32(pri=2)
+        got = ltcwin.keep_memory(k32=k)
+        check(got == ["memory priority Normal (it was Low)"] and
+              k.sets == [(0, 5, 4)] and not k.ws,
+              f"a low memory priority is set to Normal and said; with no "
+              f"size asked for, nothing else: {got} {k.sets}")
+        k = K32(pri=5)
+        got = ltcwin.keep_memory(k32=k)
+        check(got == ["memory priority Normal (as it was)"] and not k.sets,
+              f"already Normal: nothing is set: {got}")
+        k = K32(pri=None, set_ok=False)
+        got = ltcwin.keep_memory(k32=k)
+        check(len(got) == 1 and "NOT set to Normal" in got[0] and
+              "not known" in got[0],
+              f"Windows refusing is said, with what it was: {got}")
+        k = K32(pri=3)
+        got = ltcwin.keep_memory(ltcwin.ENGINE_RAM_MB, k32=k)
+        check(ltcwin.ENGINE_RAM_MB == 2048 and
+              got[1] == "2048 MB of its memory stays in RAM" and
+              k.ws == [(2048 << 20, 4096 << 20, 0x1 | 0x8)],
+              f"the engine on a 16 GB PC: a hard minimum of 2048 MB, no "
+              f"hard maximum: {got} {k.ws}")
+        k = K32(ram_gb=8)
+        got = ltcwin.keep_memory(ltcwin.ENGINE_RAM_MB, k32=k)
+        check(got[1].startswith("1024 MB") and k.ws[0][0] == 1024 << 20,
+              f"never more than an eighth of the PC's RAM: {got}")
+        k = K32(ram_gb=16)
+        got = ltcwin.keep_memory(ltcwin.AUDIO_RAM_MB, share=16, k32=k)
+        check(got[1].startswith("1024 MB"),
+              f"the show audio process: 1024 MB on a 16 GB PC: {got}")
+        k = K32(ws_ok=(False, True))
+        asked = []
+        got = ltcwin.keep_memory(256, k32=k,
+                                 allow=lambda: asked.append(1) or True)
+        check(asked == [1] and len(k.ws) == 2 and
+              got[1] == "256 MB of its memory stays in RAM",
+              f"refused at first: the right to raise the working set is "
+              f"switched on and it is asked again: {got}")
+        k = K32(ws_ok=(False,))
+        got = ltcwin.keep_memory(256, k32=k, allow=lambda: False)
+        check(len(k.ws) == 1 and "NOT kept in RAM (256 MB asked for" in
+              got[1], f"refused for good: said, not raised: {got}")
+
+        class Boom(K32):
+            def GetProcessInformation(self, *a):
+                raise OSError("no such call")
+        got = ltcwin.keep_memory(64, k32=Boom())
+        check(len(got) == 1 and got[0].startswith("could not ask Windows"),
+              f"a failure inside is one sentence: {got}")
+        if ltcwin.WINDOWS:
+            got = ltcwin.keep_memory(64)
+            check(len(got) == 2 and not any("NOT" in g or "could not" in g
+                                            for g in got),
+                  f"on this Windows machine both took: {got}")
+        else:
+            check(ltcwin.keep_memory(64) == [],
+                  "not Windows: it does nothing")
+        said = []
+        ltcwin.say_keep_memory("x", emit=said.append)
+        check(said == [] if not ltcwin.WINDOWS else
+              (len(said) == 1 and said[0].startswith("x: Windows memory: ")),
+              f"one line in the program's log: {said}")
+    finally:
+        done()
+    root = os.path.dirname(os.path.abspath(__file__))
+
+    def src(*parts):
+        with open(os.path.join(root, *parts), encoding="utf-8") as fh:
+            return fh.read()
+    eng = src("packaging", "windows", "entry_engine.py")
+    check('ltcwin.say_keep_memory("ltcplay", ltcwin.ENGINE_RAM_MB)' in eng
+          and '", ".join(ltcwin.keep_memory(64))' in eng,
+          "the engine asks at start, and its self-check says what the "
+          "built app got")
+    check('ltcwin.say_keep_memory("flamesafe")' in
+          src("packaging", "windows", "entry_flamesafe.py") and
+          'ltcwin.say_keep_memory("ltcplay-deck")' in
+          src("packaging", "windows", "entry_deck.py") and
+          "got = ltcwin.keep_memory()" in
+          src("packaging", "windows", "supervisor.py"),
+          "flamesafe, the Stream Deck program and the supervisor ask for "
+          "the memory priority only")
+    from ltcplay import showaudio as sa
+    import inspect
+    cm = inspect.getsource(sa.child_main)
+    check("_raise_priority()\n    _keep_memory()\n" in cm and
+          'say_keep_memory("ltcplay audio", ltcwin.AUDIO_RAM_MB,' in
+          inspect.getsource(sa._keep_memory),
+          "the show audio process asks for its own as it starts")
+    sa._keep_memory()
+    check(True, "and outside the installed Windows app that does nothing "
+                "and never raises")
+    print("  ok")
+
+
 def test_windows_supervisor_lock_is_machine_wide():
     section("Windows app: the supervisor's single-copy lock is a Global\\ "
             "mutex, so a second supervisor in another Windows session or "
@@ -48961,7 +49166,10 @@ def test_fire_ice_status_mirror_reaches_the_flame_link():
         # through the conductor's own Blanking.
         la = getattr(httpd.morning, "laser_arm", None)
         check(la is not None and httpd.fire_ice.laser_arm is la and
-              la.on_permitted == httpd.conductor.lasers_armed and
+              la.on_permitted == (
+                  httpd.fire_ice.runner.lasers_permitted
+                  if httpd.fire_ice.runner is not None
+                  else httpd.conductor.lasers_armed) and
               la._output_obj() is httpd.fire_ice.devices.beyond and
               la.blank_now is not None and la.armed_ids() == [],
               "ltc serve hands the Morning page's laser arm (every laser "
@@ -50421,6 +50629,23 @@ def test_end_of_night_route_anyone_two_steps():
     Mach = type(R.svc.machine)
     wait_real = Mach.waiting
     Mach.waiting = lambda self: False     # the night's last show is over
+    # End of night's last step is Show control off (Jeff, 2026-12-04):
+    # only when the press is taken, after everyone is signed out.
+    offs = []
+    off_real = R.remote.run_off
+    off_answer = [None]
+
+    def off_spy(who, screen):
+        offs.append((who, screen, [n for n in ("Jeff", "Vic")
+                                   if any(x["name"] == n for x in
+                                          getattr(R.remote.users, "_sessions",
+                                                  {}).values())]))
+        if off_answer[0] is not None:
+            if isinstance(off_answer[0], Exception):
+                raise off_answer[0]
+            return off_answer[0]
+        return off_real(who, screen)
+    R.remote.run_off = off_spy
     try:
         st, _h, out = R.ask("POST", "/api/remote/end-of-night",
                             {"confirmed": True})
@@ -50490,6 +50715,8 @@ def test_end_of_night_route_anyone_two_steps():
               sv["schedule"]["end_of_night"] is False,
               f"a show still to come: refused, nobody signed out, not "
               f"offered: {st} {out}")
+        check(offs == [],
+              f"no refused End of night touches show control: {offs}")
         # A hold to arm under way is let go by it, as by a sign out.
         with R.remote._arm_lock:
             R.remote._holds[0] = {"device": "iPad at 10.20.0.44"}
@@ -50507,6 +50734,11 @@ def test_end_of_night_route_anyone_two_steps():
         rows = [x for x in R.svc.journal if x.get("action") == "END_NIGHT"]
         check(rows and rows[-1].get("who") == "Vic",
               f"journaled with who: {rows[-1:]}")
+        check(len(offs) == 1 and offs[0][0] == "Vic" and offs[0][2] == []
+              and out.get("show_control_off") is True and
+              str(out.get("text")).endswith("Show control is off."),
+              f"then show control goes off, once, after everyone is "
+              f"signed out, and it is said: {offs} {out}")
         _no_dashes(RM.END_OF_NIGHT_SIGN_IN + RM.END_OF_NIGHT_LIVE +
                    RM.END_OF_NIGHT_TO_COME +
                    RM.END_OF_NIGHT_CONFIRM + str(out.get("text")),
@@ -50522,6 +50754,37 @@ def test_end_of_night_route_anyone_two_steps():
               us.session(vtok) is None and us.session(jtok) is None,
               f"no idle look held: End of night still signs everyone "
               f"out: {st} {out}")
+        check(len(offs) == 2 and out.get("show_control_off") is True,
+              f"and turns show control off: {offs} {out}")
+        # Show control off that does not go is SAID, never passed over:
+        # the sign out stands, the answer and the journal say it did not.
+        for bad in ((500, {"run_on": True, "failed": ["playback stop"],
+                           "error": "Show control off did not complete: "
+                                    "playback stop did NOT work."}),
+                    (200, {"run_on": True}),
+                    RuntimeError("selftest")):
+            _o, _w, jtok, _n = us.sign_in("Jeff", "Jeff-pw-1234", True,
+                                          "rack")
+            off_answer[0] = bad
+            # Show control off also lets every hold go, so the cut that
+            # is End of night's own is proven here, where it does not.
+            with R.remote._arm_lock:
+                R.remote._holds[0] = {"device": "iPad at 10.20.0.44"}
+            jn = len(R.jlines) if hasattr(R, "jlines") else None
+            st, _h, out = R.ask("POST", "/api/remote/end-of-night",
+                                {"confirmed": True}, client=loop,
+                                headers={"Cookie": f"{U.COOKIE}={jtok}"})
+            off_answer[0] = None
+            check(st == 200 and us.session(jtok) is None and
+                  out.get("show_control_off") is False and
+                  "did NOT turn off" in str(out.get("text")) and
+                  "Show control is off." not in str(out.get("text")),
+                  f"show control off did not go ({bad!r}): everyone is "
+                  f"still signed out, and it says it did not: {st} {out}")
+            check(not R.remote._holds,
+                  f"show control off did not go ({bad!r}): the hold to "
+                  f"arm is let go all the same: {R.remote._holds}")
+            _no_dashes(str(out.get("text")), "End of night, not off")
         # Signed out over Tailscale: remote._actor says "unsigned, <the
         # device>"; the journal says signed out, and keeps the device.
         R.svc.machine = replace(R.svc.machine, state=S.OFF,
@@ -50539,6 +50802,7 @@ def test_end_of_night_route_anyone_two_steps():
               f"the device: {rows[-1:]}")
     finally:
         Mach.waiting = wait_real
+        R.remote.run_off = off_real
         R.remote.users = None
         R.close()
         shutil.rmtree(udir, ignore_errors=True)
@@ -53175,6 +53439,115 @@ def test_flame_link_encode_is_byte_for_byte_the_same():
     print("  ok")
 
 
+def test_flames_disarmed_by_flamesafe_itself_raise_an_alert():
+    section("flames (Jeff, 2026-12-08): a flame group that was armed and "
+            "is taken down by flamesafe itself, the Stream Deck still "
+            "asking for it, raises a 'flames' alert naming the groups and "
+            "the reason; a person's disarm, or a Stop, Hold or disarm "
+            "sent from here, raises none; it clears by itself once they "
+            "are armed again")
+    import tempfile
+    from ltcplay import remote as RM
+    t = [1000.0]
+    rm = RM.Remote(None, None, folder=tempfile.mkdtemp(), log=lambda x: None,
+                   clock=lambda: t[0])
+    groups = {}
+    stale = [False]
+
+    def g(name, armed, wanted, reason=""):
+        groups[name] = {"name": name, "armed": armed, "wanted": wanted,
+                        "reason": reason}
+    rm.flame_status = types.SimpleNamespace(
+        view=lambda: {"stale": stale[0], "groups": list(groups.values())})
+
+    def flames():
+        return [a for a in rm.alerts.open() if a.kind == "flames"]
+    for n in ("front row", "cat-walk", "wave flamer"):
+        g(n, "armed", True)
+    rm._self_disarm_work()
+    check(not flames(), "armed, the first look: nothing")
+    # The engine froze: flamesafe took two down, the deck still asks.
+    t[0] += 60
+    g("front row", "held", True, "cycle the arm")
+    g("cat-walk", "held", True, "cycle the arm")
+    rm._self_disarm_work()
+    al = flames()
+    check(len(al) == 1 and al[0].text.startswith(
+          "Flames DISARMED by flamesafe: front row, cat-walk (cycle the "
+          "arm). Disarm, then hold to arm."),
+          f"two groups taken down by flamesafe: one alert naming them and "
+          f"the reason: {[a.text for a in al]}")
+    _no_dashes(al[0].text if al else "", "the self disarm alert")
+    rm._self_disarm_work()
+    check(len(flames()) == 1, "said once, not on every look")
+    stale[0] = True
+    g("front row", "armed", True)
+    g("cat-walk", "armed", True)
+    rm._self_disarm_work()
+    check(len(flames()) == 1, "a status that is not fresh neither raises "
+                              "nor clears")
+    stale[0] = False
+    g("cat-walk", "held", True, "cycle the arm")
+    rm._self_disarm_work()
+    check(len(flames()) == 1, "one of them still down: the alert stays")
+    g("cat-walk", "off", False)          # a person disarmed it instead
+    rm._self_disarm_work()
+    check(not flames(), "every group it named armed again, or no longer "
+                        "asked for: it clears by itself")
+    # A person's disarm: no longer asked for. No alert.
+    g("wave flamer", "off", False)
+    rm._self_disarm_work()
+    check(not flames(), "a group a person disarmed is no alert")
+    # A Stop, Hold or disarm sent from here just now is that press's own.
+    g("front row", "armed", True)
+    rm._self_disarm_work()
+    rm.cancel_holds("Stop was pressed")
+    t[0] += 1.0
+    g("front row", "held", True, "cycle the arm")
+    rm._self_disarm_work()
+    check(not flames(), "taken down within 5 s of a Stop from here: that "
+                        "press's doing, no alert")
+    g("front row", "armed", True)
+    rm._self_disarm_work()
+    t[0] += rm.SELF_DISARM_QUIET_S + 1
+    g("front row", "held", True, "the show program stopped answering")
+    rm._self_disarm_work()
+    al = flames()
+    check(len(al) == 1 and al[0].text.startswith(
+          "Flames DISARMED by flamesafe: front row (the show program "
+          "stopped answering). Disarm, then hold to arm."),
+          f"later, by itself again: an alert for the one "
+                      f"group: {[a.text for a in al]}")
+    rm.alerts.clear(kind="flames", action="Acknowledge")
+    rm._self_disarm_work()
+    check(not flames() and rm._self_disarm is None,
+          "acknowledged: gone, and not raised again for the same loss")
+    # The show's Stop, however long ago this engine sent it (the bench
+    # soak, 2026-12-08: a Stop raised this alert): flamesafe's own reason
+    # says it was commanded.
+    # flamesafe's words, read from its file: nothing here imports it.
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "flamesafe", "composer.py"),
+              encoding="utf-8") as fh:
+        m = re.search(r'^ABORT_DISARMED = "([^"]+)"$', fh.read(), re.M)
+    stopped = m.group(1) if m else ""
+    check(stopped.startswith(rm.STOP_DISARMED) and stopped,
+          f"the reason looked for is flamesafe's own: {stopped!r}")
+    g("cat-walk", "armed", True)
+    rm._self_disarm_work()
+    t[0] += 600
+    g("cat-walk", "held", True, stopped)
+    rm._self_disarm_work()
+    check(not flames(), "a group the show's Stop took down is no alert")
+    rm.flame_status = None
+    rm._self_disarm_work()
+    check(True, "no flamesafe status in this engine: nothing, no raise")
+    import inspect
+    check("self._self_disarm_work()" in inspect.getsource(
+          RM.Remote._booth_work), "the alert worker looks on every beat")
+    print("  ok")
+
+
 def test_flame_frame_timing_alert_and_systems_line():
     section("flame link timing (2026-10-29): frames over 100 ms in the last "
             "hour raise a display only 'timing' alert in plain words (again "
@@ -53547,6 +53920,192 @@ def test_flame_serve_keeps_frames_on_time():
     check(i > 0 and src.rfind("if _link is not None:", 0, i) > 0 and
           src.find("httpd.serve_forever", i) > i,
           "cli serve calls it with a flame link only, before it serves")
+    print("  ok")
+
+
+def test_collector_keeps_full_collections_off_show_time():
+    section("garbage collection (2026-12-07): Python starts no full "
+            "collection by itself; the engine runs one only between shows, "
+            "sets what it walked aside so the next is short, walks "
+            "everything again only with no show near, and journals any "
+            "collection that held it up")
+    import datetime as _dt
+    import types
+    from ltcplay import collector as CO
+    calls, lines = [], []
+    now, perf = [1000.0], [0.0]
+    cost = {"collect": 0.004}
+    fgc = types.SimpleNamespace(
+        callbacks=[], get_threshold=lambda: (700, 10, 10),
+        set_threshold=lambda *a: calls.append(("threshold",) + a),
+        unfreeze=lambda: calls.append(("unfreeze",)),
+        freeze=lambda: calls.append(("freeze",)))
+
+    def collect():
+        calls.append(("collect",))
+        for cb in list(fgc.callbacks):
+            cb("start", {"generation": 2})
+        perf[0] += cost["collect"]
+        for cb in list(fgc.callbacks):
+            cb("stop", {"generation": 2})
+    fgc.collect = collect
+    state = {"busy": "", "quiet": False}
+    c = CO.Collector(lambda: state["busy"], quiet=lambda: state["quiet"],
+                     journal=lambda t, **f: lines.append((t, f)),
+                     gc_mod=fgc, clock=lambda: now[0],
+                     perf=lambda: perf[0])
+    line = c.setup()
+    check(calls == [("threshold", 700, 10, CO.NEVER)] and
+          len(fgc.callbacks) == 1 and "only between shows" in line and
+          "\u2013" not in line and "\u2014" not in line,
+          f"set up: the third threshold is out of reach, the small "
+          f"collections are as they were, and one plain line: {calls} "
+          f"{line}")
+    del calls[:]
+    check(c.tick() == "idle" and not calls, "nothing is due at once")
+    now[0] += CO.FULL_EVERY_S
+    check(c.tick() == "collected" and
+          calls == [("collect",), ("freeze",)] and not lines,
+          f"idle for long enough: one collection, then what it walked is "
+          f"set aside; a quick one is not journaled: {calls} {lines}")
+    del calls[:]
+    state["busy"] = "a show is up"
+    now[0] += 3 * CO.FULL_EVERY_S
+    check(c.tick() == "waiting" and not calls,
+          "a show is up: no collection, however long it has been")
+    state["busy"] = ""
+    now[0] += 1.0
+    check(c.tick() == "collected" and
+          calls == [("collect",), ("freeze",)],
+          f"the show has ended: one runs at once: {calls}")
+    del calls[:]
+    now[0] += 1.0
+    check(c.tick() == "idle" and not calls, "and then not again until due")
+    # The deep one: only when quiet, at most every DEEP_EVERY_S.
+    now[0] += CO.DEEP_EVERY_S
+    check(c.tick() == "collected" and ("unfreeze",) not in calls,
+          f"a deep collection is due but a show is near: an ordinary one "
+          f"only: {calls}")
+    del calls[:]
+    state["quiet"] = True
+    cost["collect"] = 2.9
+    now[0] += 5.0
+    check(c.tick() == "deep" and
+          calls == [("unfreeze",), ("collect",), ("freeze",)] and
+          len(lines) == 1 and "deep collection" in lines[0][0] and
+          lines[0][0] == "Garbage collection: the deep collection took "
+          "2900 ms." and not lines[0][1].get("fault"),
+          f"quiet: everything is walked again, and how long it took is "
+          f"journaled once, not as a fault: {calls} {lines}")
+    del calls[:], lines[:]
+    now[0] += CO.FULL_EVERY_S
+    cost["collect"] = 0.004
+    check(c.tick() == "collected" and ("unfreeze",) not in calls,
+          "and not again for hours")
+    # A collection Python started itself that held the engine up.
+    for cb in fgc.callbacks:
+        cb("start", {"generation": 1})
+    perf[0] += 0.75
+    for cb in fgc.callbacks:
+        cb("stop", {"generation": 1})
+    check(not lines, "the callback only writes the number down (it can "
+                     "run on any thread, under any lock)")
+    c.tick()
+    check(len(lines) == 1 and lines[0][0] == "Garbage collection: a small "
+          "collection froze the engine for 750 ms (started by Python)."
+          and lines[0][1].get("fault") is True,
+          f"the next beat journals it as a fault, with what it costs: "
+          f"{lines}")
+    del calls[:], lines[:]
+    # Busy without a break: one anyway after MAX_WAIT_S, said.
+    state["busy"] = "a show is up"
+    c.tick()
+    now[0] += CO.MAX_WAIT_S + 1
+    check(c.tick() == "collected" and calls[:1] == [("collect",)] and
+          len(lines) == 1 and lines[0][0].startswith(
+              "Garbage collection: ran while busy, 60 minutes since the "
+              "last (a show is up). It took "),
+          f"busy for an hour: one collection anyway, and said: {lines}")
+    check(c.snapshot()["full"] == 6 and c.snapshot()["deep"] == 1 and
+          c.snapshot()["worst_ms"] >= 2900,
+          f"the counts are kept: {c.snapshot()}")
+
+    def boom(*a):
+        raise RuntimeError("no")
+    bad = CO.Collector(boom, gc_mod=types.SimpleNamespace(
+        get_threshold=boom, set_threshold=boom, callbacks=[]))
+    check("could not be kept off show time" in bad.setup() and
+          bad.tick() == "idle",
+          "a failure is one sentence, and the beat never raises")
+    del calls[:]
+    c.close()
+    check(fgc.callbacks == [] and calls == [("threshold", 700, 10, 10)],
+          f"close takes the timer off and hands collection back to Python "
+          f"as it was: {calls}")
+    # The real collector: set up, one collection, close, as it was.
+    import gc as _gc
+    was = _gc.get_threshold()
+    frozen = _gc.get_freeze_count()
+    real = CO.Collector(lambda: "", quiet=lambda: True)
+    real.setup()
+    real._last_full = real._last_deep = None
+    got = real.tick()
+    real.close()
+    _gc.unfreeze()
+    check(got == "deep" and _gc.get_threshold() == was and
+          real.snapshot()["deep"] == 1 and real.last_ms is not None,
+          f"with Python's own collector: a deep collection runs and close "
+          f"restores the thresholds: {got} {_gc.get_threshold()}")
+    if frozen:
+        _gc.freeze()
+    # What `ltc serve` counts as busy and as quiet.
+    t0 = _dt.datetime(2026, 12, 7, 19, 0, tzinfo=_dt.timezone.utc)
+    m = types.SimpleNamespace(state="IDLE", slot=None)
+    m.next_slot = lambda: m.slot
+    run = [True]
+    sched = types.SimpleNamespace(machine=m, preroll=None, clock=lambda: t0,
+                                  _run_pressed=lambda: run[0])
+    look = ["BETWEEN"]
+    cond = types.SimpleNamespace(look_and_keep=lambda: (look[0], False))
+    busy, quiet = CO.busy_for(sched, cond), CO.quiet_for(sched)
+    check(busy() == "" and quiet() is True, "idle, no show to come: free")
+    m.slot = types.SimpleNamespace(
+        start=t0 + _dt.timedelta(seconds=CO.NEAR_SHOW_S - 1))
+    check(busy() == "a show starts in 89 s" and quiet() is False,
+          f"a show within {CO.NEAR_SHOW_S:g} s: busy: {busy()}")
+    m.slot.start = t0 + _dt.timedelta(seconds=CO.DEEP_CLEAR_S - 1)
+    check(busy() == "" and quiet() is False,
+          "a show in under 20 minutes: an ordinary collection may run, a "
+          "deep one may not")
+    run[0] = False
+    check(quiet() is True, "show control off: quiet")
+    run[0] = True
+    m.slot.start = t0 + _dt.timedelta(seconds=CO.DEEP_CLEAR_S)
+    check(quiet() is True, "no show for 20 minutes: quiet")
+    m.state = "SHOW"
+    check(busy() == "a show is up" and quiet() is False, "in a show: busy")
+    m.state = "IDLE"
+    look[0] = "PLAYING"
+    check(busy() == "a show is up",
+          "a Programming Play from (the conductor's look): busy")
+    look[0] = "BETWEEN"
+    sched.preroll = types.SimpleNamespace(checking=lambda: True)
+    check(busy() == "the rig is being checked", "a rig check: busy")
+    sched.preroll = None
+    sched.clock = boom
+    check(busy().startswith("the schedule could not be read") and
+          quiet() is False, "what cannot be read is busy, and not quiet")
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "ltcplay", "cli.py"),
+              encoding="utf-8") as fh:
+        src = fh.read()
+    i = src.find("httpd.collector.setup()")
+    check(src.find("keep_flame_frames_on_time()") < i and
+          src.rfind("if _link is not None:", 0, i) > 0 and
+          src.find("httpd.collector.start()", i) > i and
+          src.find("httpd.serve_forever", i) > i,
+          "cli serve sets it up with a flame link only, after the start "
+          "up objects are set aside, before it serves")
     print("  ok")
 
 
@@ -95258,11 +95817,57 @@ def test_laser_arm_stop_and_hold_disarm_and_need_rearming():
     check(c._gen == gen, "a show that is up but still running a sequence "
                          "starts nothing new either")
     c.run_pending()
-    c._applied["flames"] = "zero"
+    c.lasers_armed("Andy", "rack")
     gen = c._gen
     c.lasers_armed("Andy", "rack")
-    check(c._gen == gen, "a show whose flame cues are not released (an "
-                         "unconfirmed Resume) is not lit")
+    check(c.snapshot()["busy"] and c._gen == gen,
+          "nor does a second arm while the first one's relight is still "
+          "running")
+    c.run_pending()
+    # An unconfirmed Resume (the timecode never seen moving) did not
+    # finish coming up: arming lights nothing, as its own line says.
+    c.hold("Andy", "rack screen")
+    c.run_pending()
+    rig.never_move = True
+    c.resume("Andy", "rack screen")
+    c.run_pending()
+    gen = c._gen
+    del rig.calls[:]
+    c.lasers_armed("Andy", "rack")
+    check(c._gen == gen and rig.count("lasers_restore") == 0 and
+          any(f and "lasers stay dark" in t for t, f in lines),
+          "a Resume whose timecode was not seen moving is not lit by "
+          "arming")
+    # The 2026-12-07 incident: a show started by Continue anyway with the
+    # flames left off never releases its flame cues. Its lasers still come
+    # back when they are armed again, at the start and after a Hold.
+    c, rig, T, lines, arm, out = _arm_cond()
+    c.outputs_off = frozenset(("flames",))
+    c.show_starting("Andy", "rack screen")
+    c.run_pending()
+    check(rig.count("flames_release") == 0 and
+          rig.count("lasers_restore") == 0,
+          "Continue anyway with the flames off: no flame cue is released, "
+          "and the lasers are dark until armed")
+    rig.frozen_at = rig.moving_at = None
+    del rig.calls[:]
+    ok, text = arm.arm(["l1", "l2"], who="Andy", confirmed=True)
+    c.run_pending()
+    check(ok and rig.names() == ["lasers_restore"],
+          f"arming them in that show lights them, flames off or not: "
+          f"{text} {rig.names()}")
+    c.hold("Andy", "rack screen")
+    arm.run_pending()
+    c.run_pending()
+    c.resume("Andy", "rack screen")
+    c.run_pending()
+    del rig.calls[:]
+    ok, text = arm.arm(["l1", "l2"], who="Andy", confirmed=True)
+    c.run_pending()
+    check(ok and rig.names() == ["lasers_restore"] and
+          rig.count("flames_release") == 0,
+          f"and again after its Hold and Resume; the flames stay off: "
+          f"{text} {rig.names()}")
     # A laser disarm hook that raises never stops a Stop.
     c, rig, T, lines = _cond(lasers_disarm=lambda r, w, s: 1 / 0)
     _cond_live(c, rig)
@@ -97683,6 +98288,162 @@ def test_group_disarm_across_two_screens_real_flamesafe():
     print("  ok")
 
 
+def test_beyond_timeline_following_is_checked_each_show():
+    section("BEYOND (2026-12-07, TC-IN off for seven shows): with a "
+            "beyond_follow_port, TC-IN is turned on before every rig check "
+            "and show (TimelineEnableTC 1.0 and nothing else), and BEYOND's "
+            "heartbeat is listened for; a show whose heartbeat comes is "
+            "journaled as following, one whose heartbeat does not come "
+            "raises 'BEYOND is not following timecode. Turn TC-IN on in "
+            "BEYOND.'; off without the setting")
+    import socket as _so
+    from ltcplay import beyondfollow as BF
+    F = _fi_mod()
+    check(F.FireIceConfig.parse({}).beyond_follow_port is None and
+          F.FireIceConfig.parse({"beyond_follow_port": 8101})
+          .beyond_follow_port == 8101, "the setting: off unless given")
+    for bad in (8000, 80, "8101", True, 70000):
+        try:
+            F.FireIceConfig.parse({"beyond_follow_port": bad})
+            check(False, f"beyond_follow_port {bad!r} was taken")
+        except F.FireIceConfigError as e:
+            check("never 8000, which is MadMapper's" in str(e),
+                  f"refused in a sentence: {e}")
+    # The message, and the verdict.
+    msg = b"/ltcplay/heartbeat\x00\x00,f\x00\x00\x3f\x80\x00\x00"
+    check(BF.osc_address(msg) == "/ltcplay/heartbeat" and
+          BF.osc_address(b"junk") is None and
+          BF.osc_address(b"\xff\x00") is None, "one OSC address is read")
+    t = [100.0]
+    lis = BF.Listener(8101, clock=lambda: t[0])
+    check(lis.note(msg) is True and lis.times() == [100.0] and
+          lis.note(b"/beyond/master/brightness\x00\x00\x00,f\x00\x00"
+                   b"\x00\x00\x00\x00") is False and lis.heard == 1,
+          "only the mark message counts")
+    V = BF.verdict
+    check(BF.WAIT_S == 3.0 and V([0.66], 0.0, BF.WAIT_S - 0.1) is None,
+          "too early: no verdict")
+    check(V([0.66], 0.0, 3.0) == "following",
+          "the heartbeat 0.66 s after the timecode started: following")
+    check(V([-0.3], 0.0, 3.0) == "following",
+          "a start known half a second late still counts it")
+    check(V([], 0.0, 3.0) == "not following", "no heartbeat: not following")
+    check(V([-3.0, 4.5], 0.0, 5.0) == "not following",
+          "one from the show before, or after the wait, does not count")
+    # TC-IN on: one address, one value, BEYOND's own encoding.
+    check(BF.ENABLE_ADDR == "/beyond/general/TimelineEnableTC" and
+          BF.ENABLE_VALUE == 1.0 and
+          BF.enable_packet() == b"/beyond/general/TimelineEnableTC"
+          b"\x00\x00\x00\x00,f\x00\x00\x3f\x80\x00\x00",
+          "the one message: TimelineEnableTC with the float 1.0 (0 would "
+          "turn TC-IN off)")
+    out = []
+
+    class _Tx:
+        def sendto(self, pkt, dest):
+            out.append((pkt, dest))
+
+        def close(self):
+            out.append("closed")
+    en = BF.Enabler("127.0.0.2", 8100, socket_factory=_Tx,
+                    sleep=lambda s: None)
+    check(en.send() is True and
+          out == [(BF.enable_packet(), ("127.0.0.2", 8100))] * 3 +
+          ["closed"] and en.sent == 3,
+          f"three copies to BEYOND's OSC input, then the socket closed: "
+          f"{len(out)}")
+
+    def _nosock():
+        raise OSError("no socket")
+    check(BF.Enabler("127.0.0.2", 8100, socket_factory=_nosock).send()
+          is False, "no socket: False, never raised")
+    # A real socket on loopback.
+    real = BF.Listener(0).start()
+    port = real.port
+    try:
+        tx = _so.socket(_so.AF_INET, _so.SOCK_DGRAM)
+        tx.sendto(msg, ("127.0.0.1", port))
+        tx.close()
+        check(wait_for(lambda: real.heard == 1, 3),
+              "the listener hears the mark over loopback UDP")
+    finally:
+        real.close()
+    # The show runner: one verdict a show.
+    n = _fi_night()
+    if n.S is None:
+        return
+    S, svc, c, run = n.S, n.svc, n.c, n.w.runner
+    raised, cleared, times, alive, tc_on = [], [], [], [True], []
+    run.beyond_tc_on = lambda: tc_on.append(1)
+    run.beyond_follow = types.SimpleNamespace(times=lambda: list(times))
+    run.follow_alert = raised.append
+    run.follow_clear = lambda: cleared.append(1)
+    run.beyond_running = lambda: alive[0]
+
+    def show(mark):
+        svc.tick()
+        _settle(svc, c)
+        r = svc.operator_press("start-now", "Andy", "Rack screen",
+                               surface=True, preroll=False)
+        _settle(svc, c)
+        n.sess.clock._last_frame = 3
+        run.poll()
+        check(run._follow is not None, f"a verdict is due: {r}")
+        t0 = run._follow["t0"] = time.monotonic() - BF.WAIT_S - 0.5
+        del times[:]
+        if mark:
+            times.append(t0 + BF.MARK_S)
+        del n.lines[:]
+        run.poll()
+        said = [x for x, _f in n.lines if "BEYOND" in x]
+        svc.report("SHOW_ENDED", "the cue ended", show=svc.machine.running)
+        run.poll()
+        _settle(svc, c)
+        return said
+    said = show(mark=False)
+    check(tc_on == [1], f"TC-IN is turned on as the show starts: {tc_on}")
+    svc.preroll = types.SimpleNamespace(checking=lambda: True)
+    run.poll()
+    run.poll()
+    svc.preroll = None
+    run.poll()
+    check(tc_on == [1, 1], f"and once as a rig check begins, not on every "
+                           f"beat of it: {tc_on}")
+    check(raised == [BF.NOT_FOLLOWING] and said == [BF.NOT_FOLLOWING] and
+          BF.NOT_FOLLOWING == "BEYOND is not following timecode. Turn "
+          "TC-IN on in BEYOND.",
+          f"no mark: an alert and a journal line that say what to do: "
+          f"{raised} {said}")
+    _no_dashes(BF.NOT_FOLLOWING, "the not following alert")
+    said = show(mark=True)
+    check(len(raised) == 1 and cleared == [1] and
+          len(said) == 1 and said[0].startswith("BEYOND is following "
+                                                "timecode (show "),
+          f"the mark came: said, and the alert cleared: {said} {cleared}")
+    alive[0] = False
+    show(mark=False)
+    check(len(raised) == 1, "BEYOND not running has its own alert: none "
+                            "here")
+    alive[0] = True
+    run.beyond_follow = None
+    svc.tick()
+    _settle(svc, c)
+    svc.operator_press("start-now", "Andy", "Rack screen", surface=True,
+                       preroll=False)
+    _settle(svc, c)
+    n.sess.clock._last_frame = 3
+    run.poll()
+    check(run._follow is None, "without the setting nothing is checked")
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "ltcplay", "web.py"),
+              encoding="utf-8") as fh:
+        src = fh.read()
+    check("_attach_beyond_follow(httpd, fire_ice, wiring," in src and
+          'remote.alerts.raise_("lasers", text)' in src,
+          "ltc serve starts the listener and raises a lasers alert")
+    print("  ok")
+
+
 def test_lasers_lamp_follows_the_beyond_link():
     section("BEYOND exited at 03:27 and the Lasers lamp said lit for hours "
             "(2026-10-23): the watch says up, lost or unknown, a look older "
@@ -97771,6 +98532,10 @@ def test_lasers_lamp_follows_the_beyond_link():
           "BEYOND was running and is not any more" in al[0]["text"],
           f"and an alert says so: {al}")
     _no_dashes(al[0]["text"] if al else "", "the BEYOND alert")
+    check("Every laser was disarmed. Arm them again once BEYOND is back."
+          in al[0]["text"],
+          f"the alert says the lasers were disarmed and need arming "
+          f"again: {al[0]['text']}")
     t[0] += 3600                         # hours later, still dead
     r.beyond_watch.check_once()
     check(lamp() == ("bad", "LINK LOST") and
@@ -97814,6 +98579,74 @@ def test_lasers_lamp_follows_the_beyond_link():
     st = r2.status(RM.Ctx(True, "127.0.0.1"))
     check((st.get("beyond_link") or {}).get("link") == "lost",
           f"the page is told: {st.get('beyond_link')}")
+    # 2026-12-07: BEYOND closed and reopened with every laser armed. The
+    # new BEYOND has its laser output off, so every laser is disarmed
+    # here and a person arms again.
+    disarmed = []
+    r3 = RM.Remote(types.SimpleNamespace(session=None), sched,
+                   folder=tempfile.gettempdir(), clock=lambda: t[0])
+    r3.morning = types.SimpleNamespace(
+        lasers_disarm_now=lambda why, who="", screen="":
+        disarmed.append((why, who, screen)))
+    seen = []
+
+    def probe():
+        return res[0]
+    probe.pids = frozenset({"20092"})
+    res[0] = True
+
+    def changed(link, why):
+        seen.append((link, why))
+        r3.beyond_link_changed(link, why)
+    r3.beyond_watch = BW.BeyondWatch(probe, clock=lambda: t[0],
+                                     on_change=changed)
+    r3.beyond_watch.check_once()
+    check(not disarmed, "BEYOND running: nothing is disarmed")
+    res[0] = False
+    r3.beyond_watch.check_once()
+    check(len(disarmed) == 1 and disarmed[0][1:] == ("LTC Player",
+                                                     "engine") and
+          disarmed[0][0] == "BEYOND stopped or restarted. Arm the lasers "
+          "again once it is running",
+          f"BEYOND gone: every laser is disarmed, by the engine, with "
+          f"why: {disarmed}")
+    _no_dashes(disarmed[0][0] if disarmed else "", "the disarm's reason")
+    res[0] = True
+    probe.pids = frozenset({"14100"})
+    r3.beyond_watch.check_once()
+    check(len(disarmed) == 1 and seen[-1][0] == "up",
+          "BEYOND back: nothing arms by itself, and nothing more is "
+          "disarmed")
+    # Closed and started again between two looks: only the process id
+    # shows it. A loss, then back.
+    del seen[:]
+    probe.pids = frozenset({"777"})
+    r3.beyond_watch.check_once()
+    check([s[0] for s in seen] == ["lost", "up"] and
+          seen[0][1] == "BEYOND restarted" and
+          len(disarmed) == 2,
+          f"a new process id is a restart: lost, then up, and every "
+          f"laser disarmed: {seen} {len(disarmed)}")
+    al = [a["text"] for a in r3.alerts.view() if a["kind"] == "lasers"]
+    check(al and al[-1].startswith(
+          "BEYOND restarted. Every laser was disarmed. Arm them "
+          "again."),
+          f"and its alert says what to do: {al}")
+    del seen[:]
+    probe.pids = frozenset({"777", "778"})
+    r3.beyond_watch.check_once()
+    probe.pids = frozenset({"778"})
+    r3.beyond_watch.check_once()
+    check(seen == [] and len(disarmed) == 2,
+          "a process id still there from the last look is no restart")
+    out = '"BEYOND.exe","14100","Console","1","257,000 K"\r\n' \
+          '"explorer.exe","9","Console","1","1 K"\r\n'
+    got = BW.windows_probe(lambda *a, **k: types.SimpleNamespace(
+        stdout=out))
+    check(got is True and BW.windows_probe.pids == frozenset({"14100"}),
+          f"the Windows probe keeps BEYOND's process ids: "
+          f"{BW.windows_probe.pids}")
+    BW.windows_probe.pids = None
     print("  ok")
 
 
@@ -110442,6 +111275,134 @@ def _pr_audio_started(n):
     return [c for c in n.calls if c[0] == "music_play"]
 
 
+def test_preroll_names_its_own_freeze_and_checks_again():
+    section("pre-roll (2026-12-07): when LTC Player itself froze during "
+            "the rig check and a check failed, the failed checks are run "
+            "once more and the journal says the program froze, not the "
+            "rig; a device that is really down fails twice and holds the "
+            "show; with no freeze nothing is run twice")
+    from ltcplay import preroll as P
+    check(P.FREEZE_S == 0.5 and P.RETRY_S == 3.0,
+          "a freeze of 0.5 s (flamesafe's own limit) counts; the second "
+          "look takes 3 s at most")
+    lines, ran = [], []
+    froze = [3.0]
+    heard = {"Audio": [False, True], "Flame link": [False, True],
+             "Lasers": [True]}
+    words = {"Audio": "took no audio for a second",
+             "Flame link": "the Stream Deck program is not live (not heard)"}
+
+    class Watch:
+        def stop(self):
+            return froze[0]
+
+    def mk(name):
+        def fn(p):
+            ran.append(name)
+            seq = heard[name]
+            ok = seq.pop(0) if len(seq) > 1 else seq[0]
+            return ok, "" if ok else words.get(name, "down")
+        return fn
+
+    def build():
+        return P.PreRoll([(n, True, mk(n)) for n in
+                          ("Audio", "Flame link", "Lasers")], window_s=10,
+                         journal=lambda t, **k: lines.append((t, k)),
+                         watch=Watch)
+    # The incident: a 3 s freeze, Audio and the Stream Deck "not heard".
+    pr = build()
+    r = pr.run(("n", 8), "show 8 (19:15)")
+    check(r["state"] == "passed" and
+          sorted(ran) == ["Audio", "Audio", "Flame link", "Flame link",
+                          "Lasers"],
+          f"the two that failed are run again, the one that passed is "
+          f"not, and the show is not held: {r['state']} {ran}")
+    said = [t for t, k in lines if k.get("outcome") == "froze"]
+    check(len(said) == 1 and
+          said[0] == "LTC Player froze for 3.0 s during the rig check "
+          "before show 8 (19:15). Checking again: Audio, Flame link. Flame "
+          "groups that were armed need arming again." and True,
+          f"the journal says the program froze, what is run again, and "
+          f"that armed flame groups need arming again: {said}")
+    check("Audio OK (checked twice after a 3.0 s freeze)" in r["text"] and
+          "Lasers OK" in r["text"] and
+          r.get("froze_s") == 3.0,
+          f"the per-device line says which were checked twice: "
+          f"{r['text']}")
+    _no_dashes(said[0] + r["text"], "the freeze lines")
+    # Really down: fails the second time too, and the show is held.
+    del lines[:], ran[:]
+    heard["Audio"] = [False]
+    heard["Flame link"] = [False, True]
+    pr = build()
+    r = pr.run(("n", 9), "show 9")
+    check(r["state"] == "failed" and r["failed"] == {"Audio"} and
+          "Audio FAILED: took no audio for a second; checked twice after "
+          "a 3.0 s freeze" in r["text"] and
+          ran.count("Audio") == 2,
+          f"a device that is down fails twice and holds the show: "
+          f"{r['state']} {r['text']}")
+    # No freeze: a failure is a failure, and nothing is run twice.
+    del lines[:], ran[:]
+    froze[0] = 0.49
+    heard["Audio"] = [False, True]
+    pr = build()
+    r = pr.run(("n", 10), "show 10")
+    check(r["state"] == "failed" and ran.count("Audio") == 1 and
+          not [1 for t, k in lines if k.get("outcome") == "froze"] and
+          "checked twice" not in r["text"],
+          f"under half a second is no freeze: failed, checked once: "
+          f"{r['text']} {ran}")
+    # A freeze with every check passing: said, nothing run again.
+    del lines[:], ran[:]
+    froze[0] = 1.2
+    heard["Audio"] = [True]
+    heard["Flame link"] = [True]
+    pr = build()
+    r = pr.run(("n", 11), "show 11")
+    said = [t for t, k in lines if k.get("outcome") == "froze"]
+    check(r["state"] == "passed" and len(ran) == 3 and len(said) == 1 and
+          said[0] == "LTC Player froze for 1.2 s during the rig check "
+          "before show 11. Every check passed. Flame groups that were "
+          "armed need arming again.",
+          f"a freeze that failed nothing is still said, with the arm "
+          f"lamps: {said}")
+    # Without a watch (every other PreRoll): exactly as before.
+    del ran[:]
+    heard["Audio"] = [False, True]
+    pr = P.PreRoll([(n, True, mk(n)) for n in ("Audio", "Lasers")],
+                   window_s=10)
+    r = pr.run(("n", 12), "show 12")
+    check(r["state"] == "failed" and ran.count("Audio") == 1,
+          "a PreRoll built without a watch never checks twice")
+    # The watch itself: its sleeps overrun by as long as nothing ran.
+    t = [0.0]
+    steps = iter([0.05, 0.05, 2.95, 0.05])
+
+    def sleep(_s):
+        try:
+            t[0] += next(steps)
+        except StopIteration:
+            w._stop = True
+    w = P.FreezeWatch(clock=lambda: t[0], sleep=sleep)
+    w._run()
+    check(abs(w.stop() - 2.9) < 1e-9,
+          f"the watch keeps the worst overrun of its 50 ms sleeps: "
+          f"{w.worst()}")
+    real = P.FreezeWatch().start()
+    time.sleep(0.12)
+    check(0.0 <= real.stop() < 5.0 and real._thread.name ==
+          "ltcplay-preroll-freeze", "and the real one runs on its own "
+                                    "thread and stops")
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "ltcplay", "web.py"),
+              encoding="utf-8") as fh:
+        src = fh.read()
+    check("skip=skip, watch=lambda: P.FreezeWatch().start()," in src,
+          "the engine's own rig check is built with the watch")
+    print("  ok")
+
+
 def test_preroll_scheduled_show_starts_at_its_time_when_healthy():
     section("pre-roll, a scheduled show: the scheduler begins the rig check "
             "preroll_s (10 s) BEFORE the show's time and not earlier; a "
@@ -111187,6 +112148,363 @@ def test_preroll_continue_anyway_starts_now_with_failed_outputs_off():
     print("  ok")
 
 
+def test_preroll_continue_anyway_checks_again_before_leaving_anything_off():
+    section("pre-roll, Continue anyway (2026-12-07): the checks that "
+            "failed are run again at the press, so only what fails NOW is "
+            "left off; a failure that is already untrue leaves nothing "
+            "off, and the journal says which checks pass now")
+    bad = {"Flame link": (False, "the Stream Deck program is not live "
+                                 "(not heard)"),
+           "Lasers": (False, "BEYOND is not running")}
+    n = _pr_night(dict(bad), names=("Audio", "Flame link", "Lasers"))
+    if n is None:
+        return
+    S, svc, c = n.S, n.svc, n.c
+    svc.tick()
+    _settle(svc, c)
+    n.now[0] = _den(S, 17, 59, 50)
+    svc.tick()
+    check(wait_for(lambda: n.pr.verdict(_pr_key(n)) == "failed", 3),
+          "failed")
+    n.now[0] = _den(S, 18, 0)
+    svc.tick()
+    _settle(svc, c)
+    check(svc.machine.state == S.HOLD and
+          n.pr.view()["show_check"]["off"] == ["flames", "lasers"],
+          f"held; as it stands the flames and lasers would be left off: "
+          f"{n.pr.view().get('show_check')}")
+    # The flame link's failure is no longer true; BEYOND is still down.
+    del n.results["Flame link"]
+    del n.ran[:], n.calls[:]
+    n.now[0] = _den(S, 18, 0, 32)
+    r = svc.continue_anyway("Andy", "Rack screen")
+    _settle(svc, c)
+    check(r["ok"] is True and svc.machine.state == S.SHOW and
+          sorted(n.ran) == ["Flame link", "Lasers"],
+          f"the two failed checks, and only those, were run again, then "
+          f"the show started: {r} {n.ran}")
+    check(c.outputs_off == {"lasers"} and
+          "Left off for this show: lasers." in r["text"],
+          f"only what still fails is left off: {c.outputs_off} {r['text']}")
+    rows = [x["text"] for x in svc.journal
+            if x.get("action") == "continue anyway"]
+    check(rows and "the Stream Deck program is not live (not heard)" in
+          rows[-1] and "; now passing: Flame link" in
+          rows[-1] and "with lasers left off for this show" in rows[-1],
+          f"journaled: what failed, what passes now, what is left off: "
+          f"{rows[-1:]}")
+    n.sess.clock._last_frame = 30
+    n.w.runner.poll()
+    _settle(svc, c)
+    log = _fi_log(n.calls)
+    check(("flames", "release") in log and ("lasers", "lit") not in log,
+          f"the flame cues run in this show; the lasers stay off: {log}")
+    check(n.pr.view()["continued"]["off"] == ["lasers"],
+          f"the screens say what this show runs without: "
+          f"{n.pr.view().get('continued')}")
+    # Everything passes on the second look: nothing is left off at all.
+    n = _pr_night(dict(bad), names=("Audio", "Flame link", "Lasers"))
+    S, svc, c = n.S, n.svc, n.c
+    svc.tick()
+    _settle(svc, c)
+    n.now[0] = _den(S, 17, 59, 50)
+    svc.tick()
+    wait_for(lambda: n.pr.verdict(_pr_key(n)) == "failed", 3)
+    n.now[0] = _den(S, 18, 0)
+    svc.tick()
+    _settle(svc, c)
+    n.results.clear()
+    n.now[0] = _den(S, 18, 0, 32)
+    r = svc.continue_anyway("Andy", "Rack screen")
+    _settle(svc, c)
+    check(r["ok"] is True and c.outputs_off == frozenset() and
+          "Left off for this show: nothing." in r["text"],
+          f"a failure that is already untrue leaves nothing off: {r} "
+          f"{c.outputs_off}")
+    # A check under way that never ends: what failed stays failed.
+    from ltcplay import preroll as P
+    lines = []
+    pr = P.PreRoll([("Lasers", True, lambda p: (False, "down"))],
+                   window_s=3, journal=lambda t, **k: lines.append(t))
+    run = pr.run(("n", 1), "show 1")
+    saved, P.RETRY_S = P.RETRY_S, 0.05
+    pr._one.acquire()
+    try:
+        check(pr.recheck(run, "Andy") == [] and
+              P.outputs_off(run["items"]) == {"lasers"},
+              "another check holding the rig check: nothing is taken as "
+              "passing")
+    finally:
+        pr._one.release()
+        P.RETRY_S = saved
+    pr.checks = [("Lasers", True, lambda p: 1 / 0)]
+    check(pr.recheck(run, "Andy") == [] and
+          P.outputs_off(run["items"]) == {"lasers"},
+          "a check that raises on the second look still fails")
+    print("  ok")
+
+
+def _pr_continued(bad, names=("Audio", "Flame link", "Lasers"),
+                  armed=(), can_disarm=True, laser_disarm=True):
+    """A night whose rig check failed with `bad`, held at its time, then
+    started by Andy's Continue anyway and confirmed. The runner's checks
+    run on the calling thread. `n.groups[0]` is what flamesafe reports
+    armed; the runner's disarm empties it and is kept in `n.disarms`; its
+    alerts are kept in `n.raised`."""
+    n = _pr_night(dict(bad), names=names)
+    if n is None:
+        return None
+    S, svc, c = n.S, n.svc, n.c
+    svc.tick()
+    _settle(svc, c)
+    n.now[0] = _den(S, 17, 59, 50)
+    svc.tick()
+    wait_for(lambda: n.pr.verdict(_pr_key(n)) == "failed", 3)
+    n.now[0] = _den(S, 18, 0)
+    svc.tick()
+    _settle(svc, c)
+    n.groups = [set(armed)]
+    n.disarms, n.raised = [], []
+    run = n.w.runner
+    run.threaded_checks = False
+    run.flame_groups = lambda: n.groups[0]
+
+    def disarm(why):
+        n.disarms.append(why)
+        n.groups[0] = set()
+    if can_disarm:
+        run.flames_disarm = disarm
+    if not laser_disarm:
+        c.lasers_disarm = None
+    run.alert = lambda kind, text: n.raised.append((kind, text))
+    n.now[0] = _den(S, 18, 0, 32)
+    r = svc.continue_anyway("Andy", "Rack screen")
+    _settle(svc, c)
+    check(r["ok"] is True and svc.machine.state == S.SHOW,
+          f"setup: Continue anyway started the show: {r}")
+    n.answer = r["text"]
+    n.started = list(n.lines)
+    del n.ran[:], n.lines[:]
+    n.sess.clock._last_frame = 30
+    run.poll()
+    _settle(svc, c)
+    del n.calls[:]
+    return n
+
+
+def test_rearming_brings_back_flames_and_lasers_left_off():
+    section("Continue anyway with the flames or lasers left off (Jeff, "
+            "2026-12-08): they are disarmed, so no lamp reads armed for "
+            "what cannot play; arming again has the check run again; "
+            "passing, they play for the rest of the show; failing, they "
+            "are disarmed again with an alert that says why, and a "
+            "screen's hold is let go with the reason")
+    why = "the Stream Deck program is not live (not heard)"
+    n = _pr_continued({"Flame link": (False, why)},
+                      armed=("cat-walk", "front row"))
+    if n is None:
+        return
+    S, svc, c, run = n.S, n.svc, n.c, n.w.runner
+    check(c.outputs_off == {"flames"} and len(n.disarms) == 1 and
+          n.disarms[0] == "show 1 runs with the flames off, the flame "
+          "link failed its check" and n.groups[0] == set(),
+          f"the flames are left off, and every flame group is disarmed "
+          f"for it, with why: {c.outputs_off} {n.disarms}")
+    check(n.answer.endswith("The flames were disarmed. Arm again to bring "
+                            "them back."),
+          f"the answer says they were disarmed and how to get them back: "
+          f"{n.answer}")
+    _no_dashes(n.answer + n.disarms[0], "Continue anyway's answer")
+    for _ in range(3):
+        run.poll()
+    check(n.ran == [] and c.outputs_off == {"flames"},
+          f"nothing armed: nothing is checked, nothing released: {n.ran}")
+    n.groups[0] = None
+    run.poll()
+    n.groups[0] = set()
+    run.poll()
+    check(n.ran == [], "flamesafe's status going stale and coming back "
+                       "is no arm")
+    # A hold from a screen: the check runs as the hold begins.
+    ref = run.arm_refusal()
+    check(n.ran == ["Flame link"] and ref == "Nothing was armed: the "
+          f"flame link still fails its check ({why}). Fix it, then hold "
+          "again.",
+          f"a screen's hold with the link still failing is let go with "
+          f"the reason: {ref}")
+    _no_dashes(ref, "the arm refusal")
+    check(run.arm_refusal() == ref and n.ran == ["Flame link"],
+          "and again right after, without another check")
+    # Armed at the Stream Deck's own keys with the link still failing:
+    # disarmed again, with an alert that says why.
+    run._back["fail"] = (why, time.monotonic() - run.BACK_FRESH_S - 1)
+    del n.ran[:], n.lines[:]
+    n.groups[0] = {"front row"}
+    run.poll()
+    _settle(svc, c)
+    said = [t for t, f in n.lines if "Flames NOT armed" in t]
+    check(n.ran == ["Flame link"] and c.outputs_off == {"flames"} and
+          ("flames", "release") not in _fi_log(n.calls) and
+          said == [f"Flames NOT armed: the flame link still fails its "
+                   f"check ({why}). Every flame group was disarmed again. "
+                   f"Fix it, then arm again."],
+          f"armed with the link still failing: checked, nothing "
+          f"released, and said: {n.ran} {said}")
+    check(len(n.disarms) == 2 and n.groups[0] == set() and
+          n.raised == [("flames", said[0])],
+          f"and the groups are disarmed again, with an alert on the "
+          f"screens: {n.disarms[1:]} {n.raised}")
+    _no_dashes(said[0], "the flames not armed alert")
+    # Fixed: a hold is let through, and the arm releases the cues.
+    del n.results["Flame link"]
+    run._back["fail"] = (why, time.monotonic() - run.BACK_FRESH_S - 1)
+    del n.ran[:], n.lines[:], n.raised[:]
+    run.poll()
+    check(run.arm_refusal() == "" and n.ran == ["Flame link"],
+          f"once the check passes a hold is let through: {n.ran}")
+    n.groups[0] = {"front row"}
+    run.poll()
+    _settle(svc, c)
+    said = [t for t, f in n.lines if "flames are back" in t]
+    check(c.outputs_off == frozenset() and
+          ("flames", "release") in _fi_log(n.calls) and
+          c.snapshot()["applied"]["flames"] == "live" and
+          said == ["front row armed in show 1. The flame link passes its "
+                   "check: flames are back for this show."] and
+          n.ran == ["Flame link"]
+          and len(n.disarms) == 2 and not n.raised,
+          f"armed with the link passing: the flame cues are released for "
+          f"the rest of the show, said once, on the check the hold made, "
+          f"and nothing is disarmed: {_fi_log(n.calls)} {said} {n.ran}")
+    check(n.pr.view()["continued"]["off"] == [],
+          f"the screens no longer say the flames are off: "
+          f"{n.pr.view().get('continued')}")
+    del n.calls[:]
+    run.poll()
+    check(("flames", "release") not in _fi_log(n.calls), "and only once")
+    # The disarm could not be sent (no way to reach the Stream Deck): a
+    # group still armed from before the show is no re-arm.
+    n = _pr_continued({"Flame link": (False, why)}, armed=("cat-walk",),
+                      can_disarm=False)
+    S, svc, c, run = n.S, n.svc, n.c, n.w.runner
+    check(any(f and t.startswith("The flame groups could not be "
+                                 "disarmed (show 1 runs") and
+              t.endswith("Disarm at the Stream Deck.")
+              for t, f in n.started),
+          f"a disarm that cannot be sent is said as a fault: {n.started}")
+    del n.results["Flame link"]
+    for _ in range(3):
+        run.poll()
+    check(n.ran == [] and c.outputs_off == {"flames"},
+          "a group left armed from before the show brings nothing back")
+    # Armed while on Hold: released once the show is back up.
+    n = _pr_continued({"Flame link": (False, why)})
+    S, svc, c, run = n.S, n.svc, n.c, n.w.runner
+    run.poll()
+    del n.results["Flame link"]
+    svc.operator_press("hold", "Andy", "Rack screen", surface=True)
+    _settle(svc, c)
+    n.groups[0] = {"front row"}
+    run.poll()
+    _settle(svc, c)
+    check(c.outputs_off == {"flames"} and
+          ("flames", "release") not in _fi_log(n.calls) and
+          len(n.disarms) == 1,
+          f"armed on Hold: nothing is released while held, and nothing "
+          f"is disarmed again: {_fi_log(n.calls)}")
+    svc.operator_press("resume", "Andy", "Rack screen", surface=True)
+    _settle(svc, c)
+    n.sess.clock._last_frame = 60
+    for _ in range(3):
+        run.poll()
+        _settle(svc, c)
+    check(c.outputs_off == frozenset() and
+          ("flames", "release") in _fi_log(n.calls),
+          f"after Resume the flame cues are released: {_fi_log(n.calls)}")
+    # The next show: nothing of this is left.
+    svc.report("SHOW_ENDED", "the cue ended", show=svc.machine.running)
+    run.poll()
+    check(run.arm_refusal() == "", "out of the show a hold is never "
+                                   "refused for this")
+    # The lasers, the same way.
+    lw = "BEYOND is not running"
+    n = _pr_continued({"Lasers": (False, lw)})
+    S, svc, c, run = n.S, n.svc, n.c, n.w.runner
+    check(c.outputs_off == {"lasers"} and n.arm.armed_ids() == [] and
+          not n.disarms,
+          f"the lasers are left off, and every laser is disarmed for it; "
+          f"the flames are not touched: {c.outputs_off} "
+          f"{n.arm.armed_ids()}")
+    check(n.answer.endswith("The lasers were disarmed. Arm again to bring "
+                            "them back."),
+          f"and the answer says so: {n.answer}")
+    check(n.arm.on_permitted == run.lasers_permitted,
+          "arming every laser tells the runner")
+    n.arm.arm(list(n.arm.order), who="Andy", confirmed=True)
+    _settle(svc, c)
+    said = [t for t, f in n.lines if "Lasers NOT armed" in t]
+    check(n.ran == ["Lasers"] and c.outputs_off == {"lasers"} and
+          ("lasers", "lit") not in _fi_log(n.calls) and
+          said == [f"Lasers NOT armed: the Lasers check still fails "
+                   f"({lw}). Every laser was disarmed again. Fix it, then "
+                   f"arm again."] and n.arm.armed_ids() == [] and
+          n.raised == [("lasers", said[0])],
+          f"armed with the Lasers check still failing: they stay dark, "
+          f"are disarmed again, and an alert says why: {said} "
+          f"{n.arm.armed_ids()} {n.raised}")
+    _no_dashes(said[0] if said else "", "the lasers not armed alert")
+    del n.results["Lasers"]
+    del n.calls[:], n.ran[:], n.raised[:]
+    n.arm.arm(list(n.arm.order), who="Andy", confirmed=True)
+    _settle(svc, c)
+    check(n.ran == ["Lasers"] and c.outputs_off == frozenset() and
+          ("lasers", "lit") in _fi_log(n.calls) and
+          n.pr.view()["continued"]["off"] == [] and not n.raised and
+          len(n.arm.armed_ids()) == 2,
+          f"armed again with the check passing: they light through the "
+          f"gate and stay armed: {_fi_log(n.calls)}")
+    # A show with nothing left off: arming tells the conductor at once.
+    del n.ran[:]
+    n.arm.disarm(list(n.arm.order), who="Andy")
+    n.arm.arm(list(n.arm.order), who="Andy", confirmed=True)
+    check(n.ran == [], "with nothing left off, no check is run")
+    # The disarm did not reach the laser arm: every laser is still armed
+    # as the show comes up, and left off still keeps them dark.
+    n = _pr_continued({"Lasers": (False, lw)}, laser_disarm=False)
+    S, svc, c, run = n.S, n.svc, n.c, n.w.runner
+    check(len(n.arm.armed_ids()) == 2 and c.outputs_off == {"lasers"} and
+          c.snapshot()["applied"]["lasers"] != "lit" and
+          any("Continue anyway leaves them off" in t for t, _f in
+              n.started + n.lines),
+          f"lasers still armed, left off: the gate is not asked and they "
+          f"stay dark: {c.snapshot()['applied']}")
+    # The engine's own disarm is the Rack screen's Disarm all, said.
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "ltcplay", "web.py"),
+              encoding="utf-8") as fh:
+        src = fh.read()
+    check("httpd.remote.flames_off_refusal = wiring.runner.arm_refusal"
+          in src and "wiring.runner.flame_groups = \\\n" in src and
+          "httpd.remote.disarm_all_because(why)" in src and
+          "httpd.remote.alerts.raise_(kind, text)" in src,
+          "the engine gives the runner flamesafe's armed groups, the "
+          "screens' disarm and alerts, and gives the screens its refusal")
+    from ltcplay import remote as RM
+    said, pressed = [], []
+    fake = types.SimpleNamespace(
+        _journal=lambda who, screen, action, outcome, text, **k:
+        said.append((who, screen, text, k.get("fault"))),
+        disarm_all=lambda who, screen: pressed.append((who, screen)))
+    RM.Remote.disarm_all_because(fake, "show 3 runs with the flames left "
+                                       "off")
+    check(pressed == [("LTC Player", "engine")] and len(said) == 1 and
+          said[0][2] == "LTC Player disarms every flame group: show 3 "
+          "runs with the flames left off." and said[0][3] is True,
+          f"it is journaled with why, as a fault, then sent as Disarm "
+          f"all flame groups by LTC Player: {said} {pressed}")
+    print("  ok")
+
+
 def test_preroll_continue_anyway_needs_a_signed_in_hold():
     section("pre-roll, Continue anyway's press: a signed-in person with the "
             "run permission (the Show row), the button HELD for the arm "
@@ -111305,7 +112623,7 @@ const t = (c, m) => { if(!c) out.push(m); };
 const pr = {state:"failed", continue_hold_s:1, show_check:{label:"show 1 (18:00)", off:["video"], items:[{name:"Audio", ok:true, required:true}, {name:"Video", ok:false, required:true, text:"MadMapper did not answer the timecode"}]}};
 const ch = prerollChoice(pr, {state:"HOLD"});
 t(ch && /FAILED: Video: MadMapper did not answer the timecode\./.test(ch.text) && !/Audio/.test(ch.text), "the failed items: " + JSON.stringify(ch));
-t(ch && /starts now, late, with video left off for this show/.test(ch.confirm) && /Still failing: Video/.test(ch.confirm) && ch.holdMs === 1000, "the confirm text: " + JSON.stringify(ch));
+t(ch && /^Hold to continue anyway\. Failed checks run again first\. The show starts now, late, without whatever still fails \(now: video\)\. Failed: Video/.test(ch.confirm) && ch.holdMs === 1000, "the confirm text: " + JSON.stringify(ch));
 t(prerollChoice(pr, {state:"SHOW"}) === null, "not during a show");
 const cont = prerollChoice({continued:{by:"Andy", off:["lasers", "video"], failed:"Video: x"}}, {state:"SHOW"});
 t(cont && cont.continued && /Continued anyway by Andy, late\. Left off for this show: lasers, video/.test(cont.text), "during the continued show: " + JSON.stringify(cont));
@@ -140586,6 +141904,57 @@ out.onSchedule = [TAB, ASKED, g("net-restart").disabled];
 # date is said on the Schedule tab and in the top line.
 # ---------------------------------------------------------------------------
 
+def test_ui2_page_asks_who_it_is_until_the_engine_says():
+    section("2.0 page: it asks the engine who it is until it is told, so a "
+            "rack screen whose first question went unanswered (the show PC "
+            "just started, 2026-12-07) is not left reading 'Only on the "
+            "show PC' with show control out of reach")
+    import shutil
+    _one, two = _ui2_pages()
+    check("\nwhoamiUntilKnown(true);\n</script>" in two,
+          "the page starts by asking until it knows")
+    node = shutil.which("node")
+    if not node:
+        check(not IN_CI, "node is missing on this CI runner")
+        print("  ok")
+        return
+    fn = _js_function(two, "whoamiUntilKnown") or ""
+    m = re.search(r"^const WHOAMI_RETRY_MS = \d+;$", two, re.M)
+    js = (m.group(0) if m else "") + "\n" + fn + r"""
+let ME = null, ASKED = 0, POLLS = 0, SAID = [], TIMERS = [], COACH = 0;
+const whoami = async () => { ASKED++; if(ASKED < 4) throw new Error("timed out"); ME = {local:true}; };
+const say = (a, b, c) => SAID.push(a);
+const startPolling = () => POLLS++;
+const coachMaybe = () => COACH++;
+globalThis.setTimeout = (f, ms) => TIMERS.push([f, ms]);
+(async () => {
+  const first = await whoamiUntilKnown(true);
+  const out = {first, asked1:ASKED, polls:POLLS, said:SAID.slice(), wait:TIMERS.map(t => t[1])};
+  for(let i = 0; i < 10 && !ME; i++){ const t = TIMERS.shift(); await t[0](); }
+  out.asked = ASKED; out.me = ME; out.said2 = SAID.length; out.polls2 = POLLS;
+  out.left = TIMERS.map(t => t[1]);
+  console.log(JSON.stringify(out));
+})();
+"""
+    r = _node_js(node, js, capture_output=True, text=True, timeout=30)
+    try:
+        o = json.loads(r.stdout)
+    except ValueError:
+        o = {}
+    check(o.get("first") is False and o.get("asked1") == 1 and
+          o.get("polls") == 1 and
+          o.get("said") == ["Cannot reach the show PC."] and
+          o.get("wait") == [1000],
+          f"unanswered: said once, the status loop started, and it asks "
+          f"again in a second: {o} {r.stderr[-300:]}")
+    check(o.get("asked") == 4 and o.get("me") == {"local": True} and
+          o.get("said2") == 1 and o.get("polls2") == 1 and
+          o.get("left") == [1500],
+          f"it goes on asking until it is answered, says nothing more, and "
+          f"then stops asking: {o}")
+    print("  ok")
+
+
 def test_special_dates_example_ships_no_closure():
     section("special dates (Thanksgiving 2026): the shipped example "
             "schedule closes no date and has no date exception at all; "
@@ -141910,6 +143279,8 @@ if __name__ == "__main__":
         test_windows_shutdown_stops_the_show_programs_cleanly,
         test_windows_supervisor_end_of_session_and_engine_refusal,
         test_windows_supervisor_one_flamesafe_config_for_all,
+        test_ctypes_structures_are_built_once_not_on_every_call,
+        test_windows_show_programs_keep_their_memory_in_ram,
         test_windows_supervisor_lock_is_machine_wide,
         test_the_scheduler_engine_is_pure,
         test_schedule_restart_keeps_tonight,
@@ -142046,6 +143417,7 @@ if __name__ == "__main__":
         test_alert_hold_respects_any_operator_resume,
         test_preroll_checks_prove_each_device_and_fail_closed,
         test_preroll_runner_unknown_is_failure_and_cancel_is_clean,
+        test_preroll_names_its_own_freeze_and_checks_again,
         test_preroll_scheduled_show_starts_at_its_time_when_healthy,
         test_preroll_failure_holds_the_show_with_no_sound_and_no_fire,
         test_preroll_late_start_hold_and_stop_during_the_check,
@@ -142054,6 +143426,8 @@ if __name__ == "__main__":
         test_preroll_video_test_reaches_madmapper_alone,
         test_preroll_settings_and_screens,
         test_preroll_continue_anyway_starts_now_with_failed_outputs_off,
+        test_preroll_continue_anyway_checks_again_before_leaving_anything_off,
+        test_rearming_brings_back_flames_and_lasers_left_off,
         test_preroll_continue_anyway_needs_a_signed_in_hold,
         test_preroll_wiring_in_the_engine,
         test_preshow_audio_plays_at_exactly_two_minutes_once,
@@ -142331,9 +143705,11 @@ if __name__ == "__main__":
         test_flame_link_frame_timing_counts_and_journals,
         test_flame_link_sender_not_held_by_other_threads,
         test_flame_link_encode_is_byte_for_byte_the_same,
+        test_flames_disarmed_by_flamesafe_itself_raise_an_alert,
         test_flame_frame_timing_alert_and_systems_line,
         test_flame_timing_alert_only_in_a_fire_window,
         test_flame_serve_keeps_frames_on_time,
+        test_collector_keeps_full_collections_off_show_time,
         test_flame_link_end_to_end_against_the_real_flamesafe,
         test_the_gpl_path_never_loads_the_flame_link,
         test_remote_no_sign_in_over_the_network,
@@ -142578,6 +143954,7 @@ if __name__ == "__main__":
         test_disarm_all_end_to_end_rearms_without_a_cycle,
         test_group_disarm_is_confirmed_or_forced,
         test_group_disarm_across_two_screens_real_flamesafe,
+        test_beyond_timeline_following_is_checked_each_show,
         test_lasers_lamp_follows_the_beyond_link,
         test_this_pc_includes_its_own_addresses_and_loopback_adapters,
         test_a_laser_without_its_calibration_cue_says_what_and_where,
@@ -142781,6 +144158,7 @@ if __name__ == "__main__":
         test_ui2_show_pc_tools_driven,
         test_ui2_set_once_cards_are_on_settings_not_schedule,
         test_ui2_settings_tab_whole_reload_and_restart_poll,
+        test_ui2_page_asks_who_it_is_until_the_engine_says,
         test_ui2_op_text_shapes_text_with_dom_nodes_only,
         test_special_dates_example_ships_no_closure,
         test_special_dates_engine_round_trip_and_tonight_said,

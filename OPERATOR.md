@@ -2234,7 +2234,7 @@ only signs everyone out.
 
 | While the idle look is held | What happens |
 | --- | --- |
-| End of night, tapped twice | the pixels go black; the night is closed for good (a restart or a schedule save never holds it again); everyone is signed out on every screen |
+| End of night, tapped twice | the pixels go black; the night is closed for good (a restart or a schedule save never holds it again); everyone is signed out on every screen; show control goes off (turn it on again before the next night's first show) |
 | One tap only | nothing is sent; after 3 s the message line says "End of night not sent: tap twice" |
 | Stop | a complete halt as always, and the held look ends: the pixels go black, the night is closed for good |
 | Show control off | everything a Stop does but the Hold, so the same: black, closed for good |
@@ -2464,7 +2464,10 @@ choices:
 - **Hold to continue anyway** (signed in, with the Start now permission):
   hold the button until its dark bar has run across it (the same hold
   time as ever), like Hold to arm; a tap does nothing.
-  Its text lists exactly what is still failing. The show starts NOW, late,
+  Its text lists what failed. At the press the failed checks run again
+  (3 seconds at most), and only what still fails is left off; the answer
+  and the journal say what that was. The show
+  starts NOW, late,
   and what failed stays OFF for that one show: a failed Video gets no
   bank select, no fade up and no timecode; failed Lasers stay blanked
   with no laser output; a failed Flame link leaves every flame cue at
@@ -2476,9 +2479,34 @@ choices:
   open so the booth sees what is degraded, and the journal records who,
   when and every failed check. It is used once per failed check, and not for a check
   more than 10 minutes old. When the show ends, everything it left off
-  is back for the next one, which is checked again in full. Continue anyway
+  is back for the next one, which is checked again in full. Flames or
+  lasers that are left off are disarmed as the show starts. To get them
+  back in that show, arm again: their check runs as you arm. Passing,
+  they play for the rest of the show. Failing, they are disarmed again
+  and an alert says why.
+  Continue anyway
   never gets past a Stop under way, the hold to arm or the flame link's
   rules. The scheduler never continues by itself.
+
+## Is BEYOND following timecode
+
+BEYOND's TC-IN button decides whether its timeline follows the timecode
+LTC Player sends. With it off, every laser command still goes out and
+BEYOND plays no show cue.
+
+- In ltcplay_fire_ice.json set `beyond_follow_port` to 8101, then Reload
+  engine. Without the setting nothing below happens.
+- In BEYOND: Settings, OSC, Output on, 127.0.0.1, port 8101 (never 8000,
+  which is MadMapper's). Run menu, "Enable PangoScript execution" on.
+- In the show's timeline: a track with no projection zone, with one empty
+  event named "LTC heartbeat" at 00:00:00.100, 1 second long, whose On
+  Event Enter script is `OscOut "/ltcplay/heartbeat", 1`.
+- LTC Player turns TC-IN on before every rig check and every show.
+- At every show, 3 seconds after its timecode starts: the heartbeat came,
+  and the journal says "BEYOND is following timecode"; or it did not, and
+  a Lasers alert says "BEYOND is not following timecode. Turn TC-IN on in
+  BEYOND." The alert clears at the next show that follows.
+- Close BEYOND with File, Exit, so its settings save.
 
 ## Start at a cue (play-from cues, Show mode)
 
