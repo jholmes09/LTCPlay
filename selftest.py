@@ -50766,6 +50766,10 @@ def test_end_of_night_route_anyone_two_steps():
             _o, _w, jtok, _n = us.sign_in("Jeff", "Jeff-pw-1234", True,
                                           "rack")
             off_answer[0] = bad
+            # Show control off also lets every hold go, so the cut that
+            # is End of night's own is proven here, where it does not.
+            with R.remote._arm_lock:
+                R.remote._holds[0] = {"device": "iPad at 10.20.0.44"}
             jn = len(R.jlines) if hasattr(R, "jlines") else None
             st, _h, out = R.ask("POST", "/api/remote/end-of-night",
                                 {"confirmed": True}, client=loop,
@@ -50777,6 +50781,9 @@ def test_end_of_night_route_anyone_two_steps():
                   "Show control is off." not in str(out.get("text")),
                   f"show control off did not go ({bad!r}): everyone is "
                   f"still signed out, and it says it did not: {st} {out}")
+            check(not R.remote._holds,
+                  f"show control off did not go ({bad!r}): the hold to "
+                  f"arm is let go all the same: {R.remote._holds}")
             _no_dashes(str(out.get("text")), "End of night, not off")
         # Signed out over Tailscale: remote._actor says "unsigned, <the
         # device>"; the journal says signed out, and keeps the device.
