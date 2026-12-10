@@ -98636,6 +98636,23 @@ def test_beyond_command_check():
     check("arm.hears = lambda: (run.beyond_hears or (lambda: None))()"
           in src and "run.disarm_unconfirmed or" in src,
           "the laser arm asks the show runner's command check")
+def test_show_control_off_refused_is_not_called_a_stop():
+    section("show PC, 2026-12-09: Show control off, refused because nobody "
+            "was signed in, read 'Stop was refused. Use the e-stop.': a "
+            "refused Show control off says so with its reason, and only a "
+            "refused Stop says to use the e-stop")
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "ltcplay", "web", "remote2.html"),
+              encoding="utf-8") as fh:
+        src = fh.read()
+    off = ('} else if(route === "run-off") say("Show control off was '
+           'refused.", "Show control off was refused: " + refusedWords(j, '
+           'r.statusText || ("error " + r.status)), "bad");')
+    stop = 'else say("Stop was refused. Use the e-stop.",'
+    check(src.count(off) == 1 and src.count(stop) == 1 and
+          src.index(off) < src.index(stop) and
+          src[src.index(off) + len(off):src.index(stop)].strip() == "",
+          "the Show control off answer is read before the Stop's")
     print("  ok")
 
 
@@ -144151,6 +144168,7 @@ if __name__ == "__main__":
         test_group_disarm_across_two_screens_real_flamesafe,
         test_beyond_timeline_following_is_checked_each_show,
         test_beyond_command_check,
+        test_show_control_off_refused_is_not_called_a_stop,
         test_lasers_lamp_follows_the_beyond_link,
         test_this_pc_includes_its_own_addresses_and_loopback_adapters,
         test_a_laser_without_its_calibration_cue_says_what_and_where,
