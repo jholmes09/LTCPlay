@@ -100956,9 +100956,14 @@ def test_live_flame_engine_routes_roles_and_presses():
               f"signed out may turn it OFF: {st} {out} {lf.calls[-1]}")
         st, out, _h = http("/api/remote/live-flame", {"on": False})
         check(st == 200, "off when it is already off: fine")
-        rem.audit.flush(5.0)
-        lines = [l for l in _audit_lines(rem.audit.folder)
-                 if "live-flame" in str(l.get("action"))]
+        # A press's audit line is queued after its answer has gone out,
+        # so an answer in hand is not yet a line: wait for all six.
+        def live_lines():
+            rem.audit.flush(5.0)
+            return [l for l in _audit_lines(rem.audit.folder)
+                    if "live-flame" in str(l.get("action"))]
+        wait_for(lambda: len(live_lines()) >= 6, 5)
+        lines = live_lines()
         check(len(lines) >= 4 and any(l["user"] == "unsigned" and
                                        l["result"] == "accepted"
                                        for l in lines),
