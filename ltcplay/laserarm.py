@@ -198,6 +198,12 @@ class LaserArm:
         self.blank_now = blank_now
         self.per_laser = per_laser
         self.on_permitted = on_permitted
+        # BEYOND's command check (beyondfollow.Prober, set by web.py when
+        # it is on): hears() -> True, False (BEYOND did not answer) or
+        # None (not known, or the check is off). on_unconfirmed(text): a
+        # disarm went out and BEYOND did not answer.
+        self.hears = None
+        self.on_unconfirmed = None
         self._journal = journal
         self.audit = audit
         self._clock = clock
@@ -341,6 +347,17 @@ class LaserArm:
             self._audit(who, screen, "laser-arm", ",".join(ids), "refused",
                         why)
             return False, f"Not armed: {why}. Nothing was armed."
+        # Nothing arms that BEYOND would not hear the disarm of.
+        if self._heard() is False:
+            from . import beyondfollow as BF
+            why = BF.NOT_HEARING
+            names = ", ".join(self.names.get(i, i) for i in ids)
+            self._note(f"{label} asked to arm {names}, refused: {why}.",
+                       fault=True, action="laser-arm", outcome="refused",
+                       who=who, screen=screen)
+            self._audit(who, screen, "laser-arm", ",".join(ids), "refused",
+                        why)
+            return False, f"Not armed: {why}. Nothing was armed."
         now = self._wall()
         with self._lock:
             # The refusal was asked without the lock: a disarm (an Abort, a
@@ -391,6 +408,14 @@ class LaserArm:
                           f"the show lights it).")
         return True, (f"{names} armed. BEYOND's laser output stays OFF: "
                       f"{why}.")
+
+    def _heard(self):
+        """hears(), or None when there is none or it failed."""
+        fn = self.hears
+        if fn is None:
+            return None
+        v, err = _ask(fn)
+        return None if err is not None else v
 
     def disarm(self, ids, why="", who="", screen="", defer=False):
         """Disarm `ids`. Never refused. The blank and DisableLaserOutput go
@@ -613,6 +638,15 @@ class LaserArm:
             self._record("disable", False, why, sent=False)
             return
         self._record("disable", ok, why)
+        if ok and self._heard() is False:
+            # It went out and BEYOND did not answer (2026-12-09: its OSC
+            # input was not listening, and a Disarm did nothing).
+            from . import beyondfollow as BF
+            self._note(f"{BF.DISARM_UNCONFIRMED} ({why}).", fault=True,
+                       action="laser-output", outcome="disable_unconfirmed")
+            fn = self.on_unconfirmed
+            if fn is not None:
+                _ask(lambda: fn(BF.DISARM_UNCONFIRMED))
         if not ok:
             self._note(f"BEYOND's laser output could NOT be switched off "
                        f"({why}): no DisableLaserOutput packet got out"

@@ -98444,6 +98444,201 @@ def test_beyond_timeline_following_is_checked_each_show():
     print("  ok")
 
 
+def test_beyond_command_check():
+    section("BEYOND (2026-12-09: its OSC input was not listening, every "
+            "command was journaled as sent and a laser Disarm did "
+            "nothing): BEYOND is asked to answer (OscOut \"/ltcplay/oscin\" "
+            "through its own OSC input); with beyond_command_check, no "
+            "answer fails the Lasers rig check, refuses a laser arm and is "
+            "said at a laser disarm with an alert; without it the result "
+            "is journaled and nothing is refused")
+    from ltcplay import beyondfollow as BF, preroll as P, web as W
+    F = _fi_mod()
+    check(F.FireIceConfig.parse({}).beyond_command_check is False and
+          F.FireIceConfig.parse({"beyond_follow_port": 8101,
+                                 "beyond_command_check": True})
+          .beyond_command_check is True, "the setting: off unless true")
+    for bad, word in (({"beyond_command_check": 1}, "true or false"),
+                      ({"beyond_command_check": True},
+                       "needs 'beyond_follow_port'")):
+        try:
+            F.FireIceConfig.parse(bad)
+            check(False, f"{bad!r} was taken")
+        except F.FireIceConfigError as e:
+            check(word in str(e), f"refused in a sentence: {e}")
+    # What is sent: one command, which only makes BEYOND answer.
+    pk = BF.probe_packets()
+    check(BF.PROBE_ADDR == "/beyond/general/OscOut" and
+          BF.HEAR_ADDR == "/ltcplay/oscin" and len(pk) == 2 and
+          pk[0] == b"/beyond/general/OscOut\x00\x00,si\x00"
+          b"/ltcplay/oscin\x00\x00\x00\x00\x00\x01" and
+          pk[1] == b"/beyond/general/OscOut\x00\x00,sf\x00"
+          b"/ltcplay/oscin\x00\x00\x3f\x80\x00\x00",
+          f"OscOut with the answer's address and a 1: {pk}")
+    # The listener keeps BEYOND's answer apart from the heartbeat.
+    t = [100.0]
+    lis = BF.Listener(8101, clock=lambda: t[0])
+    ans = b"/ltcplay/oscin\x00\x00,f\x00\x00\x3f\x80\x00\x00"
+    check(lis.note(ans) is False and lis.heard_times() == [100.0] and
+          lis.times() == [] and lis.heard == 0,
+          "the answer is not a heartbeat, and is kept")
+    # The prober: answered, or not within the wait.
+    sent = []
+
+    class _Tx:
+        def __init__(self, answer):
+            self.answer = answer
+
+        def sendto(self, pkt, dest):
+            sent.append((pkt, dest))
+            if self.answer:
+                t[0] += 0.03
+                lis.note(ans)
+
+        def close(self):
+            pass
+
+    def nap(s):
+        t[0] += s
+    pr = BF.Prober("10.250.2.1", 8100, lis, socket_factory=lambda: _Tx(1),
+                   sleep=nap, clock=lambda: t[0])
+    ms = pr.ask()
+    check(ms is not None and ms < 200 and
+          sent[0] == (pk[0], ("10.250.2.1", 8100)) and
+          sent[1] == (pk[1], ("10.250.2.1", 8100)),
+          f"answered: the time it took, sent to BEYOND's OSC input: {ms}")
+    del sent[:]
+    t[0] += 5
+    dead = BF.Prober("10.250.2.1", 8100, lis, socket_factory=lambda: _Tx(0),
+                     sleep=nap, clock=lambda: t[0])
+    t0 = t[0]
+    check(dead.ask() is None and BF.HEAR_WAIT_S == 1.0 and
+          1.0 <= t[0] - t0 < 1.2 and len(sent) == 4,
+          f"an answer from before the ask does not count; no answer in "
+          f"{BF.HEAR_WAIT_S} s, asked twice: None ({t[0] - t0:.2f} s, "
+          f"{len(sent)} packets)")
+
+    def _nosock():
+        raise OSError("no socket")
+    check(BF.Prober("h", 1, lis, socket_factory=_nosock, sleep=nap,
+                    clock=lambda: t[0]).ask() is None,
+          "no socket: None, never raised")
+    # The engine's wiring: what the rig check and the laser arm are told.
+    def wired(on, answers, alive=True):
+        lines, raised, cleared = [], [], []
+        alerts = types.SimpleNamespace(
+            raise_=lambda kind, text: (raised.append((kind, text)),
+                                       types.SimpleNamespace(id=7))[1],
+            clear=lambda **k: cleared.append(k.get("id")))
+        run = types.SimpleNamespace()
+        hears = W._attach_beyond_hears(
+            types.SimpleNamespace(alerts=alerts), run,
+            lambda text, **f: lines.append((text, f.get("fault", False))),
+            lambda: alive, types.SimpleNamespace(
+                ask=lambda: answers.pop(0)), on)
+        return run, hears, lines, raised, cleared
+    run, hears, lines, raised, cleared = wired(True, [12.0, None, None, 9.0])
+    check(hears() is True and lines == [("BEYOND answers commands (12 ms).",
+                                         False)],
+          f"answered: True, journaled once: {lines}")
+    check(hears() is False and hears() is False and
+          lines[1:] == [("BEYOND is not answering commands.", True)] and
+          BF.NOT_HEARING == "BEYOND is not answering commands",
+          f"no answer with the check on: False, a fault journaled once: "
+          f"{lines}")
+    run.disarm_unconfirmed(BF.DISARM_UNCONFIRMED)
+    check(raised == [("lasers", "Laser disarm sent, NOT confirmed. Disable "
+                                "laser output in BEYOND.")],
+          f"the disarm's alert is a lasers alert: {raised}")
+    check(hears() is True and cleared == [7],
+          f"BEYOND answering again clears that alert: {cleared}")
+    run, hears, lines, raised, cleared = wired(False, [None, 5.0])
+    check(hears() is None and lines == [
+        ("BEYOND is not answering commands. The check is off, so nothing "
+         "is refused.", False)] and hears() is True and
+          "set beyond_command_check to true" in lines[1][0],
+          f"the check off: never False, and the journal says how to turn "
+          f"it on: {lines}")
+    run, hears, lines, raised, cleared = wired(True, [], alive=False)
+    check(hears() is None and lines == [],
+          "BEYOND not running has its own alert: not asked")
+    _no_dashes(BF.NOT_HEARING + BF.DISARM_UNCONFIRMED, "the command check")
+    # The Lasers rig check.
+    arm0 = types.SimpleNamespace(view=lambda: {"armed": 0})
+    bl = types.SimpleNamespace(fault=None, gate=None)
+    ok, text = P.check_lasers(_pr_probe(), bl, arm0, _PrConductor([]),
+                              lambda: True, None, lambda: False)
+    check(ok is False and text == "BEYOND is not answering commands",
+          f"the Lasers check fails, saying why: {ok} {text}")
+    for got in (True, None):
+        check(P.check_lasers(_pr_probe(), bl, arm0, _PrConductor([]),
+                             lambda: True, None, lambda g=got: g)[0]
+              is True, f"answered, or not known ({got}): passes")
+    asked = []
+    check(P.check_lasers(_pr_probe(), bl, arm0, _PrConductor([]),
+                         lambda: False, None,
+                         lambda: asked.append(1))[0] is False and
+          asked == [], "BEYOND not running: failed for that, not asked")
+    # The laser arm.
+    arm, out, st = _arm_parts()
+    arm.run_pending()
+    told, heard = [], [False]
+    arm.hears = lambda: heard[0]
+    arm.on_unconfirmed = told.append
+    del out.calls[:], st["lines"][:]
+    ok, text = arm.arm(["l1", "l2"], who="Andy", screen="Rack screen",
+                       confirmed=True)
+    arm.run_pending()
+    check(not ok and arm.armed_ids() == [] and out.calls == [] and
+          text == "Not armed: BEYOND is not answering commands. Nothing "
+                  "was armed." and
+          any("refused: BEYOND is not answering commands" in x
+              for x, _f in st["lines"]),
+          f"no answer: nothing arms and nothing is sent: {text} "
+          f"{out.calls}")
+    heard[0] = True
+    ok, text = arm.arm(["l1", "l2"], who="Andy", screen="Rack screen",
+                       confirmed=True)
+    arm.run_pending()
+    check(ok and arm.armed_ids() == ["l1", "l2"] and "enable" in out.calls,
+          f"answered: armed as before: {text} {out.calls}")
+    del st["lines"][:]
+    arm.disarm_all("disarmed by Andy", who="Andy", screen="Rack screen",
+                   defer=False)
+    arm.run_pending()
+    check(told == [] and arm.armed_ids() == [],
+          f"a disarm BEYOND answers after: no alert: {told}")
+    heard[0] = False
+    del out.calls[:]
+    arm.disarm_all("disarmed by Andy", who="Andy", screen="Rack screen",
+                   defer=False)
+    arm.run_pending()
+    check(out.calls == ["blank", "disable"] and
+          told == [BF.DISARM_UNCONFIRMED] and
+          any(x.startswith("Laser disarm sent, NOT confirmed. Disable "
+                           "laser output in BEYOND.") and f.get("fault")
+              for x, f in st["lines"]),
+          f"a disarm BEYOND does not answer after: still sent, never "
+          f"refused, and said as a fault with an alert: {told} "
+          f"{st['lines']}")
+    heard[0] = None
+    del told[:]
+    arm.disarm_all("x", defer=False)
+    arm.run_pending()
+    ok, _t = arm.arm(["l1"], confirmed=True)
+    check(told == [] and ok, "not known (the check off): nothing is said "
+                             "and nothing refused")
+    arm.close()
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "ltcplay", "fire_ice.py"),
+              encoding="utf-8") as fh:
+        src = fh.read()
+    check("arm.hears = lambda: (run.beyond_hears or (lambda: None))()"
+          in src and "run.disarm_unconfirmed or" in src,
+          "the laser arm asks the show runner's command check")
+    print("  ok")
+
+
 def test_lasers_lamp_follows_the_beyond_link():
     section("BEYOND exited at 03:27 and the Lasers lamp said lit for hours "
             "(2026-10-23): the watch says up, lost or unknown, a look older "
@@ -143955,6 +144150,7 @@ if __name__ == "__main__":
         test_group_disarm_is_confirmed_or_forced,
         test_group_disarm_across_two_screens_real_flamesafe,
         test_beyond_timeline_following_is_checked_each_show,
+        test_beyond_command_check,
         test_lasers_lamp_follows_the_beyond_link,
         test_this_pc_includes_its_own_addresses_and_loopback_adapters,
         test_a_laser_without_its_calibration_cue_says_what_and_where,

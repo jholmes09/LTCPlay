@@ -2501,12 +2501,31 @@ BEYOND plays no show cue.
 - In the show's timeline: a track with no projection zone, with one empty
   event named "LTC heartbeat" at 00:00:00.100, 1 second long, whose On
   Event Enter script is `OscOut "/ltcplay/heartbeat", 1`.
-- LTC Player turns TC-IN on before every rig check and every show.
+- LTC Player sends TC-IN on before every rig check and every show.
 - At every show, 3 seconds after its timecode starts: the heartbeat came,
   and the journal says "BEYOND is following timecode"; or it did not, and
   a Lasers alert says "BEYOND is not following timecode. Turn TC-IN on in
   BEYOND." The alert clears at the next show that follows.
 - Close BEYOND with File, Exit, so its settings save.
+
+## Is BEYOND hearing LTC Player
+
+BEYOND sends nothing back when a command arrives. On 2026-12-09 its OSC
+input was set to "Local host (127.0.0.1)" and every blank, disarm and
+TC-IN on from LTC Player was lost, with nothing to show it.
+
+- Needs `beyond_follow_port` (above) and BEYOND's "Enable PangoScript
+  execution" on. BEYOND, Settings, Configuration, Network, "OSC IN and
+  OUT": all adapters, never Local host.
+- At every rig check, laser arm and laser disarm, LTC Player asks BEYOND
+  to answer. The journal says "BEYOND answers commands" or "BEYOND is not
+  answering commands" when that changes.
+- In ltcplay_fire_ice.json set `beyond_command_check` to true, then Reload
+  engine, once the journal has said "BEYOND answers commands". From then
+  on, with no answer: the Lasers rig check fails, lasers do not arm, and a
+  laser disarm raises "Laser disarm sent, NOT confirmed. Disable laser
+  output in BEYOND."
+- Without the setting the result is journaled and nothing is refused.
 
 ## Start at a cue (play-from cues, Show mode)
 
