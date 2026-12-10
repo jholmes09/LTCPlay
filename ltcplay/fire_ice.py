@@ -67,7 +67,7 @@ KEYS = frozenset(("scheduler_performs", "auto_start", "show_cue",
                   "beyond_blank", "beyond_black_hour", "beyond_timecode_ip",
                   "soak_only", "preroll_s", "preroll_video_unconfirmed_ok",
                   "madmapper_output_check", "madmapper_output_monitor",
-                  "beyond_follow_port"))
+                  "beyond_follow_port", "beyond_command_check"))
 
 # "auto_start": the ONE setting that decides whether the scheduler, once it
 # performs, starts a scheduled show by itself (an open question for Jeff,
@@ -114,7 +114,7 @@ class FireIceConfig:
                  beyond_timecode_ip=None, soak_only=False, preroll_s=None,
                  preroll_video_unconfirmed_ok=False,
                  madmapper_output_check=True, madmapper_output_monitor=0,
-                 beyond_follow_port=None):
+                 beyond_follow_port=None, beyond_command_check=False):
         # How the lasers are kept dark (beyondtc.py): "osc" (beyond.py's
         # brightness 0/100, the default since Jeff 2026-10-07), "timecode"
         # (BEYOND's own timecode to the black zone) or "both".
@@ -160,6 +160,10 @@ class FireIceConfig:
         # The loopback UDP port BEYOND's timeline mark is sent to
         # (beyondfollow.py), or None: no check that BEYOND follows.
         self.beyond_follow_port = beyond_follow_port
+        # True: BEYOND not answering the command check (beyondfollow.py's
+        # Prober) fails the Lasers rig check, refuses a laser arm and is
+        # said at a laser disarm. False: it is journaled only.
+        self.beyond_command_check = beyond_command_check
 
     @classmethod
     def parse(cls, doc, where=CONFIG_FILE):
@@ -284,12 +288,21 @@ class FireIceConfig:
                 f"that BEYOND's timeline script sends to (a whole number "
                 f"from 1024 to 65535, never 8000, which is MadMapper's), "
                 f"not {bfp!r}.")
+        bcc = doc.get("beyond_command_check", False)
+        if not isinstance(bcc, bool):
+            raise FireIceConfigError(
+                f"{where}: 'beyond_command_check' is true or false, not "
+                f"{bcc!r}.")
+        if bcc and bfp is None:
+            raise FireIceConfigError(
+                f"{where}: 'beyond_command_check' needs "
+                f"'beyond_follow_port', the port BEYOND answers on.")
         titles.update(beyond_blank=blank, beyond_black_hour=hour,
                       beyond_timecode_ip=tip, soak_only=soak_only,
                       preroll_s=pre, preroll_video_unconfirmed_ok=vok,
                       madmapper_output_check=moc,
                       madmapper_output_monitor=mom,
-                      beyond_follow_port=bfp)
+                      beyond_follow_port=bfp, beyond_command_check=bcc)
         mm = bey = None
         if "madmapper" in doc:
             from . import madmapper as madmapper_mod
@@ -2774,6 +2787,11 @@ class ShowRunner:
         # () -> BEYOND's TC-IN turned on (beyondfollow.Enabler.send), at
         # the start of every rig check and of every show.
         self.beyond_tc_on = None
+        # () -> True, False or None: BEYOND's command check (web.py's
+        # _attach_beyond_hears), asked by the Lasers rig check.
+        self.beyond_hears = None
+        # (text): a laser disarm went out and BEYOND did not answer.
+        self.disarm_unconfirmed = None
         self._was_checking = False
         self._follow = None         # {"show", "t0"}: a verdict is due
 
@@ -3866,6 +3884,11 @@ class Wiring:
             arm.on_permitted = self.conductor.lasers_armed
             if self.runner is not None:
                 arm.on_permitted = self.runner.lasers_permitted
+                # BEYOND's command check, when the settings have one.
+                run = self.runner
+                arm.hears = lambda: (run.beyond_hears or (lambda: None))()
+                arm.on_unconfirmed = lambda text: (
+                    run.disarm_unconfirmed or (lambda t: None))(text)
 
     def close(self):
         try:

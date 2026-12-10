@@ -1078,13 +1078,15 @@ def check_flame_link(p, fstatus, link, deck_chip):
 
 
 def check_lasers(p, blanking, arm, conductor, beyond_running=None,
-                 beyond_why=None):
+                 beyond_why=None, beyond_hears=None):
     """Lasers: blanking set up, the laser arm readable, a blank sent NOW
     that got out (a blank only darkens), BEYOND's black zone timecode
     flowing at 30 frames a second when blanking by timecode, and BEYOND
     running. `beyond_why()` says why BEYOND's process cannot be looked for
     from here (beyondwatch.unknown_why), when `beyond_running()` cannot
-    tell. Never arms or lights anything."""
+    tell. `beyond_hears()` is False when BEYOND did not answer the command
+    check (beyondfollow.Prober) and the check is on: a blank or a disarm
+    sent from here would not arrive. Never arms or lights anything."""
     if blanking is None:
         return None, "no lasers in this show"
     fault = getattr(blanking, "fault", None)
@@ -1110,10 +1112,19 @@ def check_lasers(p, blanking, arm, conductor, beyond_running=None,
         if gate.send_errors != e0 or gate.black_frames - n0 < 9:
             return False, (f"BEYOND's black zone timecode is not flowing "
                            f"({gate.black_frames - n0} frames in 0.5 s)")
+    running = beyond_running() if beyond_running is not None else True
+    if running is False:
+        return False, "BEYOND is not running"
+    if beyond_hears is not None:
+        try:
+            heard = beyond_hears()
+        except Exception:                        # noqa: BLE001
+            heard = None
+        if heard is False:
+            from . import beyondfollow as BF
+            return False, BF.NOT_HEARING
     if beyond_running is not None:
-        got = beyond_running()
-        if got is False:
-            return False, "BEYOND is not running"
+        got = running
         if got is None:
             why = None
             try:

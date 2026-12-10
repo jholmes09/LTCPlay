@@ -3632,7 +3632,8 @@ async function pressStop(route){
       if(w === STOP_DISARM_FAILED){ STOP_SAID = w; say("Flame disarm FAILED. Use the e-stop.", w, "bad"); }
       else if(/did NOT work/.test(w)) say("Stopped, but some parts failed.", w, "bad");
       else say(j && j.hold && j.hold.ok ? "Stopped and on Hold. Resume when safe." : "Stopped.", w, "ok");
-    } else say("Stop was refused. Use the e-stop.", "Stop was refused: " + refusedWords(j, r.statusText || ("error " + r.status)) + " Use Disarm flames, or the hardware e-stop.", "bad");
+    } else if(route === "run-off") say("Show control off was refused.", "Show control off was refused: " + refusedWords(j, r.statusText || ("error " + r.status)), "bad");
+    else say("Stop was refused. Use the e-stop.", "Stop was refused: " + refusedWords(j, r.statusText || ("error " + r.status)) + " Use Disarm flames, or the hardware e-stop.", "bad");
   };
   try{
     const opts = {method:"POST", credentials:"same-origin", cache:"no-store",
