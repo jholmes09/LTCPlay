@@ -16837,6 +16837,39 @@ def build():
   '            a = self.alerts.raise_("flames", text)\n'
   '            self._self_disarm = (getattr(a, "id", None), tuple(down))',
   '            self._self_disarm = (None, tuple(down))'),
+ ("beyond command check: the Lasers rig check passes when BEYOND does "
+  "not answer",
+  'ltcplay/preroll.py',
+  '        if heard is False:\n'
+  '            from . import beyondfollow as BF\n'
+  '            return False, BF.NOT_HEARING',
+  '        if heard is False and False:\n'
+  '            from . import beyondfollow as BF\n'
+  '            return False, BF.NOT_HEARING'),
+ ("beyond command check: lasers arm when BEYOND does not answer",
+  'ltcplay/laserarm.py',
+  '        if self._heard() is False:\n'
+  '            from . import beyondfollow as BF\n'
+  '            why = BF.NOT_HEARING',
+  '        if self._heard() is False and False:\n'
+  '            from . import beyondfollow as BF\n'
+  '            why = BF.NOT_HEARING'),
+ ("beyond command check: a laser disarm BEYOND did not answer is not said",
+  'ltcplay/laserarm.py',
+  '        if ok and self._heard() is False:',
+  '        if ok and self._heard() is False and False:'),
+ ("beyond command check: the disarm's alert is never raised",
+  'ltcplay/laserarm.py',
+  '                _ask(lambda: fn(BF.DISARM_UNCONFIRMED))',
+  '                pass'),
+ ("beyond command check: an answer from before the ask counts",
+  'ltcplay/beyondfollow.py',
+  '                    if any(t >= t0 for t in self.listener.heard_times()):',
+  '                    if any(self.listener.heard_times()):'),
+ ("beyond command check: no answer reads as not known with the check on",
+  'ltcplay/web.py',
+  '        return False if on else None\n\n    def unconfirmed(text):',
+  '        return None\n\n    def unconfirmed(text):'),
  ("beyond follow: the TC-IN command is sent with 0, which turns it off",
   'ltcplay/beyondfollow.py',
   'ENABLE_VALUE = 1.0',

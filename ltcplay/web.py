@@ -2351,6 +2351,51 @@ def _output_seen_on(alerts, r, look=None):
     return False
 
 
+def _attach_beyond_hears(remote, run, journal, running, prober, on):
+    """BEYOND's command check (beyondfollow.Prober) for the Lasers rig
+    check (run.beyond_hears) and, through fire_ice.attach_laser_arm, the
+    laser arm (hears, on_unconfirmed).
+    hears() is True when BEYOND answered; False when it did not and the
+    check is `on`; None when it did not and the check is off, or BEYOND is
+    not running (which has its own alert). A change is journaled, and an
+    answer clears the alert a disarm raised."""
+    from . import beyondfollow as BF
+    state = {"was": None, "alert": None}
+
+    def hears():
+        if running() is False:
+            return None
+        ms = prober.ask()
+        got = ms is not None
+        if got != state["was"]:
+            state["was"] = got
+            if got:
+                journal(f"BEYOND answers commands ({ms:.0f} ms)."
+                        + ("" if on else " The check is off: set "
+                           "beyond_command_check to true to use it."),
+                        action="lasers", outcome="hears")
+            else:
+                journal(f"{BF.NOT_HEARING}."
+                        + ("" if on else " The check is off, so nothing "
+                           "is refused."), fault=on, action="lasers",
+                        outcome="not hearing")
+        if got:
+            aid, state["alert"] = state["alert"], None
+            if aid is not None:
+                remote.alerts.clear(kind="lasers", id=aid, action="Confirm",
+                                    who="LTC Player (BEYOND answers "
+                                        "commands)", screen="engine")
+            return True
+        return False if on else None
+
+    def unconfirmed(text):
+        a = remote.alerts.raise_("lasers", text)
+        state["alert"] = getattr(a, "id", None)
+    run.beyond_hears = hears
+    run.disarm_unconfirmed = unconfirmed
+    return hears
+
+
 def _attach_beyond_follow(httpd, fire_ice, wiring, journal):
     """With "beyond_follow_port" in the settings: listen for BEYOND's
     timeline mark (beyondfollow.py) and give the show runner the listener,
@@ -2393,9 +2438,13 @@ def _attach_beyond_follow(httpd, fire_ice, wiring, journal):
     bey = getattr(fire_ice, "beyond", None)
     if bey is not None:
         run.beyond_tc_on = BF.Enabler(bey.host, bey.port).send
+        _attach_beyond_hears(remote, run, journal, running,
+                             BF.Prober(bey.host, bey.port, lis),
+                             bool(getattr(fire_ice, "beyond_command_check",
+                                          False)))
     journal(f"BEYOND's timeline is checked at every show: its heartbeat is "
             f"listened for on port {port}"
-            + (", and TC-IN is turned on before every rig check and show."
+            + (", and TC-IN on is sent before every rig check and show."
                if bey is not None else "."), action="lasers",
             outcome="follow_on")
     _close_before = httpd.server_close
@@ -2496,7 +2545,9 @@ def _attach_preroll(httpd, fire_ice, fstatus):
             ("Lasers", True, lambda p: P.check_lasers(
                 p, blanking, wiring.laser_arm, wiring.conductor,
                 bey_running if getattr(remote, "beyond_watch", None)
-                else None, bey_why)),
+                else None, bey_why,
+                lambda: (getattr(wiring.runner, "beyond_hears", None)
+                         or (lambda: None))())),
             ("Network", True, lambda p: P.check_network(
                 p, _preroll_hosts(httpd, fire_ice),
                 lambda ip: rigwatch.ping(ip, 1.0))),
