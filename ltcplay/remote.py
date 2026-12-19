@@ -425,6 +425,10 @@ PLAY_FROM_POST_ROUTES = ("play-from-cues-save",)
 # show network needs screen_arming; anything else turns it off, never
 # refused.
 PUMP_POST_ROUTES = ("fuel-pump",)
+# House lights (houselights.py, Jeff 2026-12-19): read by anyone in the
+# status; Up, Down and Auto are the Show row's, the two settings the
+# Settings row's (users.py).
+HOUSE_POST_ROUTES = ("house-lights", "house-lights-settings")
 # The fireball timeline (fireball_timeline.py, Jeff 2026-10-30): read by
 # anyone; a save is the role matrix's Settings row (admin by default,
 # users.py), a signed-in person, from the show network with screen_arming
@@ -465,7 +469,8 @@ POST_ROUTES = CONTROL_ROUTES + TRANSPORT_ROUTES + ARM_ROUTES + \
     MORNING_POST_ROUTES + FUEL_POST_ROUTES + FIREBALL_POST_ROUTES + \
     CLEANING_POST_ROUTES + HAZER_POST_ROUTES + PLAY_FROM_POST_ROUTES + \
     PUMP_POST_ROUTES + FIREBALL_TIMELINE_POST_ROUTES + \
-    FIREBALL_CHARGE_POST_ROUTES + HAZER_TEST_POST_ROUTES + HAZE_POST_ROUTES
+    FIREBALL_CHARGE_POST_ROUTES + HAZER_TEST_POST_ROUTES + \
+    HAZE_POST_ROUTES + HOUSE_POST_ROUTES
 # Live flame programming (flameprog.py, LIVE_FLAME_PROGRAMMING.md): ON only
 # on the show machine itself (and the role matrix's Settings, users.py), with
 # a confirm; OFF from any surface, signed in or not: it only takes risk away.
@@ -2440,6 +2445,8 @@ class Remote:
         # hazers.Hazers, set by web.serve (Fire & Ice with a flame link),
         # and the "hazers" mismatch alert's sentence and id.
         self.hazers = None
+        # houselights.HouseLights, set by web.serve for Fire & Ice.
+        self.house = None
         self._hz_said = None
         self._hz_alert_id = None
         self._hz_lock = threading.Lock()
@@ -2997,6 +3004,8 @@ class Remote:
             return (*self.hazer_post(name, body, ctx),) + ({},)
         if name in PLAY_FROM_POST_ROUTES:
             return (*self.play_from_save(body, ctx),) + ({},)
+        if name in HOUSE_POST_ROUTES:
+            return (*self.house_post(name, body, ctx),) + ({},)
         if name in PUMP_POST_ROUTES:
             return (*self.pump_post(body, ctx),) + ({},)
         if name in HAZER_TEST_POST_ROUTES:
@@ -7948,6 +7957,27 @@ class Remote:
         if not ok:
             return 409, {"error": text}
         return 200, {"ok": True, "text": text}
+
+    # -- house lights (houselights.py) -----------------------------------------
+    def house_post(self, name, body, ctx):
+        """POST house-lights {"mode": "up"|"down"|"auto"} and
+        house-lights-settings {"on_halt": "up"|"stay"|"dark",
+        "on_show_control_off": "keep"|"dark"}. Permission is checked by
+        web.py first (users.classify). (code, body)."""
+        house = self.house
+        if house is None:
+            return 404, {"error": "There are no house lights in this "
+                                  "engine."}
+        who, device, _surface = self._actor(ctx, body)
+        if name == "house-lights":
+            ok, text = house.press(body.get("mode"), who=who, screen=device)
+            if not ok:
+                return 409, {"error": text}
+            return 200, {"ok": True, "text": text, "house": house.view()}
+        ok, text = house.save_settings(body, who=who, screen=device)
+        if not ok:
+            return 400, {"error": text}
+        return 200, {"ok": True, "text": text, "house": house.view()}
 
     # -- the hazer test (hazertest.py) ----------------------------------------
     # -- operator notes (notes.py) --------------------------------------------
@@ -12949,6 +12979,14 @@ class Remote:
         htv = self.hazer_test_view()
         if htv is not None:
             out["hazer_test"] = htv
+        house = self.house
+        if house is not None:
+            # House lights (houselights.py): the row and the settings card.
+            try:
+                out["house"] = house.view()
+            except Exception as e:               # noqa: BLE001
+                out["house"] = {"available": False,
+                                "fault": f"{type(e).__name__}: {e}"}
         fbc = self.fireball_charge
         if fbc is not None:
             # The fuel and air tanks (fireball_charge.py): display only.

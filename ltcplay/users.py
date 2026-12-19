@@ -156,7 +156,7 @@ LOCK_MAX_S = 300.0
 # opening a folder, checking a file).
 PERMS = (
     ("show", "Start now, Start at a cue, Resume, Show control on/off, "
-             "rehearsal scrubbing"),
+             "rehearsal scrubbing, house lights Up, Down and Auto"),
     ("arm", "Arm flames and lasers: hold to arm, the Stream Deck's arm "
             "keys, a purge (momentary or timed), the Fireball page's "
             "channels, the wave flamer "
@@ -173,7 +173,8 @@ PERMS = (
                  "iPad while flames follow it, the timecode input, the "
                  "announcement output, idle sign out, "
                  "the play-from cues, the "
-                 "fireball timeline, the haze fluid settings"),
+                 "fireball timeline, the haze fluid settings, the house "
+                 "lights settings"),
     ("users", "Users: add, remove, reset passwords, set roles, clear "
               "sign-in lockouts"),
 )
@@ -269,6 +270,9 @@ REMOTE_ROUTES = {
     # checklist row (operators and admins; never signed out).
     "note-add": "checklist",
     "start-now": "show", "resume": "show",
+    # House lights (houselights.py, Jeff 2026-12-19): Up, Down, Auto are a
+    # show press; what they do on Stop and at show control off, settings.
+    "house-lights": "show", "house-lights-settings": "settings",
     # Start at a cue (play_from.py part 2, Jeff 2026-10-31): Start now from
     # a saved cue; operators may, as for Start now.
     "start-at-cue": "show",

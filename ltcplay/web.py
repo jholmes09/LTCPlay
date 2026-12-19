@@ -306,6 +306,9 @@ class Control:
         # scheduler's run_turned_on). Jeff, 2026-11-19.
         self.run_gen = 0
         self.on_show_control_on = None
+        # House lights (houselights.py): one for the engine, kept across
+        # show control off and on; set by serve for Fire & Ice.
+        self.house = None
         self.last_error = ""
         self._sd = sd
         # -- state() cache: see the method itself for why this exists.
@@ -763,6 +766,7 @@ class Control:
                 pass
         s = Session(path, **kw)
         s.from_web = True
+        s.house = self.house
         s.open()
         # Store it BEFORE starting. Session.start brings the output
         # thread up and THEN opens the audio device, and an audio open
@@ -2696,6 +2700,26 @@ def _attach_hazers(httpd):
               f"while a show plays.", action="flame_link", outcome="hazers")
 
 
+def _attach_house_lights(httpd):
+    """House lights (houselights.py, Jeff 2026-12-19): one for the Fire &
+    Ice engine, its settings read from the settings folder. Used only by
+    a show file with a house_lights block. A failure leaves the show
+    files' house lights with defaults of their own, and is said once."""
+    from . import houselights
+    remote = httpd.remote
+    try:
+        def _journal(who, screen, outcome, text):
+            remote._journal(who or "system", screen or "engine",
+                            "house-lights", outcome, text)
+        house = houselights.HouseLights(folder=remote.folder,
+                                        journal=_journal)
+    except Exception as e:                       # noqa: BLE001
+        print(f"House lights could not be set up: {type(e).__name__}: {e}")
+        return
+    remote.house = house
+    remote.control.house = house
+
+
 def _attach_hazer_test(httpd):
     """The hazer test (hazertest.py, Jeff 2026-11-11): built with the
     hazers. OFF at start; the engine shutting down turns it off (and
@@ -3596,6 +3620,8 @@ def serve(folder, port=7878, bind="127.0.0.1", defaults=None, sd=None,
             # the show engine. Said once, here.
             print(f"The Morning and Shutdown page could not be built: "
                   f"{type(e).__name__}: {e}")
+    if fire_ice is not None:
+        _attach_house_lights(httpd)
     if fire_ice is not None and \
             getattr(httpd.fire_ice, "flame_link", None) is not None:
         _attach_fireball_timeline(httpd)

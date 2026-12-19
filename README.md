@@ -276,6 +276,27 @@ How it runs:
   interface that is working. If the audio process itself dies, that counts as
   the interface dropping out, and a new one is started.
 
+### House lights (Fire & Ice)
+
+A few dimmer pack channels LTC Player sets itself, never the FSEQ (Jeff,
+2026-12-19). They need the show audio clock (`audio_master`).
+
+    "house_lights": {"controller": "House Dimmers", "channels": [1, 2, 3],
+                     "level": 100, "fade_s": 3}
+
+- `controller` is the dimmer pack's name in xlights_networks.xml. It must be
+  sent by the pixel output. `channels` count from 1 within it.
+- `level` is the house level in percent, 1 to 100 (default 100). `fade_s` is
+  the fade time, 0 to 30 seconds (default 3; 0 is a cut).
+- Auto: down while the show cue plays, Programming too; up the rest of the
+  time. After a Stop, Hold, Abort or a failed show, the Settings tab's choice:
+  fade up (default), stay where they are, or go dark, until the show plays
+  again.
+- Up and Down on the SHOW tab and the phone hold until Auto or the next show.
+- Show control off sends nothing, as always. Its last frames keep the house
+  channels at their level (default) or go dark (Settings tab). Set the pack to
+  hold its last look on signal loss to keep the lights up.
+
 ## The input
 
 A headphone jack is one device with one input. A USB interface is not, and

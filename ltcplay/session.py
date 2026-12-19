@@ -166,6 +166,10 @@ class Session:
         # case, means LTC in on an audio input exactly as it has always been.
         self.clock = None
         self.clock_errors = 0
+        # House lights (houselights.py): the engine's HouseLights, set by
+        # web.Control before open(); a show file with a house_lights block
+        # run without one (the command line) gets one of its own.
+        self.house = None
         self.notes = []          # things worth saying once, at startup
         self.problems = []       # preflight warnings about the cues
         self.decode_errors = 0
@@ -271,6 +275,22 @@ class Session:
                              log=self.log)
         if self.log:
             self.log.player = self.player
+        if getattr(self.tl, "house_lights", None) is not None:
+            from . import houselights
+            try:
+                chans = houselights.resolve_channels(self.tl.house_lights,
+                                                     self.nm)
+            except houselights.HouseConfigError as e:
+                raise SessionError(str(e))
+            if getattr(self, "house", None) is None:
+                self.house = houselights.HouseLights()
+            self.house.attach(self.tl.house_lights, chans,
+                              lambda: self.clock)
+            self.player.house = self.house
+            self.notes.append(
+                f"House lights: {self.tl.house_lights.controller} channels "
+                f"{', '.join(str(c) for c in self.tl.house_lights.channels)}"
+                f", set by this program, never the FSEQ.")
 
         # Advatek SHOWTime scene triggers, the ALTERNATE playback mode. Built
         # here so a mapping mistake is a startup problem in daylight rather
@@ -1218,8 +1238,16 @@ class Session:
         if self.sender is not None and not self.no_output:
             try:
                 before = getattr(self.sender, "packets_sent", 0)
+                # Black, or with house lights set to keep their level,
+                # black with the house channels at it (houselights.py).
+                pl = getattr(self, "player", None)
+                last = pl.final_frame() \
+                    if hasattr(pl, "final_frame") else b""
                 for _ in range(3):          # UDP: say it more than once
-                    self.sender.blackout()
+                    if last:
+                        self.sender.send_frame(last)
+                    else:
+                        self.sender.blackout()
                 self.blackout_sent = (
                     getattr(self.sender, "packets_sent", 0) > before)
             except Exception:
@@ -1234,6 +1262,11 @@ class Session:
             self.player.stop()
         if self.sender is not None:
             self.sender.close()
+        house = getattr(self, "house", None)
+        tl = getattr(self, "tl", None)
+        if house is not None and \
+                getattr(tl, "house_lights", None) is not None:
+            house.detach()
         if self._lock is not None:
             self._lock.release()
             self._lock = None

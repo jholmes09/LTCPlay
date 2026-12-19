@@ -113,6 +113,9 @@ class Timeline:
         # always had: LTC in on an audio input, decoded, chased. Only a show
         # file with a "clock" block ever imports the clock code.
         self.clock = None
+        # House lights (houselights.py): the dimmer channels LTC Player
+        # sets itself. None means this show file has none.
+        self.house_lights = None
 
     @property
     def rate_label(self):
@@ -124,7 +127,7 @@ class Timeline:
         "name", "fps", "drop", "show_dir", "cues",
         "idle", "preshow", "idle_fseq", "gaps", "on_lost",
         "bridge_ms", "hold_ms", "offset_ms", "input", "notes", "trigger",
-        "clock",
+        "clock", "house_lights",
     ))
 
     @classmethod
@@ -241,6 +244,15 @@ class Timeline:
         if "clock" in doc:
             from .clock import ClockConfig
             tl.clock = ClockConfig.parse(doc["clock"], path)
+        if "house_lights" in doc:
+            from .houselights import HouseConfig
+            tl.house_lights = HouseConfig.parse(doc["house_lights"], path)
+            if tl.clock is None or \
+                    getattr(tl.clock, "source", None) != "audio_master":
+                raise ValueError(
+                    f"{path}: 'house_lights' needs the show audio clock "
+                    f"(\"clock\": {{\"source\": \"audio_master\", ...}}): "
+                    f"that is what says the show is playing.")
         return tl
 
     def _index_at(self, tc_seconds):

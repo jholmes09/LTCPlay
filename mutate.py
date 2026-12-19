@@ -28031,6 +28031,19 @@ def build():
   "ltcplay/web/remote2.html",
   '  if(typeof TP_STOP_OUT !== "undefined") TP_STOP_OUT += d;\n  if(typeof WCS_STOP_OUT !== "undefined") WCS_STOP_OUT += d;\n  if(typeof PRS_STOP_OUT !== "undefined") PRS_STOP_OUT += d;\n',
   ""),
+
+ # House lights (houselights.py, Jeff 2026-12-19): what reaches the dimmer
+ # pack. A Hold that leaves the house dark, and a player that never sets
+ # them (the FSEQ's or a blackout's values go out instead).
+ ("house lights: a Hold leaves them down",
+  "ltcplay/houselights.py",
+  '    live = (role is not None and not getattr(clk, "paused", True)\n',
+  '    live = (role is not None\n'),
+
+ ("house lights: the player never sets them",
+  "ltcplay/player.py",
+  "        if house is not None:\n            frame = house.mix(frame)\n",
+  ""),
 ]
 
 
