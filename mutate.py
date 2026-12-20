@@ -2360,8 +2360,8 @@ MUTATIONS = [
   '        pass'),
 
  ('Stop blacks out the rig before stopping the timecode', 'ltcplay/session.py',
-  '        clk = getattr(self, "clock", None)\n        if clk is not None:\n            try:\n                clk.stop()\n            except Exception:\n                pass\n        if self.sender is not None and not self.no_output:\n            try:\n                before = getattr(self.sender, "packets_sent", 0)\n                for _ in range(3):          # UDP: say it more than once\n                    self.sender.blackout()\n                self.blackout_sent = (\n                    getattr(self.sender, "packets_sent", 0) > before)\n            except Exception:\n                self.blackout_sent = False\n',
-  '        if self.sender is not None and not self.no_output:\n            try:\n                before = getattr(self.sender, "packets_sent", 0)\n                for _ in range(3):          # UDP: say it more than once\n                    self.sender.blackout()\n                self.blackout_sent = (\n                    getattr(self.sender, "packets_sent", 0) > before)\n            except Exception:\n                self.blackout_sent = False\n        clk = getattr(self, "clock", None)\n        if clk is not None:\n            try:\n                clk.stop()\n            except Exception:\n                pass\n'),
+  '        clk = getattr(self, "clock", None)\n        if clk is not None:\n            try:\n                clk.stop()\n            except Exception:\n                pass\n        if self.sender is not None and not self.no_output:\n            try:\n                before = getattr(self.sender, "packets_sent", 0)\n                # Black, or with house lights set to keep their level,\n                # black with the house channels at it (houselights.py).\n                pl = getattr(self, "player", None)\n                last = pl.final_frame() \\\n                    if hasattr(pl, "final_frame") else b""\n                for _ in range(3):          # UDP: say it more than once\n                    if last:\n                        self.sender.send_frame(last)\n                    else:\n                        self.sender.blackout()\n                self.blackout_sent = (\n                    getattr(self.sender, "packets_sent", 0) > before)\n            except Exception:\n                self.blackout_sent = False\n',
+  '        if self.sender is not None and not self.no_output:\n            try:\n                before = getattr(self.sender, "packets_sent", 0)\n                # Black, or with house lights set to keep their level,\n                # black with the house channels at it (houselights.py).\n                pl = getattr(self, "player", None)\n                last = pl.final_frame() \\\n                    if hasattr(pl, "final_frame") else b""\n                for _ in range(3):          # UDP: say it more than once\n                    if last:\n                        self.sender.send_frame(last)\n                    else:\n                        self.sender.blackout()\n                self.blackout_sent = (\n                    getattr(self.sender, "packets_sent", 0) > before)\n            except Exception:\n                self.blackout_sent = False\n        clk = getattr(self, "clock", None)\n        if clk is not None:\n            try:\n                clk.stop()\n            except Exception:\n                pass\n'),
 
  ('a free run left over from the operator swallows the next cue', 'ltcplay/session.py',
   '        if self.player.freerun_epoch is not None:\n            self.player.release()\n        try:\n',
@@ -8839,8 +8839,8 @@ def build():
   "        start, count, order = 0, len(self._buf) // 3, self.alert_pixels[2]"),
 
  ("the output loop sends the frame without the pulse", "ltcplay/player.py",
-  "                frame = self._alert_mix(self._tick())",
-  "                frame = self._tick()"),
+  "        frame = self._alert_mix(self._tick())\n        house = ",
+  "        frame = self._tick()\n        house = "),
 
  # B: no consent while anyone else is on the link.
  ('round4: consent ignores another sender on the arm link',
