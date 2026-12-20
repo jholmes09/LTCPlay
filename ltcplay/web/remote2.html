@@ -236,6 +236,10 @@ main > #mini{padding:var(--gap) var(--pad) 0}
    stress test, 2026-11-09). */
 #b-stop .lbl,#m-stop .lbl,#b-runoff .lbl{display:flex;flex-direction:column;align-items:center;white-space:nowrap}
 #b-stop,#b-runoff{font-size:var(--fs);gap:6px;padding-left:8px;padding-right:8px}
+/* Start show control and End / show control fit on one line each at
+   768 px wide in the widest fallback font (CI's DejaVu Sans). */
+#b-go{gap:8px;padding-left:10px;padding-right:10px}
+#b-runoff{gap:4px;padding-left:5px;padding-right:5px}
 #b-stop .lbl small:empty,#m-stop .lbl small:empty{display:none}
 .tr .q{align-self:center}
 #alert{display:flex;align-items:center;gap:var(--gap);padding:0 10px;border-radius:12px;border:2px solid var(--line);background:var(--panel)}
