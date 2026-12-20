@@ -1712,11 +1712,12 @@ input.f{font:inherit;min-height:56px;width:100%;padding:0 12px;border-radius:10p
         <div id="pf-msg" role="status"></div></div>
       <!-- House lights (houselights.py, Jeff 2026-12-19): what they do on
            Stop, Hold or Abort, and when show control goes off. -->
+      <style>#hl-card .fl select.f{flex:0 0 auto}</style>
       <div class="card col" id="hl-card" hidden>
         <div class="t"><b>House lights</b></div>
-        <div class="pbar"><label class="fl"><span>On Stop, Hold or Abort</span><select class="f" id="hl-halt"><option value="up">Fade up</option><option value="stay">Stay where they are</option><option value="dark">Go dark</option></select></label>
-          <label class="fl"><span>When show control goes off</span><select class="f" id="hl-off"><option value="keep">Keep their level</option><option value="dark">Go dark</option></select></label>
-          <button class="b green" id="hl-save"><svg class="i"><use href="#i-check"/></svg>Save</button></div>
+        <div class="pbar"><label class="fl" style="flex:1 1 14em"><span>On Stop, Hold or Abort</span><select class="f" id="hl-halt"><option value="up">Fade up</option><option value="stay">Stay where they are</option><option value="dark">Go dark</option></select></label>
+          <label class="fl" style="flex:1 1 14em"><span>When show control goes off</span><select class="f" id="hl-off"><option value="keep">Keep their level</option><option value="dark">Go dark</option></select></label></div>
+        <div class="pbar"><button class="b green" id="hl-save"><svg class="i"><use href="#i-check"/></svg>Save</button></div>
         <div class="pline" id="hl-msg" role="status"></div>
       </div>
       <div class="card"><div class="t"><b>Users</b><span>People, who may do what, audit log.</span></div><a class="b blue" id="set-users" href="#users"><svg class="i"><use href="#i-user"/></svg>Open</a></div>
