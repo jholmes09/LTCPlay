@@ -286,6 +286,13 @@ A few dimmer pack channels LTC Player sets itself, never the FSEQ (Jeff,
 
 - `controller` is the dimmer pack's name in xlights_networks.xml. It must be
   sent by the pixel output. `channels` count from 1 within it.
+- A dimmer pack that is not in xlights_networks.xml is named by its sACN
+  node instead, and the network file is left alone:
+  `"sacn": {"ip": "10.0.0.50", "universe": 1}` in place of `controller`.
+  `ip` is the node's own address (not broadcast or multicast), `universe`
+  1 to 63999, and `channels` its DMX addresses, 1 to 512. That universe is
+  sent with the pixel output, blacked out and stopped with it. Refused when
+  xlights_networks.xml already sends that universe to that node.
 - `level` is the house level in percent, 1 to 100 (default 100). `fade_s` is
   the fade time, 0 to 30 seconds (default 3; 0 is a cut).
 - Auto: down while the show cue plays, Programming too; up the rest of the

@@ -143406,6 +143406,63 @@ def test_house_lights():
             except H.HouseConfigError:
                 pass
 
+        # A dimmer pack on its own sACN node, not in xlights_networks.xml
+        # (Fire & Ice, 2026-12-20): its universe joins the pixel output
+        # after every xLights universe; the network file is not touched.
+        for bad in ({"controller": "D", "sacn": {"ip": "10.0.0.50",
+                                                 "universe": 1},
+                     "channels": [1]},
+                    {"sacn": {"ip": "239.255.0.1", "universe": 1},
+                     "channels": [1]},
+                    {"sacn": {"ip": "10.0.0.255", "universe": 1},
+                     "channels": [1]},
+                    {"sacn": {"ip": "10.0.0.50", "universe": 0},
+                     "channels": [1]},
+                    {"sacn": {"ip": "10.0.0.50"}, "channels": [1]},
+                    {"sacn": {"ip": "10.0.0.50", "universe": 1},
+                     "channels": [513]}):
+            try:
+                H.HouseConfig.parse(bad, "show.json")
+                check(False, f"house_lights {bad!r} was not refused")
+            except H.HouseConfigError:
+                pass
+        dcfg = H.HouseConfig.parse({"sacn": {"ip": "10.0.0.50",
+                                             "universe": 5},
+                                    "channels": [2, 4]})
+        nm2 = NM.NetMap([NM.Universe("10.0.0.9", "e131", 7, 1, 512, "Px")],
+                        512, [])
+        du = H.add_direct_universe(dcfg, nm2)
+        check((du.ip, du.universe, du.start, du.count, du.protocol) ==
+              ("10.0.0.50", 5, 513, 4, "e131") and nm2.total_channels == 516
+              and H.resolve_channels(dcfg, nm2) == (514, 516),
+              f"the house universe follows the xLights ones: {du!r}")
+        try:
+            H.add_direct_universe(dcfg, NM.NetMap(
+                [NM.Universe("10.0.0.50", "e131", 5, 1, 512, "Px")], 512, []))
+            check(False, "a universe the network file already sends to "
+                         "that node was not refused")
+        except H.HouseConfigError as e:
+            check("already sends universe 5" in str(e), str(e))
+        from ltcplay import output as OUT
+        snd = OUT.Sender(nm2, bind_ip="127.0.0.1")
+        real = snd._sock
+        try:
+            real.close()
+            sent = []
+            snd._sock = _ty.SimpleNamespace(
+                sendto=lambda b, a: sent.append((bytes(b), a)),
+                close=lambda: None)
+            frame = bytearray(516)
+            frame[513], frame[515] = 200, 201
+            snd.send_frame(bytes(frame))
+            pk = [b for b, a in sent if a == ("10.0.0.50", 5568)]
+            check(len(pk) == 1 and pk[0][113:115] == b"\x00\x05" and
+                  pk[0][126:130] == bytes([0, 200, 0, 201]),
+                  "the house universe goes out as sACN to the node, "
+                  "DMX 2 and 4 at the house level")
+        finally:
+            snd._sock = None
+
         # The level, off a stand-in for the show audio clock.
         clk = _ty.SimpleNamespace(_cue=None, paused=False, _halting=False,
                                   cues_played=0, last_ended="")

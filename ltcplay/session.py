@@ -217,6 +217,16 @@ class Session:
         if not self.nm.universes and not self.no_output:
             raise SessionError(f"{self.nm_path} has no ArtNet or E1.31 "
                                f"universes to send to.")
+        # House lights on an sACN node of their own (houselights.py): their
+        # universe joins the pixel output here, before the sender is built,
+        # and xlights_networks.xml is never written.
+        hl = getattr(self.tl, "house_lights", None)
+        if hl is not None and getattr(hl, "sacn", None) is not None:
+            from . import houselights
+            try:
+                houselights.add_direct_universe(hl, self.nm)
+            except houselights.HouseConfigError as e:
+                raise SessionError(str(e))
 
         if not self.no_log:
             # Beside the show file on a Mac. On Windows program data never
@@ -287,9 +297,12 @@ class Session:
             self.house.attach(self.tl.house_lights, chans,
                               lambda: self.clock)
             self.player.house = self.house
+            hl = self.tl.house_lights
+            where = (f"sACN universe {hl.sacn[1]} to {hl.sacn[0]}"
+                     if getattr(hl, "sacn", None) else hl.controller)
             self.notes.append(
-                f"House lights: {self.tl.house_lights.controller} channels "
-                f"{', '.join(str(c) for c in self.tl.house_lights.channels)}"
+                f"House lights: {where} channels "
+                f"{', '.join(str(c) for c in hl.channels)}"
                 f", set by this program, never the FSEQ.")
 
         # Advatek SHOWTime scene triggers, the ALTERNATE playback mode. Built
