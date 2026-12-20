@@ -8839,8 +8839,8 @@ def build():
   "        start, count, order = 0, len(self._buf) // 3, self.alert_pixels[2]"),
 
  ("the output loop sends the frame without the pulse", "ltcplay/player.py",
-  "        frame = self._alert_mix(self._tick())\n        house = ",
-  "        frame = self._tick()\n        house = "),
+  "                frame = self._out_frame()",
+  "                frame = self._tick()"),
 
  # B: no consent while anyone else is on the link.
  ('round4: consent ignores another sender on the arm link',
