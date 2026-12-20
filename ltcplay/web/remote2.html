@@ -1296,6 +1296,14 @@ input.f{font:inherit;min-height:56px;width:100%;padding:0 12px;border-radius:10p
              iPad (review B of #189, 1). -->
         <div class="pmwhy" id="pm-why" hidden></div>
       </div>
+      <!-- House lights (houselights.py, Jeff 2026-12-19): Up, Down, Auto.
+           Shown only while the running show has house lights. -->
+      <div id="house" class="hzrow pmrow" hidden aria-label="House lights">
+        <div class="pmw" id="hl-w"><span class="hn">House lights</span><span class="hw" id="hl-state"></span></div>
+        <button class="b" data-hl="up"><span>Up</span></button>
+        <button class="b" data-hl="down"><span>Down</span></button>
+        <button class="b" data-hl="auto"><span>Auto</span></button>
+      </div>
     </div>
   </section>
 
@@ -1702,6 +1710,16 @@ input.f{font:inherit;min-height:56px;width:100%;padding:0 12px;border-radius:10p
           <button class="b redline" id="pf-replace" hidden><svg class="i"><use href="#i-warn"/></svg>Replace the file</button></div>
         <div id="pf-rows"></div>
         <div id="pf-msg" role="status"></div></div>
+      <!-- House lights (houselights.py, Jeff 2026-12-19): what they do on
+           Stop, Hold or Abort, and when show control goes off. -->
+      <style>#hl-card .fl select.f{flex:0 0 auto}</style>
+      <div class="card col" id="hl-card" hidden>
+        <div class="t"><b>House lights</b></div>
+        <div class="pbar"><label class="fl" style="flex:1 1 14em"><span>On Stop, Hold or Abort</span><select class="f" id="hl-halt"><option value="up">Fade up</option><option value="stay">Stay where they are</option><option value="dark">Go dark</option></select></label>
+          <label class="fl" style="flex:1 1 14em"><span>When show control goes off</span><select class="f" id="hl-off"><option value="keep">Keep their level</option><option value="dark">Go dark</option></select></label></div>
+        <div class="pbar"><button class="b green" id="hl-save"><svg class="i"><use href="#i-check"/></svg>Save</button></div>
+        <div class="pline" id="hl-msg" role="status"></div>
+      </div>
       <div class="card"><div class="t"><b>Users</b><span>People, who may do what, audit log.</span></div><a class="b blue" id="set-users" href="#users"><svg class="i"><use href="#i-user"/></svg>Open</a></div>
       <!-- Haze fluid (fuelhaze.py, Jeff 2026-11-19): per hazer the flow at
            full output and the tank size, what was learned, Set level now
@@ -3154,6 +3172,8 @@ function render(){
   renderGroups(s.flames || {});
   renderHazers(s);
   renderPump(s);
+  try{ renderHouse(s); }catch(e){}
+  try{ renderHouseCard(s); }catch(e){}
   try{ renderHazerTest(s); }catch(e){}
   renderAnnounce();
   renderSys();
@@ -7290,8 +7310,8 @@ function layoutGroups(){
   // The hazers' own row is only as tall as its buttons: as one more 1fr
   // row it was drawn as tall as a flame tile, and the SHOW tab scrolled.
   // The fuel pump's row (2026-10-30) is the same: only as tall as it is.
-  const pm = $("pump");
-  const extra = (hz && !hz.hidden && !inset ? 1 : 0) + (pm && !pm.hidden ? 1 : 0);
+  const pm = $("pump"), hl = $("house");
+  const extra = (hz && !hz.hidden && !inset ? 1 : 0) + (pm && !pm.hidden ? 1 : 0) + (hl && !hl.hidden ? 1 : 0);
   box.style.gridTemplateRows = extra ? "repeat(" + rows + ", minmax(min-content,1fr))" + " auto".repeat(extra) : "";
 }
 window.addEventListener("resize", layoutGroups);
@@ -7625,6 +7645,56 @@ $("pm-off").addEventListener("click", async () => {
   pumpReset(ST && ST.pump);
   try{ const j = await post("/api/remote/fuel-pump", actor({on: false})); say(j.text || "The fuel pump is OFF.", "", "ok"); }
   catch(e){ say(armShort(e.message), e.message, "bad"); }
+});
+// House lights (houselights.py, Jeff 2026-12-19): Up, Down and Auto, the
+// lit one the engine's mode; the words say where they are.
+let HL_BUSY = false, HL_CARD_SIG = "";
+function houseWords(h){
+  const m = {auto:"Auto", up:"Held up", down:"Held down"}[h.mode] || "Auto";
+  const lv = typeof h.level_pct === "number" ? h.level_pct : null;
+  if(lv === null) return m;
+  const at = h.going === "up" ? "fading up" : h.going === "down" ? "fading down" : lv <= 0 ? "down" : lv >= (h.full_pct || 100) ? "up" : lv + "%";
+  return m + ", " + at;
+}
+function renderHouse(s){
+  const h = s && s.house, row = $("house");
+  const on = !!(h && h.available);
+  if(row.hidden === on){ row.hidden = !on; layoutGroups(); }
+  if(!on) return;
+  setText($("hl-state"), houseWords(h));
+  const off = stale() || !mayRow(s, "show") || HL_BUSY;
+  for(const b of row.querySelectorAll("[data-hl]")){
+    const sel = h.mode === b.dataset.hl;
+    b.classList.toggle("blue", sel);
+    b.setAttribute("aria-pressed", sel ? "true" : "false");
+    if(b.disabled !== off) b.disabled = off;
+  }
+}
+$("house").addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-hl]"); if(!b || b.disabled || HL_BUSY) return;
+  HL_BUSY = true;
+  try{ const j = await post("/api/remote/house-lights", actor({mode: b.dataset.hl})); say(j.text || "Done.", "", "ok"); }
+  catch(e){ say(armShort(e.message), e.message, "bad"); }
+  finally{ HL_BUSY = false; if(ST) try{ renderHouse(ST); }catch(e){} }
+});
+function renderHouseCard(s){
+  const h = s && s.house, card = $("hl-card");
+  const show = !!(h && ME && ME.local);
+  if(card.hidden !== !show) card.hidden = !show;
+  if(!show) return;
+  // The choices are written only when the engine's changed, never over one being picked.
+  const sig = (h.on_halt || "") + "|" + (h.on_show_control_off || "");
+  if(sig !== HL_CARD_SIG){ HL_CARD_SIG = sig; $("hl-halt").value = h.on_halt || "up"; $("hl-off").value = h.on_show_control_off || "keep"; }
+  if(h.fault && !$("hl-msg").textContent) setText($("hl-msg"), h.fault);
+  const may = mayRow(s, "settings");
+  for(const id of ["hl-halt", "hl-off", "hl-save"]) $(id).disabled = !may || HL_BUSY;
+}
+$("hl-save").addEventListener("click", async () => {
+  if(HL_BUSY) return;
+  HL_BUSY = true;
+  try{ const j = await post("/api/remote/house-lights-settings", actor({on_halt: $("hl-halt").value, on_show_control_off: $("hl-off").value})); setText($("hl-msg"), j.text || "Saved."); HL_CARD_SIG = ""; }
+  catch(e){ setText($("hl-msg"), e.message); }
+  finally{ HL_BUSY = false; if(ST) try{ renderHouseCard(ST); }catch(e){} }
 });
 // The Hazers step's Turn on or off (hazertest.py, Jeff 2026-11-11, per
 // hazer 2026-11-13; on the Purge step until 2026-11-14): select hazers, then Turn on (each runs NOW at its levels,

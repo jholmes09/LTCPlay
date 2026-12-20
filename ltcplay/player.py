@@ -183,6 +183,10 @@ class Player:
         # override wins: Hold's black stays black.
         self.alert_pulse = False
         self.alert_pixels = None      # (start0, count, order) or None
+        # House lights (houselights.py): set by the session when the show
+        # file names them; their level is written over every frame, a
+        # blackout's included, after the alert pulse.
+        self.house = None
         self._pulse_epoch = None
         # Free run: play the show off this machine's own clock, ignoring the
         # timecode feed entirely. Every show controller has a GO and this did
@@ -746,6 +750,16 @@ class Player:
             out[base] = out[base + 1] = out[base + 2] = 0
             out[base + blue] = level
         return bytes(out)
+
+    def _out_frame(self):
+        """The frame the output thread sends: the look the tick decided,
+        the alert pulse over it, then the house lights over that (a
+        blackout's frame too: the house lights are not the rig's dark)."""
+        frame = self._alert_mix(self._tick())
+        house = getattr(self, "house", None)
+        if house is not None:
+            frame = house.mix(frame)
+        return frame
 
     def _idle_frame(self):
         """The preshow look, free-running and looped off the wall clock."""
@@ -1313,7 +1327,7 @@ class Player:
             # for why the epsilon matters at a large clock reading.
             n = max(int((now - t0) / period + 1e-9), n_next)
             try:
-                frame = self._alert_mix(self._tick())
+                frame = self._out_frame()
                 self.sender.send_frame(frame if frame is not None else b"")
                 self.frames_sent += 1
                 # After the frame, never before: a trigger is a consequence of
@@ -1438,5 +1452,20 @@ class Player:
             self._thread.join(timeout=2.0)
         if self._super:
             self._super.join(timeout=2.0)
-        self.sender.blackout()
-        self.sender.blackout()
+        last = self.final_frame()
+        for _ in range(2):
+            if last:
+                self.sender.send_frame(last)
+            else:
+                self.sender.blackout()
+
+    def final_frame(self):
+        """What going off sends: black, or black with the house lights
+        kept at their level (houselights.HouseLights.final_frame)."""
+        house = getattr(self, "house", None)
+        if house is None:
+            return b""
+        try:
+            return house.final_frame()
+        except Exception:                # noqa: BLE001
+            return b""

@@ -1256,6 +1256,22 @@ flamesafe and LTC Player. Before the pump is wired, check at the bench
 that the DMX node (the PixLite) drops its outputs to zero when the flame
 universe stops arriving, rather than holding the last look.
 
+## House lights
+
+Jeff, 2026-12-19: "Lights are on during intermission and then off in the
+show. Simple 3s fade up and down."
+
+- **On the screen.** The SHOW tab's House lights row, and HOUSE LIGHTS on
+  the phone's SHOW tab: **Up**, **Down**, **Auto**. The lit button is the
+  mode. Shown only while the running show has house lights.
+- **Auto.** Down while the show plays. Up the rest of the time.
+- **Up or Down** holds until Auto or the next show. A Resume does not undo it.
+- **Stop, Hold or Abort.** Fade up, stay where they are, or go dark: the
+  Settings tab's House lights card. Fade up is the default. It holds until
+  the show plays again.
+- **Show control off.** Nothing is sent. The last frame keeps the house
+  lights at their level, or goes dark: the same card.
+
 ## The fireball timeline
 
 Jeff, 2026-10-30. For each show file, the fireball's preparation and

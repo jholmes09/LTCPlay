@@ -182,6 +182,7 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 .ann h2{margin:0 0 4px;font-size:.6875rem;line-height:1}
 .anng .btn.playing{opacity:1;background:var(--green);color:var(--green-ink);border-color:var(--green)}
 .anng .btn.red{grid-column:1/-1}
+.house .anng .btn.sel{opacity:1;background:linear-gradient(#F0CF7A,#C9953A);color:var(--bg);border-color:#C9953A}
 .show.hasann{gap:6px}
 .show.hasann .hero{gap:2px;padding-top:0}
 .show.hasann .hero .big{font-size:clamp(1.75rem,9vw,2.25rem)}
@@ -728,9 +729,27 @@ function vShow(){
     const cpl = pendLabel("cont"), off = offOf(fc);
     cont = B(`data-act="cont"`, "btn amber wide", cpl || `CONTINUE ANYWAY${off.length ? `<small>${esc(short("WITHOUT " + off.join(", ").toUpperCase(), 40))}</small>` : ""}`, !may("show") || cpl === "PENDING");
   }
-  const ann = vAnn(dead);
+  const ann = vAnn(dead) + vHouse(dead);
   return `<div class="show${ann ? " hasann" : ""}"><div class="hero"><span class="cap ${w.cls === "bad" ? "bad" : ""}">${esc(w.w)}</span>${mid}` +
     `<span class="name">${name}</span><div class="times">${slots}</div></div>${cont}${ann}</div>`;
+}
+// HOUSE LIGHTS (houselights.py, Jeff 2026-12-19): UP, DOWN and AUTO, on the SHOW tab, only while the running show
+// has house lights. The lit button is the engine's mode; the caption says where they are.
+function houseWord(h){
+  const m = String(h.mode || "auto").toUpperCase();
+  const lv = typeof h.level_pct === "number" ? h.level_pct : null;
+  const at = lv === null ? "" : h.going ? (h.going === "up" ? "FADING UP" : "FADING DOWN") : lv <= 0 ? "DOWN" : lv >= (h.full_pct || 100) ? "UP" : lv + "%";
+  return m + (at ? " · " + at : "");
+}
+function vHouse(dead){
+  const h = (ST && ST.house) || {};
+  if(!h.available) return "";
+  const nope = dead || lost() || !may("show");
+  const bs = [["up","UP"],["down","DOWN"],["auto","AUTO"]].map(([k, t]) => {
+    const pl = pendLabel("house:" + k);
+    return B(`data-act="house" data-n="${k}"`, "btn" + (h.mode === k ? " sel" : ""), pl || t, nope || pl === "PENDING");
+  }).join("");
+  return `<div class="ann house"><h2>HOUSE LIGHTS · ${esc(houseWord(h))}</h2><div class="anng">${bs}</div></div>`;
 }
 // ANNOUNCE (Jeff, 2026-11-29): the engine's recordings, on the SHOW tab only. A recording is a tap, then Confirm;
 // STOP SOUND is one tap and never disabled. The names and what is playing are the engine's.
@@ -1412,6 +1431,7 @@ const ACT = {
   master(){ doMaster(); },
   go(){ doGo(); }, hold(){ doHold(); }, stop(){ doStop(); }, cont(){ doCont(); },
   ann(d){ doAnn(d.id); }, "ann-stop"(){ doAnnStop(); },
+  house(d){ doHouse(d.n); },
   arm(d){ armGroup(d.n); },
   "arm-all"(){ armAllFlames(); },
   dis(d){ disGroup(d.n); },
@@ -1777,6 +1797,12 @@ function doAnn(id){
     if(!r.ok){ delete PEND[key]; line(words(r), "bad"); return; }
     track(key, st => { const p = (st.announce_net || st.announce || {}).playing; return !!(p && p.id === id); });
   }, () => {}, key);
+}
+function doHouse(mode){
+  sendSafe("house:" + mode, "house-lights", () => ({mode}), r => {
+    if(!r.ok){ line(words(r), "bad"); return; }
+    track("house:" + mode, st => ((st.house || {}).mode) === mode);
+  }, {max:10000, fail:"NO ANSWER"});
 }
 function doAnnStop(){
   sendSafe("ann-stop", "announce-stop", () => ({}), r => { if(!r.ok) line(words(r), "bad"); }, {max:10000, fail:"NO ANSWER"});

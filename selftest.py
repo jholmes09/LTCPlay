@@ -1115,7 +1115,7 @@ class _Stepped:
 
     def tick(self):
         p = self.p
-        frame = p._alert_mix(p._tick())
+        frame = p._out_frame()
         p.sender.send_frame(frame if frame is not None else b"")
         p.frames_sent += 1
         p._service_trigger()
@@ -90017,6 +90017,7 @@ _SU_PLAIN_ROUTES = (
     "/api/remote/haze-refill", "/api/remote/haze-undo", "/api/remote/hazer",
     "/api/remote/hazer-level", "/api/remote/hazer-test",
     "/api/remote/hazers-arm-all", "/api/remote/hazers-off",
+    "/api/remote/house-lights", "/api/remote/house-lights-settings",
     "/api/remote/hold", "/api/remote/idle-signout", "/api/remote/jump",
     "/api/remote/laser-arm", "/api/remote/laser-test",
     "/api/remote/layout",
@@ -118097,6 +118098,8 @@ _UI2_ROUTES = {
     "/api/remote/follow": "show",
     "/api/remote/fuel": None,
     "/api/remote/fuel-pump": "arm",
+    "/api/remote/house-lights": "show",
+    "/api/remote/house-lights-settings": "settings",
     "/api/remote/group-disarm": "safety",
     # The Settings tab's Haze fluid card (fuelhaze.route_fluid, Jeff
     # 2026-11-19): records only, the Settings row, the show PC only.
@@ -143340,6 +143343,188 @@ def test_special_dates_tab_in_a_browser():
         check(r["ipad"] is False, f"{where}: an iPad gets no editor")
     print("  ok")
 
+def test_house_lights():
+    section("house lights (houselights.py, Jeff 2026-12-19): the show file's "
+            "dimmer channels set by the program over every frame, a "
+            "blackout's too; down while the show cue plays, up otherwise; "
+            "on Stop, Hold or Abort up, stay or dark; Up and Down held "
+            "until Auto or the next show, not a Resume; show control off "
+            "keeps their level or goes dark; the settings file checked; "
+            "the routes the Show and Settings rows'")
+    import types as _ty
+    from ltcplay import houselights as H
+    from ltcplay import users as U
+    from ltcplay import remote as RM
+    from ltcplay import player as PL
+    from ltcplay import netmap as NM
+    # The show file's block.
+    for bad in ([], {"channels": [1]}, {"controller": "D"},
+                {"controller": "D", "channels": [0]},
+                {"controller": "D", "channels": [1, 1]},
+                {"controller": "D", "channels": [1], "level": 0},
+                {"controller": "D", "channels": [1], "fade_s": 31},
+                {"controller": "D", "channels": [1], "fades": 3}):
+        try:
+            H.HouseConfig.parse(bad, "show.json")
+            check(False, f"house_lights {bad!r} was not refused")
+        except H.HouseConfigError:
+            pass
+    cfg = H.HouseConfig.parse({"controller": "Dimmers", "channels": [1, 3],
+                               "level": 50, "fade_s": 2})
+    check(cfg.level == 128 and cfg.fade_s == 2.0, "level in percent")
+    import shutil
+    d = tempfile.mkdtemp()
+    try:
+        doc = {"cues": [], "house_lights": {"controller": "D",
+                                            "channels": [1]}}
+        p = os.path.join(d, "show.json")
+        with open(p, "w") as fh:
+            json.dump(doc, fh)
+        try:
+            timeline.Timeline.load(p)
+            check(False, "house_lights without the show audio clock loaded")
+        except ValueError as e:
+            check("audio_master" in str(e), f"refused, but said {e}")
+        # The dimmer pack's channels: its controller's, sent by the pixel
+        # output (the flame controller is left out before this is asked).
+        U1 = NM.Universe("10.0.0.9", "e131", 7, 1001, 512, "Dimmers")
+        nm = _ty.SimpleNamespace(universes=[U1])
+        check(H.resolve_channels(cfg, nm) == (1001, 1003),
+              "channels count from 1 within the controller")
+        for c in (H.HouseConfig("Flames", [1]),
+                  H.HouseConfig("Dimmers", [513])):
+            try:
+                H.resolve_channels(c, nm)
+                check(False, f"{c.controller} {c.channels} was not refused")
+            except H.HouseConfigError:
+                pass
+
+        # The level, off a stand-in for the show audio clock.
+        clk = _ty.SimpleNamespace(_cue=None, paused=False, _halting=False,
+                                  cues_played=0, last_ended="")
+        h = H.HouseLights(folder=d)
+        full = H.HouseConfig("Dimmers", [1, 3], level=255, fade_s=3)
+        h.attach(full, (11, 13), lambda: clk)
+        t = [0.0]
+
+        def run(sec):
+            out = b""
+            for _ in range(int(round(sec * 40))):
+                t[0] += 0.025
+                out = h.mix(b"\x07" * 16, t[0])
+            return out[10], out[11], out[12]
+        check(run(0.1) == (255, 7, 255),
+              "up from the first frame, the FSEQ's other channels kept")
+        clk._cue, clk.cues_played = {"role": "show"}, 1
+        mid = run(1.5)[0]
+        check(100 < mid < 160 and run(1.6)[0] == 0,
+              f"the show fades them down over 3 s: half way {mid}")
+        clk.paused = True
+        check(run(3.1)[0] == 255 and h.halted, "a Hold fades them up")
+        clk.paused = False
+        check(run(3.1)[0] == 0, "Resume takes them down again")
+        check(h.press("up", "Andy", "rack screen")[0] and
+              run(3.1)[0] == 255, "Up holds them up during the show")
+        clk.paused = True
+        run(0.1)
+        clk.paused = False
+        check(run(0.5)[0] == 255 and h.mode == "up",
+              "a Resume is not the next show: Up still holds")
+        clk._cue, clk.last_ended = None, "Show stopped"
+        run(0.5)
+        clk._cue, clk.cues_played = {"role": "show"}, 2
+        check(run(3.2)[0] == 0 and h.mode == "auto",
+              "the next show puts them back on Auto")
+        ok, text = h.press("sideways")
+        check(not ok, "only up, down or auto")
+        # On Stop, Hold or Abort: stay, then dark.
+        h.settings.save(on_halt="stay")
+        clk._halting = True
+        check(run(1)[0] == 0, "stay: an Abort leaves them down")
+        clk._halting, clk._cue = False, {"role": "show"}
+        run(1.5)
+        clk._cue, clk.last_ended = None, "Show stopped"
+        check(run(0.1)[0] == 0 and h.halted,
+              "a show that ended any way but finished is a halt")
+        h.settings.save(on_halt="dark")
+        clk._cue, clk.cues_played = {"role": "show"}, 3
+        run(3.2)
+        clk._cue, clk.last_ended = None, "Show finished"
+        check(run(3.2)[0] == 255 and not h.halted,
+              "a show that finished by itself: up, whatever the setting")
+        clk._cue, clk.cues_played = {"role": "show"}, 4
+        run(0.2)
+        clk.paused = True
+        check(run(3.2)[0] == 0, "dark: a Hold leaves them dark")
+        clk.paused = False
+        clk._cue = {"role": "intermission"}
+        check(run(3.2)[0] == 0,
+              "dark holds through what follows until the show plays again")
+        clk._cue, clk.cues_played = {"role": "show"}, 5
+        run(3.2)
+        clk._cue, clk.last_ended = {"role": "intermission"}, "Show finished"
+        clk.cues_played = 6
+        check(run(3.2)[0] == 255, "the intermission: up")
+        # The player: over its own look, a blackout's too.
+        snd = CountingSender()
+        tl = _timeline([("01:00:00:00", "A", FakeFSEQ(frames=400))])
+        pl = Player(tl, FakeNetmap(), snd)
+        pl.house = h
+        pl.override = "blackout"
+        out = pl._out_frame()
+        check(len(out) >= 13 and out[10] == 255 and out[12] == 255 and
+              not any(out[:10]),
+              "a blackout is black with the house channels at their level")
+        # Show control off: keep, then dark.
+        ff = pl.final_frame()
+        check(len(ff) == 13 and ff[10] == ff[12] == 255 and
+              not any(ff[:10]) and ff[11] == 0,
+              "show control off keeps their level, every other channel 0")
+        pl.stop()
+        check(snd.frames[-2:] == [ff, ff], "Player.stop sends that frame")
+        h.settings.save(on_show_control_off="dark")
+        check(pl.final_frame() == b"", "dark: the plain blackout")
+        h.detach()
+        check(h.mix(b"\x01", 1.0) == b"\x01" and h.final_frame() == b"",
+              "detached: nothing is changed")
+        # The settings file.
+        h2 = H.HouseLights(folder=d)
+        check(h2.settings.values == {"on_halt": "dark",
+                                     "on_show_control_off": "dark"},
+              "the settings are read back")
+        try:
+            h2.settings.save(on_halt="maybe")
+            check(False, "a choice that is not one was saved")
+        except ValueError:
+            pass
+        with open(os.path.join(d, H.SETTINGS_FILE), "w") as fh:
+            fh.write("{")
+        h3 = H.HouseLights(folder=d)
+        check(h3.settings.values == H.DEFAULTS and h3.settings.fault,
+              "an unreadable file is the defaults, said")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    # The routes.
+    check(all(r in RM.POST_ROUTES for r in RM.HOUSE_POST_ROUTES),
+          "the routes exist")
+    check(U.classify("/api/remote/house-lights", {"mode": "up"}) == "show"
+          and U.classify("/api/remote/house-lights-settings", {}) ==
+          "settings", "Up, Down, Auto the Show row; the settings, Settings")
+    stub = _ty.SimpleNamespace(
+        house=H.HouseLights(), _actor=lambda ctx, body: ("Andy", "rack", ""))
+    code, out = RM.Remote.house_post(stub, "house-lights", {"mode": "up"},
+                                     None)
+    check(code == 409 and "show control is off" in out["error"],
+          f"refused while show control is off: {code} {out}")
+    stub.house.attach(full, (1,), lambda: None)
+    code, out = RM.Remote.house_post(stub, "house-lights", {"mode": "down"},
+                                     None)
+    check(code == 200 and stub.house.mode == "down", f"Down: {code} {out}")
+    code, out = RM.Remote.house_post(stub, "house-lights-settings",
+                                     {"on_halt": "nope"}, None)
+    check(code == 400, f"a bad setting is refused: {code} {out}")
+
+
 if __name__ == "__main__":
     t0 = time.time()
     sys.excepthook = _ci_crash_hook(t0)
@@ -144386,6 +144571,7 @@ if __name__ == "__main__":
         test_arm_after_a_disarm_is_refused,
         test_operator_notes,
         test_operator_notes_pages,
+        test_house_lights,
     ]
     _stopped = _run_tests(TESTS)
     for arg in (sys.argv[1:] if _stopped is None else []):
