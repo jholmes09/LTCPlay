@@ -45524,7 +45524,7 @@ t(runLook(att("SHOW", {running:true})).mode === "stop" && runLook(att("STANDBY",
 // Its words (Jeff, 2026-11-11): Show control on/off; Programming's Run is
 // a rehearsal (Start rehearsal, End rehearsal). The modes are the same.
 t(runLook(att("STANDBY", {running:false}), false, "show").label === "Start show control" && runLook(att("STANDBY", {running:false}), false, "programming").label === "Start rehearsal" && runLook(att("STANDBY", {running:false}), false, "programming").mode === "run", "Run's words: Show control on, or Start rehearsal with Programming picked");
-t(runLook(att("STANDBY", {running:true}, {transport:{programming:true}}), false, "show").label === "End rehearsal" && runLook(att("STANDBY", {running:true}, {transport:{programming:true}}), false, "show").mode === "runoff" && runLook(att("STANDBY", {running:true}), false, "programming").label === "Show control off", "Run off's words: End rehearsal while a rehearsal is in force, else Show control off");
+t(runLook(att("STANDBY", {running:true}, {transport:{programming:true}}), false, "show").label === "End rehearsal" && runLook(att("STANDBY", {running:true}, {transport:{programming:true}}), false, "show").mode === "runoff" && runLook(att("STANDBY", {running:true}), false, "programming").label === "End show control", "Run off's words: End rehearsal while a rehearsal is in force, else End show control");
 t(runLook(att("STANDBY", {running:true})).mode === "runoff" && runLook(att("STANDBY", {running:true})).label === "End show control", "Run in force, nothing to stop: Run off");
 t(runLook(att("HOLD", {running:false, starting:true})).mode === "runoff", "Run starting with nothing to stop: Run off (F4 now)");
 t(runLook({schedule:{attached:false}, show:{running:true}}).mode === "stop" && runLook({schedule:{attached:false}, show:{running:false, starting:true}}).mode === "stop", "no scheduler: Run playing or starting is the show, so Stop");
@@ -141489,6 +141489,12 @@ def test_ui2_show_pc_tools_are_1_0s():
     leave2 = two.find('<div class="kv"><b>Closing this window is safe.</b>')
     leave2 = two[leave2:two.find("</div>\n", leave2) + 7]
     info2 = info[:l1] + leave2 + info[l1e:] if l1 > 0 else info
+    # And the buttons' names (Jeff, 2026-12-20): Start and End show control.
+    info2 = info2.replace(
+        "then Show control on or Start rehearsal (turn show control off or "
+        "End rehearsal first).",
+        "then Start show control or Start rehearsal (End show control or "
+        "End rehearsal first).")
     check(ii > 0 and l1 > 0 and info.count("the Programming screen") == 2
           and info2.replace("the Programming screen", "the Schedule tab")
           in two,
