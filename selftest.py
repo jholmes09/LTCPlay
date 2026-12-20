@@ -120947,8 +120947,13 @@ _UI2_ROWS_LAYOUT_JS = _UI2_ROWS_MEASURE_JS + r"""
 await h.sleep(900);
 out.vw = [innerWidth, innerHeight, devicePixelRatio];
 const P = document.getElementById("d-panel");
+// The Fuel step's tanks are drawn after the step is pressed, and on a slow
+// runner after more than the sleeps allow (Windows CI, 2026-12-20: 1920 at
+// 1.25x, then 1600 at 2x, threw on rowsOf(null)): wait for each.
+out.steps_ready = await until(() => !!document.querySelector('#d-steps [data-step="fuel"]'), 5000);
 step("fuel");
 await h.sleep(700);
+out.fuel_ready = await until(() => !!document.querySelector("#d-fuel .mrow"), 5000);
 out.fuel = {rows:rowsOf(document.getElementById("d-fuel")), m:measure(P)};
 // Arrange is pressed once the page offers it, and measured once the page
 // shows it (the bar, and the tanks as cards that move).
@@ -120965,8 +120970,10 @@ step("purge");
 await h.sleep(700);
 out.groups = [...document.querySelectorAll("#mo-groups [data-grp]")].map(b => b.dataset.grp);
 out.purge = measure(P);
+await until(() => !!document.getElementById("d-mach"), 5000);
 document.getElementById("d-mach").click();
 await h.sleep(500);
+await until(() => !!document.querySelector("#sh-body .mrow"), 5000);
 const S = document.getElementById("sh-body");
 out.mach = {rows:rowsOf(S), m:measure(S)};
 """
