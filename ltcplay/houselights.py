@@ -10,7 +10,22 @@ The show file names them:
                      "level": 100, "fade_s": 3}
 
 `controller` is the dimmer pack's controller name in xlights_networks.xml
-and `channels` count from 1 within it. `level` is the house level in
+and `channels` count from 1 within it.
+
+A dimmer pack that is not in xlights_networks.xml (Fire & Ice, 2026-12-20:
+nothing else drives it, an sACN node feeds it) is named by its node in
+place of a controller, and the network file is left alone:
+
+    "house_lights": {"sacn": {"ip": "10.0.0.50", "universe": 1},
+                     "channels": [1, 2, 3], "level": 100, "fade_s": 3}
+
+`ip` is the node's own address (unicast; a broadcast or multicast address
+is refused) and `universe` its sACN universe, 1 to 63999; `channels` are
+DMX addresses in that universe, 1 to 512. The session adds that one
+universe to the pixel output (add_direct_universe), sized to the highest
+house channel, so it is sent, blacked out and stopped exactly like every
+other universe. It is refused when xlights_networks.xml already sends that
+universe to that address. `level` is the house level in
 percent (default 100) and `fade_s` the time a full fade takes (default 3,
 0 is a cut). Whatever the FSEQ, the idle look or a Hold's black carries on
 those channels, the player writes the house level there on every frame
@@ -77,6 +92,9 @@ OFF_CHOICES = (OFF_KEEP, OFF_DARK)
 DEFAULTS = {"on_halt": HALT_UP, "on_show_control_off": OFF_KEEP}
 
 MAX_FADE_S = 30.0
+# The controller name a direct sACN universe goes out under.
+DIRECT_CONTROLLER = "House lights (sACN)"
+DMX_CHANNELS = 512
 
 
 class HouseConfigError(ValueError):
@@ -86,14 +104,16 @@ class HouseConfigError(ValueError):
 class HouseConfig:
     """The show file's "house_lights" block, checked."""
 
-    KEYS = frozenset(("controller", "channels", "level", "fade_s"))
-    __slots__ = ("controller", "channels", "level", "fade_s")
+    KEYS = frozenset(("controller", "sacn", "channels", "level", "fade_s"))
+    __slots__ = ("controller", "channels", "level", "fade_s", "sacn")
 
-    def __init__(self, controller, channels, level=100, fade_s=3.0):
+    def __init__(self, controller, channels, level=100, fade_s=3.0,
+                 sacn=None):
         self.controller = controller
         self.channels = tuple(channels)
         self.level = level            # 0 to 255
         self.fade_s = float(fade_s)
+        self.sacn = sacn              # None, or (ip, universe)
 
     @classmethod
     def parse(cls, doc, path=""):
@@ -108,11 +128,21 @@ class HouseConfig:
                 f"{where}'house_lights' has no setting "
                 f"{', '.join(repr(k) for k in unknown)}; it takes "
                 f"{', '.join(sorted(cls.KEYS))}.")
-        ctl = doc.get("controller")
-        if not isinstance(ctl, str) or not ctl.strip():
-            raise HouseConfigError(
-                f"{where}'house_lights.controller' is the dimmer pack's "
-                f"controller name in xlights_networks.xml.")
+        sacn = None
+        if "sacn" in doc:
+            if "controller" in doc:
+                raise HouseConfigError(
+                    f"{where}'house_lights' takes 'controller' or 'sacn', "
+                    f"not both.")
+            sacn = _parse_sacn(doc["sacn"], where)
+            ctl = DIRECT_CONTROLLER
+        else:
+            ctl = doc.get("controller")
+            if not isinstance(ctl, str) or not ctl.strip():
+                raise HouseConfigError(
+                    f"{where}'house_lights.controller' is the dimmer pack's "
+                    f"controller name in xlights_networks.xml, or give "
+                    f"'sacn' with its node's ip and universe.")
         chans = doc.get("channels")
         if not isinstance(chans, list) or not chans:
             raise HouseConfigError(
@@ -123,6 +153,10 @@ class HouseConfig:
                 raise HouseConfigError(
                     f"{where}'house_lights.channels' lists {c!r}; a channel "
                     f"is a whole number, counting from 1.")
+        if sacn is not None and max(chans) > DMX_CHANNELS:
+            raise HouseConfigError(
+                f"{where}'house_lights.channels' lists {max(chans)}; an sACN "
+                f"universe has channels 1 to {DMX_CHANNELS}.")
         if len(set(chans)) != len(chans):
             raise HouseConfigError(
                 f"{where}'house_lights.channels' lists a channel twice.")
@@ -138,7 +172,64 @@ class HouseConfig:
             raise HouseConfigError(
                 f"{where}'house_lights.fade_s' is the fade time in seconds, "
                 f"0 to {MAX_FADE_S:g}.")
-        return cls(ctl.strip(), chans, int(round(level * 255 / 100.0)), fade)
+        return cls(ctl.strip(), chans, int(round(level * 255 / 100.0)), fade,
+                   sacn=sacn)
+
+
+def _parse_sacn(doc, where):
+    """(ip, universe) from 'house_lights.sacn'."""
+    import ipaddress
+    if not isinstance(doc, dict) or sorted(doc) != ["ip", "universe"]:
+        raise HouseConfigError(
+            f"{where}'house_lights.sacn' must be an object like "
+            f'{{"ip": "10.0.0.50", "universe": 1}}: the sACN node\'s '
+            f"address and its universe.")
+    ip = doc["ip"]
+    try:
+        addr = ipaddress.IPv4Address(ip.strip() if isinstance(ip, str)
+                                     else "")
+    except ValueError:
+        addr = None
+    if addr is None or addr.is_multicast or addr.is_unspecified or \
+            str(addr) == "255.255.255.255" or str(addr).endswith(".255"):
+        raise HouseConfigError(
+            f"{where}'house_lights.sacn.ip' is the sACN node's own address, "
+            f"like 10.0.0.50 (not a broadcast or multicast address).")
+    u = doc["universe"]
+    if isinstance(u, bool) or not isinstance(u, int) or not 1 <= u <= 63999:
+        raise HouseConfigError(
+            f"{where}'house_lights.sacn.universe' is the node's sACN "
+            f"universe, 1 to 63999.")
+    return str(addr), u
+
+
+def add_direct_universe(cfg, netmap):
+    """For a house_lights block with 'sacn': add its universe to `netmap`
+    (after every xLights universe, sized to the highest house channel),
+    so the pixel output sends it. Nothing for a 'controller' block.
+    Raises HouseConfigError when the network file already sends that
+    universe to that address: two senders on one universe fight."""
+    if cfg is None or cfg.sacn is None:
+        return None
+    from .netmap import Universe
+    ip, universe = cfg.sacn
+    for u in netmap.universes:
+        if u.ip == ip and u.universe == universe:
+            raise HouseConfigError(
+                f"House lights: xlights_networks.xml already sends universe "
+                f"{universe} to {ip} ({u.controller}). Give the house lights "
+                f"their own universe.")
+    if any(u.controller == DIRECT_CONTROLLER for u in netmap.universes):
+        raise HouseConfigError(
+            f"House lights: xlights_networks.xml has a controller named "
+            f"{DIRECT_CONTROLLER!r}. Rename it in xLights.")
+    start = max([netmap.total_channels] +
+                [u.end for u in netmap.universes]) + 1
+    u = Universe(ip, "e131", universe, start, max(cfg.channels),
+                 DIRECT_CONTROLLER)
+    netmap.universes.append(u)
+    netmap.total_channels = u.end
+    return u
 
 
 def resolve_channels(cfg, netmap):

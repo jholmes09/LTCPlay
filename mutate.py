@@ -28040,6 +28040,11 @@ def build():
   '    live = (role is not None and not getattr(clk, "paused", True)\n',
   '    live = (role is not None\n'),
 
+ ("house lights: a universe the network file already sends to that node is not refused",
+  "ltcplay/houselights.py",
+  "        if u.ip == ip and u.universe == universe:\n",
+  "        if False:\n"),
+
  ("house lights: the player never sets them",
   "ltcplay/player.py",
   "        if house is not None:\n            frame = house.mix(frame)\n",
