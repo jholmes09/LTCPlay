@@ -20121,7 +20121,7 @@ def build():
 
  ('halt: Stop leaves the fireball and the cleaning to their watchers',
   'ltcplay/remote.py',
-  '                    (m, "stop_hooks", (who, screen) if hold else\n                     (who, screen, "Show control off")),\n',
+  '                    (m, "stop_hooks", (who, screen) if hold else\n                     (who, screen, "End show control")),\n',
   ''),
 
  ("halt: a screen's Stop tells the laser arm only inside the halt", 'ltcplay/remote.py',

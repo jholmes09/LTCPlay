@@ -10254,7 +10254,7 @@ class Remote:
         svc = self.schedule
         begin = getattr(svc, "halt_begin", None)
         if begin is not None:
-            begin("Show control off was pressed")
+            begin("End show control was pressed")
         try:
             return self._stop_press(who, screen, run_off=True,
                                     hold=False)
@@ -10287,7 +10287,7 @@ class Remote:
                 # letting the show file go): the Stop's Hold after all, so
                 # no show starts by itself (cold review A of #277).
                 self._halt_schedule(out, who, screen, hold=True,
-                                    because="for Show control off, which "
+                                    because="for End show control, which "
                                             "did not turn show control off")
                 out["run_on"] = True
                 out["stopped"] = False
@@ -10300,12 +10300,12 @@ class Remote:
                 label = who or "An unnamed operator"
                 stopped = "playback stop" not in out["failed"]
                 if not out["stopped"] and stopped:
-                    head = (f"{label}'s Show control off on the {screen}: "
+                    head = (f"{label}'s End show control on the {screen}: "
                             f"show control was already off, and the "
                             f"schedule was not put on Hold (a Hold already "
                             f"on stays on).")
                 else:
-                    head = (f"{label}'s Show control off on the {screen}: "
+                    head = (f"{label}'s End show control on the {screen}: "
                             f"show control is off, and the schedule was "
                             f"not put on Hold (a Hold already on stays "
                             f"on).")
@@ -10330,7 +10330,7 @@ class Remote:
         except Exception:                        # noqa: BLE001
             pass
         if out["failed"] and "error" not in out and not hold:
-            out["error"] = ("Show control off did not complete: " +
+            out["error"] = ("End show control did not complete: " +
                             ", ".join(out["failed"]) + " did NOT work.")
         if out["failed"] and "error" not in out:
             out["error"] = ("Stop did not complete: " +
@@ -10343,7 +10343,7 @@ class Remote:
         nothing to hold now (the night closing or over: the Stop's Hold
         stands for later), or the Hold failed too."""
         label = who or "An unnamed operator"
-        head = (f"{label}'s Show control off on the {screen}: show "
+        head = (f"{label}'s End show control on the {screen}: show "
                 f"control did NOT turn off")
         h = out.get("hold") or {}
         state = getattr(getattr(self.schedule, "machine", None), "state",
@@ -10410,7 +10410,7 @@ class Remote:
         the steps that failed."""
         label = who or "An unnamed operator"
         hold = hold is not False
-        what = "Stop" if hold else "Show control off"
+        what = "Stop" if hold else "End show control"
         # A start waiting for the purge's groups never outlives a Stop
         # (purge_off_before_start): Stop wins.
         self._risk_cut("all")
@@ -10532,7 +10532,7 @@ class Remote:
                       else f"Show control turned off by "
                            f"{who or screen or 'someone'}",)),
                     (m, "stop_hooks", (who, screen) if hold else
-                     (who, screen, "Show control off")),
+                     (who, screen, "End show control")),
                     (getattr(m, "lasers", None), "all_off",
                      ("Stop held" if hold else "Show control turned off",))):
                 fn = getattr(obj, meth, None)
@@ -10560,7 +10560,7 @@ class Remote:
             # from ever returning); _stop_press writes the outcome after.
             bad = ", ".join(out["failed"])
             self._journal(who, screen, "stop", "done" if not bad else "fault",
-                          f"{label} pressed Show control off on the "
+                          f"{label} pressed End show control on the "
                           f"{screen}: "
                           + ("everything a Stop stops is stopped. "
                              if not bad else

@@ -1922,7 +1922,7 @@ class Handler(BaseHTTPRequestHandler):
                 _svc = getattr(self.server, "schedule", None)
                 if getattr(_svc, "halting", lambda: False)() is True:
                     return self._send(409, {"error": (
-                        "Show control on was refused: " + _svc.HALTING + ". Nothing was "
+                        "Start show control was refused: " + _svc.HALTING + ". Nothing was "
                         "started.")})
                 # Never over Programming playback (playhead.py): the same
                 # sentence as Start now's.
