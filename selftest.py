@@ -43990,7 +43990,7 @@ def test_show_control_off_ends_the_show_without_a_hold():
     rows = list(svc.journal)
     stop_rows = [r for r in rows if r.get("action") == "stop"]
     check(len(stop_rows) >= 2 and
-          "pressed Show control off on the Rack screen: everything a Stop "
+          "pressed End show control on the Rack screen: everything a Stop "
           "stops is stopped" in stop_rows[-2]["text"] and
           "show control is off, and the schedule was not put on Hold" in
           stop_rows[-1]["text"] and
@@ -44222,7 +44222,7 @@ def test_show_control_off_ends_the_show_without_a_hold():
     check(rows and "show control did NOT turn off, so the schedule was "
           "put on Hold" in rows[-1]["text"] and rows[-1].get("fault") and
           not any("show control is off" in r["text"] for r in rows) and
-          len(rows) >= 2 and "pressed Show control off on the Rack screen: "
+          len(rows) >= 2 and "pressed End show control on the Rack screen: "
           "everything a Stop stops is stopped" in rows[-2]["text"],
           f"and the journal says so, true to what happened: the halt's "
           f"line first, then the failure, and no line claiming show "
@@ -44319,7 +44319,7 @@ def test_show_control_off_ends_the_show_without_a_hold():
     seen = []
     for _ in range(100):
         seen = [r for r in svc.journal if r.get("action") == "stop" and
-                "pressed Show control off" in r.get("text", "")]
+                "pressed End show control" in r.get("text", "")]
         if seen:
             break
         time.sleep(0.05)
@@ -44350,7 +44350,7 @@ def test_show_control_off_ends_the_show_without_a_hold():
           f"a live show the scheduler could not end is said as such: "
           f"{code} {out}")
     rows = [r for r in svc.journal if r.get("action") == "stop" and
-            "pressed Show control off" in r.get("text", "")]
+            "pressed End show control" in r.get("text", "")]
     check(rows and rows[-1].get("fault") and
           rows[-1].get("outcome") == "fault" and
           "These did NOT work: show" in rows[-1]["text"] and
@@ -45520,12 +45520,12 @@ for(const v of [false, undefined, null, "true", 1]){
 // Run becomes Stop while Run is in force and there is something to stop;
 // with nothing to stop it is Run off (Stop no longer turns Run off).
 const att = (st, show, extra) => Object.assign({schedule:{attached:true, state:st}, show:show}, extra || {});
-t(runLook(att("SHOW", {running:true})).mode === "stop" && runLook(att("STANDBY", {running:false})).mode === "run" && runLook(null).label === "Show control on", "Run becomes Stop while a show is live");
+t(runLook(att("SHOW", {running:true})).mode === "stop" && runLook(att("STANDBY", {running:false})).mode === "run" && runLook(null).label === "Start show control", "Run becomes Stop while a show is live");
 // Its words (Jeff, 2026-11-11): Show control on/off; Programming's Run is
 // a rehearsal (Start rehearsal, End rehearsal). The modes are the same.
-t(runLook(att("STANDBY", {running:false}), false, "show").label === "Show control on" && runLook(att("STANDBY", {running:false}), false, "programming").label === "Start rehearsal" && runLook(att("STANDBY", {running:false}), false, "programming").mode === "run", "Run's words: Show control on, or Start rehearsal with Programming picked");
-t(runLook(att("STANDBY", {running:true}, {transport:{programming:true}}), false, "show").label === "End rehearsal" && runLook(att("STANDBY", {running:true}, {transport:{programming:true}}), false, "show").mode === "runoff" && runLook(att("STANDBY", {running:true}), false, "programming").label === "Show control off", "Run off's words: End rehearsal while a rehearsal is in force, else Show control off");
-t(runLook(att("STANDBY", {running:true})).mode === "runoff" && runLook(att("STANDBY", {running:true})).label === "Show control off", "Run in force, nothing to stop: Run off");
+t(runLook(att("STANDBY", {running:false}), false, "show").label === "Start show control" && runLook(att("STANDBY", {running:false}), false, "programming").label === "Start rehearsal" && runLook(att("STANDBY", {running:false}), false, "programming").mode === "run", "Run's words: Show control on, or Start rehearsal with Programming picked");
+t(runLook(att("STANDBY", {running:true}, {transport:{programming:true}}), false, "show").label === "End rehearsal" && runLook(att("STANDBY", {running:true}, {transport:{programming:true}}), false, "show").mode === "runoff" && runLook(att("STANDBY", {running:true}), false, "programming").label === "End show control", "Run off's words: End rehearsal while a rehearsal is in force, else End show control");
+t(runLook(att("STANDBY", {running:true})).mode === "runoff" && runLook(att("STANDBY", {running:true})).label === "End show control", "Run in force, nothing to stop: Run off");
 t(runLook(att("HOLD", {running:false, starting:true})).mode === "runoff", "Run starting with nothing to stop: Run off (F4 now)");
 t(runLook({schedule:{attached:false}, show:{running:true}}).mode === "stop" && runLook({schedule:{attached:false}, show:{running:false, starting:true}}).mode === "stop", "no scheduler: Run playing or starting is the show, so Stop");
 t(runLook(att("STANDBY", {running:true}, {transport:{programming:true, playhead:"show_audio", playing:true}})).mode === "stop", "Programming playback on: Stop");
@@ -59778,7 +59778,7 @@ def test_engine_refuses_run_with_a_bench_hook_outside_the_soak():
                  "LTCPLAY_BENCH_STALLS", "LTCPLAY_BENCH_SENDGAPS",
                  "LTC_TRACEMALLOC", "LTCPLAY_BENCH_SOMETHING_NEW"):
         why = B.run_refusal({name: "1"}, me)
-        check(why and name in why and "Show control on refused" in why
+        check(why and name in why and "Start show control refused" in why
               and "—" not in why and "–" not in why,
               f"{name} refuses Run in a sentence naming it, no dashes: "
               f"{why}")
@@ -59806,7 +59806,7 @@ def test_engine_refuses_run_with_a_bench_hook_outside_the_soak():
         try:
             c.start("show.json")
         except SessionError as e:
-            check("Show control on refused" not in str(e),
+            check("Start show control refused" not in str(e),
                   f"with no hook set, Run is not refused for one: {e}")
     finally:
         os.environ.pop("LTCPLAY_BENCH_FAKE_AUDIO", None)
@@ -98646,8 +98646,8 @@ def test_show_control_off_refused_is_not_called_a_stop():
     with open(os.path.join(here, "ltcplay", "web", "remote2.html"),
               encoding="utf-8") as fh:
         src = fh.read()
-    off = ('} else if(route === "run-off") say("Show control off was '
-           'refused.", "Show control off was refused: " + refusedWords(j, '
+    off = ('} else if(route === "run-off") say("End show control was '
+           'refused.", "End show control was refused: " + refusedWords(j, '
            'r.statusText || ("error " + r.status)), "bad");')
     stop = 'else say("Stop was refused. Use the e-stop.",'
     check(src.count(off) == 1 and src.count(stop) == 1 and
@@ -118407,7 +118407,7 @@ t(goLook(s, false, true).mode === "live" && goLook(s, false, true).off, "a show 
 s = base(); s.show.running = false; s.show.show_control_on = false;
 t(goLook(s, false, true).mode === "run" && !goLook(s, false, true).off, "Run off, on the show PC: Run show");
 // Its words (Jeff, 2026-11-11): Show control on/off.
-t(goLook(s, false, true).label === "Show control on" && goLook(s, false, true).why === "Shows may start" && goLook(s, false, false).label === "Show control on" && goLook(s, false, false).why === "Only on the show PC", "Run show reads Show control on: " + JSON.stringify(goLook(s, false, true)));
+t(goLook(s, false, true).label === "Start show control" && goLook(s, false, true).why === "Shows may start" && goLook(s, false, false).label === "Start show control" && goLook(s, false, false).why === "Only on the show PC", "Run show reads Show control on: " + JSON.stringify(goLook(s, false, true)));
 t(goLook(s, false, false).mode === "run" && goLook(s, false, false).off, "Run off, on an iPad: Run is not offered");
 // Whether Run is on is the engine's boolean, never its sentence: the
 // sentence alone changes nothing, the boolean alone decides, and a
@@ -139988,15 +139988,15 @@ def test_ui2_programming_tab_makes_1_0_presses():
              'work, and the scheduler starts no show." : "Uses " + f + ". '
              'The scheduler then starts each show by itself.", prog ? '
              '"Yes, start" : "Yes, turn on"',
-             'confirmBox(prog ? "Start rehearsal?" : "Turn show control '
-             'on?", prog ? "Rehearses " + f + ". Play from, jump and loop '
+             'confirmBox(prog ? "Start rehearsal?" : "Start show control?", '
+             'prog ? "Rehearses " + f + ". Play from, jump and loop '
              'work, and the scheduler starts no show." : "Uses " + f + ". '
-             'The scheduler then starts each show by itself.", prog ? '
-             '"Yes, start" : "Yes, turn on"'),
+             'The scheduler then starts each show by itself.", '
+             '"Yes, start"'),
             ('confirmBox("Turn show control off?", RUN_OFF_CONFIRM, "Yes, '
              'turn off"',
-             'confirmBox("Turn show control off?", RUN_OFF_CONFIRM, "Yes, '
-             'turn off"'),
+             'confirmBox("End show control?", RUN_OFF_CONFIRM, "Yes, '
+             'end it"'),
             ('if(runLook(ST, nowStale()).mode !== "runoff")',
              'if(runLook(ST, stale()).mode !== "runoff")')):
         check(p1 in one and p2 in two, f"1.0 presses {p1} and 2.0 {p2}")
@@ -140013,8 +140013,8 @@ def test_ui2_programming_tab_makes_1_0_presses():
           '"Yes, end it", "red")' in two and
           'rk.mode === "runoff" ? (tr.programming ? REHEARSAL_END_CONFIRM '
           ': RUN_OFF_CONFIRM) : ""' in two and
-          'setText($("ro-l"), roReh ? "End" : "Show ctrl"); '
-          'setText($("ro-s"), roReh ? "rehearsal" : "off");' in two and
+          'setText($("ro-l"), "End"); '
+          'setText($("ro-s"), roReh ? "rehearsal" : "show control");' in two and
           "<b>Show file, on this machine</b></div>" in two,
           "a rehearsal's Run off says End rehearsal: tooltip, questions "
           "and the SHOW tab's button")
@@ -140406,7 +140406,7 @@ def test_ui2_programming_tab_in_a_browser():
                       f"{where}: Run in Programming asks first, then posts "
                       f"1.0's rehearsal body: {r['prog_sheet']} "
                       f"{r['prog_after']}")
-                check(r["show_sheet"]["sheet_h"] == "Turn show control on?" and
+                check(r["show_sheet"]["sheet_h"] == "Start show control?" and
                       r["show_cancel"] == [] and
                       r["show_after"] == [["/api/start", {
                           "timeline": "Fire and Ice.json"}]],
@@ -141489,6 +141489,12 @@ def test_ui2_show_pc_tools_are_1_0s():
     leave2 = two.find('<div class="kv"><b>Closing this window is safe.</b>')
     leave2 = two[leave2:two.find("</div>\n", leave2) + 7]
     info2 = info[:l1] + leave2 + info[l1e:] if l1 > 0 else info
+    # And the buttons' names (Jeff, 2026-12-20): Start and End show control.
+    info2 = info2.replace(
+        "then Show control on or Start rehearsal (turn show control off or "
+        "End rehearsal first).",
+        "then Start show control or Start rehearsal (End show control or "
+        "End rehearsal first).")
     check(ii > 0 and l1 > 0 and info.count("the Programming screen") == 2
           and info2.replace("the Programming screen", "the Schedule tab")
           in two,

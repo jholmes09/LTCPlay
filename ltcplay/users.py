@@ -155,7 +155,7 @@ LOCK_MAX_S = 300.0
 # screen does is either safety (never restricted) or harmless (reading,
 # opening a folder, checking a file).
 PERMS = (
-    ("show", "Start now, Start at a cue, Resume, Show control on/off, "
+    ("show", "Start now, Start at a cue, Resume, Start and End show control, "
              "rehearsal scrubbing, house lights Up, Down and Auto"),
     ("arm", "Arm flames and lasers: hold to arm, the Stream Deck's arm "
             "keys, a purge (momentary or timed), the Fireball page's "
