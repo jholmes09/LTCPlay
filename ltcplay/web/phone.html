@@ -743,13 +743,14 @@ function houseWord(h){
 }
 function vHouse(dead){
   const h = (ST && ST.house) || {};
-  if(!h.available) return "";
-  const nope = dead || lost() || !may("show");
+  // On the SHOW tab whenever the show file has house lights; show control off disables it (tiles never move).
+  if(!h.available && !h.configured) return "";
+  const nope = dead || lost() || !may("show") || !h.available;
   const bs = [["up","UP"],["down","DOWN"],["auto","AUTO"]].map(([k, t]) => {
     const pl = pendLabel("house:" + k);
-    return B(`data-act="house" data-n="${k}"`, "btn" + (h.mode === k ? " sel" : ""), pl || t, nope || pl === "PENDING");
+    return B(`data-act="house" data-n="${k}"`, "btn" + (h.available && h.mode === k ? " sel" : ""), pl || t, nope || pl === "PENDING");
   }).join("");
-  return `<div class="ann house"><h2>HOUSE LIGHTS · ${esc(houseWord(h))}</h2><div class="anng">${bs}</div></div>`;
+  return `<div class="ann house"><h2>HOUSE LIGHTS · ${esc(h.available ? houseWord(h) : "SHOW CONTROL OFF")}</h2><div class="anng">${bs}</div></div>`;
 }
 // ANNOUNCE (Jeff, 2026-11-29): the engine's recordings, on the SHOW tab only. A recording is a tap, then Confirm;
 // STOP SOUND is one tap and never disabled. The names and what is playing are the engine's.

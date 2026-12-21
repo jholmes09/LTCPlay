@@ -11227,6 +11227,32 @@ class Remote:
         sel = self._selected_show()
         return {sel} if sel else None
 
+    def _show_file_has_house_lights(self):
+        """True when the show file in use (_active_show_files: the one
+        running, else the last Run, else the picker's) has a house_lights
+        block that loads. Read again only when the file changes. Never
+        raises."""
+        try:
+            names = self._active_show_files()
+            if not names or len(names) != 1:
+                return False
+            path = os.path.join(self._show_folder(), next(iter(names)))
+            mtime = os.path.getmtime(path)
+            got = getattr(self, "_house_file_cache", None)
+            if got is not None and got[0] == (path, mtime):
+                return got[1]
+            from .houselights import HouseConfig
+            with open(path, encoding="utf-8") as fh:
+                doc = json.load(fh)
+            yes = False
+            if isinstance(doc, dict) and "house_lights" in doc:
+                HouseConfig.parse(doc["house_lights"])
+                yes = True
+        except Exception:                        # noqa: BLE001
+            return False
+        self._house_file_cache = ((path, mtime), yes)
+        return yes
+
     def _selected_show(self):
         """The picker's selection (or the last Run), if that show file is
         still in the show folder, else None. Cached SELECTED_READ_S."""
@@ -12983,9 +13009,16 @@ class Remote:
         if house is not None:
             # House lights (houselights.py): the row and the settings card.
             try:
-                out["house"] = house.view()
+                hv = house.view()
+                # The row stays on the page whenever the show file in use
+                # has house lights, show control on or off (Jeff,
+                # 2026-12-20: tiles never move); only "available" says the
+                # buttons can act.
+                hv["configured"] = bool(hv.get("available")) or \
+                    self._show_file_has_house_lights()
+                out["house"] = hv
             except Exception as e:               # noqa: BLE001
-                out["house"] = {"available": False,
+                out["house"] = {"available": False, "configured": False,
                                 "fault": f"{type(e).__name__}: {e}"}
         fbc = self.fireball_charge
         if fbc is not None:

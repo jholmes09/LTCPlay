@@ -143587,6 +143587,27 @@ def test_house_lights():
     code, out = RM.Remote.house_post(stub, "house-lights-settings",
                                      {"on_halt": "nope"}, None)
     check(code == 400, f"a bad setting is refused: {code} {out}")
+    # The row stays on the page whenever the show file in use has house
+    # lights, show control on or off (Jeff, 2026-12-20: tiles never move).
+    d2 = tempfile.mkdtemp()
+    try:
+        sf = os.path.join(d2, "show.json")
+        st2 = _ty.SimpleNamespace(_active_show_files=lambda: {"show.json"},
+                                  _show_folder=lambda: d2)
+        has = lambda: RM.Remote._show_file_has_house_lights(st2)
+        with open(sf, "w") as fh:
+            json.dump({"cues": []}, fh)
+        check(has() is False, "no block: no row")
+        with open(sf, "w") as fh:
+            json.dump({"cues": [], "house_lights": {
+                "sacn": {"ip": "10.0.0.50", "universe": 1},
+                "channels": [1]}}, fh)
+        os.utime(sf, (time.time() + 5, time.time() + 5))
+        check(has() is True, "the show file has house lights: the row")
+        st2._active_show_files = lambda: None
+        check(has() is False, "no show file in use: no row")
+    finally:
+        shutil.rmtree(d2, ignore_errors=True)
 
 
 if __name__ == "__main__":

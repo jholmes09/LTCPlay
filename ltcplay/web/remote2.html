@@ -7656,13 +7656,16 @@ function houseWords(h){
   const at = h.going === "up" ? "fading up" : h.going === "down" ? "fading down" : lv <= 0 ? "down" : lv >= (h.full_pct || 100) ? "up" : lv + "%";
   return m + ", " + at;
 }
+// The row is on the page whenever the show file in use has house lights, show control on or off
+// (Jeff, 2026-12-20: tiles never move or resize under the operator); with show control off the
+// buttons are disabled and the row says why.
 function renderHouse(s){
   const h = s && s.house, row = $("house");
-  const on = !!(h && h.available);
+  const on = !!(h && (h.available || h.configured)), live = !!(h && h.available);
   if(row.hidden === on){ row.hidden = !on; layoutGroups(); }
   if(!on) return;
-  setText($("hl-state"), houseWords(h));
-  const off = stale() || !mayRow(s, "show") || HL_BUSY;
+  setText($("hl-state"), live ? houseWords(h) : "Show control is off");
+  const off = !live || stale() || !mayRow(s, "show") || HL_BUSY;
   for(const b of row.querySelectorAll("[data-hl]")){
     const sel = h.mode === b.dataset.hl;
     b.classList.toggle("blue", sel);
