@@ -425,6 +425,10 @@ PLAY_FROM_POST_ROUTES = ("play-from-cues-save",)
 # show network needs screen_arming; anything else turns it off, never
 # refused.
 PUMP_POST_ROUTES = ("fuel-pump",)
+# House lights (houselights.py, Jeff 2026-12-19): read by anyone in the
+# status; Up, Down and Auto are the Show row's, the two settings the
+# Settings row's (users.py).
+HOUSE_POST_ROUTES = ("house-lights", "house-lights-settings")
 # The fireball timeline (fireball_timeline.py, Jeff 2026-10-30): read by
 # anyone; a save is the role matrix's Settings row (admin by default,
 # users.py), a signed-in person, from the show network with screen_arming
@@ -465,7 +469,8 @@ POST_ROUTES = CONTROL_ROUTES + TRANSPORT_ROUTES + ARM_ROUTES + \
     MORNING_POST_ROUTES + FUEL_POST_ROUTES + FIREBALL_POST_ROUTES + \
     CLEANING_POST_ROUTES + HAZER_POST_ROUTES + PLAY_FROM_POST_ROUTES + \
     PUMP_POST_ROUTES + FIREBALL_TIMELINE_POST_ROUTES + \
-    FIREBALL_CHARGE_POST_ROUTES + HAZER_TEST_POST_ROUTES + HAZE_POST_ROUTES
+    FIREBALL_CHARGE_POST_ROUTES + HAZER_TEST_POST_ROUTES + \
+    HAZE_POST_ROUTES + HOUSE_POST_ROUTES
 # Live flame programming (flameprog.py, LIVE_FLAME_PROGRAMMING.md): ON only
 # on the show machine itself (and the role matrix's Settings, users.py), with
 # a confirm; OFF from any surface, signed in or not: it only takes risk away.
@@ -2440,6 +2445,8 @@ class Remote:
         # hazers.Hazers, set by web.serve (Fire & Ice with a flame link),
         # and the "hazers" mismatch alert's sentence and id.
         self.hazers = None
+        # houselights.HouseLights, set by web.serve for Fire & Ice.
+        self.house = None
         self._hz_said = None
         self._hz_alert_id = None
         self._hz_lock = threading.Lock()
@@ -2997,6 +3004,8 @@ class Remote:
             return (*self.hazer_post(name, body, ctx),) + ({},)
         if name in PLAY_FROM_POST_ROUTES:
             return (*self.play_from_save(body, ctx),) + ({},)
+        if name in HOUSE_POST_ROUTES:
+            return (*self.house_post(name, body, ctx),) + ({},)
         if name in PUMP_POST_ROUTES:
             return (*self.pump_post(body, ctx),) + ({},)
         if name in HAZER_TEST_POST_ROUTES:
@@ -7949,6 +7958,27 @@ class Remote:
             return 409, {"error": text}
         return 200, {"ok": True, "text": text}
 
+    # -- house lights (houselights.py) -----------------------------------------
+    def house_post(self, name, body, ctx):
+        """POST house-lights {"mode": "up"|"down"|"auto"} and
+        house-lights-settings {"on_halt": "up"|"stay"|"dark",
+        "on_show_control_off": "keep"|"dark"}. Permission is checked by
+        web.py first (users.classify). (code, body)."""
+        house = self.house
+        if house is None:
+            return 404, {"error": "There are no house lights in this "
+                                  "engine."}
+        who, device, _surface = self._actor(ctx, body)
+        if name == "house-lights":
+            ok, text = house.press(body.get("mode"), who=who, screen=device)
+            if not ok:
+                return 409, {"error": text}
+            return 200, {"ok": True, "text": text, "house": house.view()}
+        ok, text = house.save_settings(body, who=who, screen=device)
+        if not ok:
+            return 400, {"error": text}
+        return 200, {"ok": True, "text": text, "house": house.view()}
+
     # -- the hazer test (hazertest.py) ----------------------------------------
     # -- operator notes (notes.py) --------------------------------------------
     def _notes(self):
@@ -10224,7 +10254,7 @@ class Remote:
         svc = self.schedule
         begin = getattr(svc, "halt_begin", None)
         if begin is not None:
-            begin("Show control off was pressed")
+            begin("End show control was pressed")
         try:
             return self._stop_press(who, screen, run_off=True,
                                     hold=False)
@@ -10257,7 +10287,7 @@ class Remote:
                 # letting the show file go): the Stop's Hold after all, so
                 # no show starts by itself (cold review A of #277).
                 self._halt_schedule(out, who, screen, hold=True,
-                                    because="for Show control off, which "
+                                    because="for End show control, which "
                                             "did not turn show control off")
                 out["run_on"] = True
                 out["stopped"] = False
@@ -10270,12 +10300,12 @@ class Remote:
                 label = who or "An unnamed operator"
                 stopped = "playback stop" not in out["failed"]
                 if not out["stopped"] and stopped:
-                    head = (f"{label}'s Show control off on the {screen}: "
+                    head = (f"{label}'s End show control on the {screen}: "
                             f"show control was already off, and the "
                             f"schedule was not put on Hold (a Hold already "
                             f"on stays on).")
                 else:
-                    head = (f"{label}'s Show control off on the {screen}: "
+                    head = (f"{label}'s End show control on the {screen}: "
                             f"show control is off, and the schedule was "
                             f"not put on Hold (a Hold already on stays "
                             f"on).")
@@ -10300,7 +10330,7 @@ class Remote:
         except Exception:                        # noqa: BLE001
             pass
         if out["failed"] and "error" not in out and not hold:
-            out["error"] = ("Show control off did not complete: " +
+            out["error"] = ("End show control did not complete: " +
                             ", ".join(out["failed"]) + " did NOT work.")
         if out["failed"] and "error" not in out:
             out["error"] = ("Stop did not complete: " +
@@ -10313,7 +10343,7 @@ class Remote:
         nothing to hold now (the night closing or over: the Stop's Hold
         stands for later), or the Hold failed too."""
         label = who or "An unnamed operator"
-        head = (f"{label}'s Show control off on the {screen}: show "
+        head = (f"{label}'s End show control on the {screen}: show "
                 f"control did NOT turn off")
         h = out.get("hold") or {}
         state = getattr(getattr(self.schedule, "machine", None), "state",
@@ -10380,7 +10410,7 @@ class Remote:
         the steps that failed."""
         label = who or "An unnamed operator"
         hold = hold is not False
-        what = "Stop" if hold else "Show control off"
+        what = "Stop" if hold else "End show control"
         # A start waiting for the purge's groups never outlives a Stop
         # (purge_off_before_start): Stop wins.
         self._risk_cut("all")
@@ -10502,7 +10532,7 @@ class Remote:
                       else f"Show control turned off by "
                            f"{who or screen or 'someone'}",)),
                     (m, "stop_hooks", (who, screen) if hold else
-                     (who, screen, "Show control off")),
+                     (who, screen, "End show control")),
                     (getattr(m, "lasers", None), "all_off",
                      ("Stop held" if hold else "Show control turned off",))):
                 fn = getattr(obj, meth, None)
@@ -10530,7 +10560,7 @@ class Remote:
             # from ever returning); _stop_press writes the outcome after.
             bad = ", ".join(out["failed"])
             self._journal(who, screen, "stop", "done" if not bad else "fault",
-                          f"{label} pressed Show control off on the "
+                          f"{label} pressed End show control on the "
                           f"{screen}: "
                           + ("everything a Stop stops is stopped. "
                              if not bad else
@@ -11196,6 +11226,32 @@ class Remote:
             return {name}
         sel = self._selected_show()
         return {sel} if sel else None
+
+    def _show_file_has_house_lights(self):
+        """True when the show file in use (_active_show_files: the one
+        running, else the last Run, else the picker's) has a house_lights
+        block that loads. Read again only when the file changes. Never
+        raises."""
+        try:
+            names = self._active_show_files()
+            if not names or len(names) != 1:
+                return False
+            path = os.path.join(self._show_folder(), next(iter(names)))
+            mtime = os.path.getmtime(path)
+            got = getattr(self, "_house_file_cache", None)
+            if got is not None and got[0] == (path, mtime):
+                return got[1]
+            from .houselights import HouseConfig
+            with open(path, encoding="utf-8") as fh:
+                doc = json.load(fh)
+            yes = False
+            if isinstance(doc, dict) and "house_lights" in doc:
+                HouseConfig.parse(doc["house_lights"])
+                yes = True
+        except Exception:                        # noqa: BLE001
+            return False
+        self._house_file_cache = ((path, mtime), yes)
+        return yes
 
     def _selected_show(self):
         """The picker's selection (or the last Run), if that show file is
@@ -12949,6 +13005,21 @@ class Remote:
         htv = self.hazer_test_view()
         if htv is not None:
             out["hazer_test"] = htv
+        house = self.house
+        if house is not None:
+            # House lights (houselights.py): the row and the settings card.
+            try:
+                hv = house.view()
+                # The row stays on the page whenever the show file in use
+                # has house lights, show control on or off (Jeff,
+                # 2026-12-20: tiles never move); only "available" says the
+                # buttons can act.
+                hv["configured"] = bool(hv.get("available")) or \
+                    self._show_file_has_house_lights()
+                out["house"] = hv
+            except Exception as e:               # noqa: BLE001
+                out["house"] = {"available": False, "configured": False,
+                                "fault": f"{type(e).__name__}: {e}"}
         fbc = self.fireball_charge
         if fbc is not None:
             # The fuel and air tanks (fireball_charge.py): display only.

@@ -166,6 +166,10 @@ class Session:
         # case, means LTC in on an audio input exactly as it has always been.
         self.clock = None
         self.clock_errors = 0
+        # House lights (houselights.py): the engine's HouseLights, set by
+        # web.Control before open(); a show file with a house_lights block
+        # run without one (the command line) gets one of its own.
+        self.house = None
         self.notes = []          # things worth saying once, at startup
         self.problems = []       # preflight warnings about the cues
         self.decode_errors = 0
@@ -213,6 +217,16 @@ class Session:
         if not self.nm.universes and not self.no_output:
             raise SessionError(f"{self.nm_path} has no ArtNet or E1.31 "
                                f"universes to send to.")
+        # House lights on an sACN node of their own (houselights.py): their
+        # universe joins the pixel output here, before the sender is built,
+        # and xlights_networks.xml is never written.
+        hl = getattr(self.tl, "house_lights", None)
+        if hl is not None and getattr(hl, "sacn", None) is not None:
+            from . import houselights
+            try:
+                houselights.add_direct_universe(hl, self.nm)
+            except houselights.HouseConfigError as e:
+                raise SessionError(str(e))
 
         if not self.no_log:
             # Beside the show file on a Mac. On Windows program data never
@@ -271,6 +285,25 @@ class Session:
                              log=self.log)
         if self.log:
             self.log.player = self.player
+        if getattr(self.tl, "house_lights", None) is not None:
+            from . import houselights
+            try:
+                chans = houselights.resolve_channels(self.tl.house_lights,
+                                                     self.nm)
+            except houselights.HouseConfigError as e:
+                raise SessionError(str(e))
+            if getattr(self, "house", None) is None:
+                self.house = houselights.HouseLights()
+            self.house.attach(self.tl.house_lights, chans,
+                              lambda: self.clock)
+            self.player.house = self.house
+            hl = self.tl.house_lights
+            where = (f"sACN universe {hl.sacn[1]} to {hl.sacn[0]}"
+                     if getattr(hl, "sacn", None) else hl.controller)
+            self.notes.append(
+                f"House lights: {where} channels "
+                f"{', '.join(str(c) for c in hl.channels)}"
+                f", set by this program, never the FSEQ.")
 
         # Advatek SHOWTime scene triggers, the ALTERNATE playback mode. Built
         # here so a mapping mistake is a startup problem in daylight rather
@@ -1218,8 +1251,16 @@ class Session:
         if self.sender is not None and not self.no_output:
             try:
                 before = getattr(self.sender, "packets_sent", 0)
+                # Black, or with house lights set to keep their level,
+                # black with the house channels at it (houselights.py).
+                pl = getattr(self, "player", None)
+                last = pl.final_frame() \
+                    if hasattr(pl, "final_frame") else b""
                 for _ in range(3):          # UDP: say it more than once
-                    self.sender.blackout()
+                    if last:
+                        self.sender.send_frame(last)
+                    else:
+                        self.sender.blackout()
                 self.blackout_sent = (
                     getattr(self.sender, "packets_sent", 0) > before)
             except Exception:
@@ -1234,6 +1275,11 @@ class Session:
             self.player.stop()
         if self.sender is not None:
             self.sender.close()
+        house = getattr(self, "house", None)
+        tl = getattr(self, "tl", None)
+        if house is not None and \
+                getattr(tl, "house_lights", None) is not None:
+            house.detach()
         if self._lock is not None:
             self._lock.release()
             self._lock = None

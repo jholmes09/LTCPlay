@@ -44,7 +44,7 @@ sign-in.
 - **Signed out, every screen is view only.** It still shows the show
   state, the schedule, the flame and laser lamps and the alerts. The chip
   at the top right reads "Sign in to use controls", and Start now, Resume,
-  Show control on/off, every Hold to arm, a laser's Arm, the announcements and the
+  Start and End show control, every Hold to arm, a laser's Arm, the announcements and the
   settings switches are greyed out. Stop, Hold, Disarm all and every
   Disarm stay live.
 - **Always, signed in or not:** Stop, Hold, Acknowledge an alert,
@@ -691,7 +691,7 @@ screen, the line at the top of every tab and the Stream Deck's key 0
 (on the Startup page or the banner, from any screen, signed in or
 not), or Stop or Hold; on Hold (also during a show, and after a Stop,
 before Resume) you may start one (Jeff, 2026-11-14), show control on or
-off, and Resume ends it first; Start now, Show control on, a disarm of one of
+off, and Resume ends it first; Start now, Start show control, a disarm of one of
 its groups, a lock, signing out and any other purge press (Space, the
 deck's FIRE, the button again) also end it at once. Only one purge at a
 time; the Fireball page, the cleaning and live flame programming wait for
@@ -1255,6 +1255,22 @@ be armed. Install BOTH updates first, then add the line, then restart
 flamesafe and LTC Player. Before the pump is wired, check at the bench
 that the DMX node (the PixLite) drops its outputs to zero when the flame
 universe stops arriving, rather than holding the last look.
+
+## House lights
+
+Jeff, 2026-12-19: "Lights are on during intermission and then off in the
+show. Simple 3s fade up and down."
+
+- **On the screen.** The SHOW tab's House lights row, and HOUSE LIGHTS on
+  the phone's SHOW tab: **Up**, **Down**, **Auto**. The lit button is the
+  mode. Shown only while the running show has house lights.
+- **Auto.** Down while the show plays. Up the rest of the time.
+- **Up or Down** holds until Auto or the next show. A Resume does not undo it.
+- **Stop, Hold or Abort.** Fade up, stay where they are, or go dark: the
+  Settings tab's House lights card. Fade up is the default. It holds until
+  the show plays again.
+- **Show control off.** Nothing is sent. The last frame keeps the house
+  lights at their level, or goes dark: the same card.
 
 ## The fireball timeline
 
@@ -1942,7 +1958,7 @@ until the engine was restarted. Now:
   it pushes aside is DELAYED and waits for Start now; the later shows still
   run on time, and the night closes only after its last scheduled show.
 
-**After an engine restart, turn show control on.** Show control on/off
+**After an engine restart, turn show control on.** Start and End show control
 is the switch that used to be called Run (Jeff, 2026-11-11); nothing
 reaches the rig while it is off. A restart always leaves show control
 off, and LTC Player never turns it on for you (no show starts
@@ -1953,7 +1969,7 @@ then red, a fault. Once the night's first show time has gone by it is
 red at once. On a Hold it says "Turn show control on, then Resume.". On
 an iPad it says where: "Turn show control on at the show PC." ("Show PC:
 turn show control on, then Resume." on a Hold). On the show PC, signed in with the
-Start now permission, a Show control on button stands beside it, in
+Start now permission, a Start show control button stands beside it, in
 the alert and on the Schedule tab: the same as the main screen's big
 button, asking first. It is there only with contact. On a Hold the main
 screen's big button is Resume: turning show control on does not end the
@@ -2026,7 +2042,7 @@ stop:
   show. A show start already on its way when the Stop lands is refused,
   and one whose music already began is stopped and faded again. While a
   Stop is still disarming and fading to dark (until the show conductor
-  has taken it), Resume, Start now and Show control on are refused until it has
+  has taken it), Resume, Start now and Start show control are refused until it has
   finished. The Stop's fade never waits on a file being written or on
   the scheduler.
 - **Stop never turns show control off.** It stays on: Hold (or a Stop's Hold) is
@@ -2053,8 +2069,8 @@ stop:
   fading to dark. ... The schedule is on Hold: no show starts until you
   press Resume.") or, if any part did not work, which part, and what to
   press. If the engine refuses, it says why in its own words.
-- **Show control off** is on the Show file card's button: with show
-  control on and nothing playing, the button reads Show control off
+- **End show control** is on the Show file card's button: with show
+  control on and nothing playing, the button reads End show control
   (End rehearsal in a rehearsal). It is also in Stop's place on the SHOW
   tab at those times, in full colour, reading Show ctrl off. It asks first, then does
   everything a Stop does except the Hold, and stops playback, so show
@@ -2073,7 +2089,7 @@ stop:
   it is MISSED, and the journal says show control was off at its start
   time. That is so even inside the 2 minute late rule. A show whose
   time has not come yet starts at its time. The moment counted is when
-  you pressed Show control on, as long as the show file is first seen
+  you pressed Start show control, as long as the show file is first seen
   running within 10 seconds of the press. If it is first seen running
   more than 10 seconds after the press, the engine's first look that
   sees it running (up to about a quarter second later) counts instead. Start now and Start at a cue
@@ -2237,7 +2253,7 @@ only signs everyone out.
 | End of night, tapped twice | the pixels go black; the night is closed for good (a restart or a schedule save never holds it again); everyone is signed out on every screen; show control goes off (turn it on again before the next night's first show) |
 | One tap only | nothing is sent; after 3 s the message line says "End of night not sent: tap twice" |
 | Stop | a complete halt as always, and the held look ends: the pixels go black, the night is closed for good |
-| Show control off | everything a Stop does but the Hold, so the same: black, closed for good |
+| End show control | everything a Stop does but the Hold, so the same: black, closed for good |
 | Hold | refused as on any closed night ("nothing to hold"); the look stays |
 | Start now | an extra show starts; when it ends by itself the idle look is held again, with End of night |
 | The hand over to the next night (2 AM, or earlier for an early next night) | the held look ends, the pixels go black, the journal says so, and the next night starts as it always does |
@@ -2875,13 +2891,13 @@ Schedule (it was called Tonight) shows the night's shows on one screen; tap
 a show to see its notes (why it was moved, skipped or added, or "No notes";
 tap again to close). Programming has the scrubbing controls and, on the
 show machine only, the Show file card (the Show and Programming switch, the
-show file, and Show control on, or Start rehearsal in Programming,
+show file, and Start show control, or Start rehearsal in Programming,
 which reads Stop in the same place while it is on and something plays)
 and the Stream Deck operator. The show network is on the Settings tab.
 Show: the scheduler starts each show at its time and scrubbing is off.
 Programming: a rehearsal; play from, jump and loop work and the scheduler
 starts no show. To switch, turn show control off (or End rehearsal),
-pick the other side of the switch, then Show control on (or Start
+pick the other side of the switch, then Start show control (or Start
 rehearsal). While a scheduled show is live, Programming is locked and the
 switch says so. Back to the show returns to the show screen.
 
@@ -2907,7 +2923,7 @@ pauses it the same as Pause, and also holds the schedule, so no show
 starts until someone presses Resume (Continue carries the playback on but
 leaves the schedule held). Stop (after it disarms every flame group and
 laser, as always) stops the playback the way Stop the show audio does.
-Start now and Show control on are refused while Programming is playing: stop the
+Start now and Start show control are refused while Programming is playing: stop the
 Programming playback first.
 The Rack screen's Stop and the Stream Deck's Stop stop it too. If no
 operator page is open for 60 seconds, the playback stops by itself and
@@ -3210,13 +3226,13 @@ tab, and the hardware e-stop always works.
   Left: both stand still while held, add up to the show's length, start
   at the cue you played from, and read "-" when not known); the big
   button for the
-  next step (Show control on, Start now or Resume; Resume and Start now offer
+  next step (Start show control, Start now or Resume; Resume and Start now offer
   the saved play-from cues, see Start at a cue), Hold and Stop show; one
   alert at a time with Acknowledge (tap the words for the details); a tile
   per flame group and one for the lasers, with Hold: arm flames and Disarm
   flames (flames only; the lasers' tile has its own Disarm lasers); the
   announcements and the wind along the bottom. Tap "Announce" for what
-  the announcements do. Show control on is on the show PC only.
+  the announcements do. Start show control is on the show PC only.
 - Schedule tab: tonight's shows and the schedule editor. Tonight's shows, two columns: tap a show to see its notes
   (why it moved, how it was added, a late warning), tap again to close
   them. "Next:" says the next show, and the engine's show control warning

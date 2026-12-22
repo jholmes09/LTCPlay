@@ -638,7 +638,7 @@ class FireIceShow(C.ShowOutputs):
             rest = (f" The page's {self.LOOK_NAMES.get(keep, keep)} look "
                     f"stays: in Programming it is the operator's. On the "
                     f"Show file card (on the show machine): End rehearsal, "
-                    f"then Start rehearsal (in Show: Show control off, then "
+                    f"then Start rehearsal (in Show: End show control, then "
                     f"on), to give the pixels to the show.")
         else:
             first = {None: "The idle look", "blackout": "The black",

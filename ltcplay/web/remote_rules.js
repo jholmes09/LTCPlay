@@ -737,10 +737,11 @@ function startLook(st, stale, waiting){
 // 2026-10-30; review of #144, F4), one Stop, where Run was. Stop no longer
 // turns Run off, so with Run in force and nothing to stop it is Run off
 // (behind a confirm), and with Run off it is Run. Its words (Jeff,
-// 2026-11-11: Run is Show control on/off; Programming's Run is a
-// rehearsal): Run is "Show control on", or "Start rehearsal" with
+// 2026-11-11: Run is Show control on/off; 2026-12-20: Start show control
+// and End show control; Programming's Run is a
+// rehearsal): Run is "Start show control", or "Start rehearsal" with
 // Programming chosen (want, the mode the Show file card has picked); Run
-// off is "Show control off", or "End rehearsal" while a rehearsal
+// off is "End show control", or "End rehearsal" while a rehearsal
 // is in force. Words only: the modes are the same.
 function runLook(st, stale, want){
   const show = (st && st.show) || {};
@@ -749,9 +750,9 @@ function runLook(st, stale, want){
   // Start now; cold review of #191, B2).
   if(stale && st) return {mode:"stop", label:"Stop", sub:"no contact"};
   if(!(show.running || show.starting))
-    return {mode:"run", label:want === "programming" ? "Start rehearsal" : "Show control on", sub:""};
+    return {mode:"run", label:want === "programming" ? "Start rehearsal" : "Start show control", sub:""};
   return stopShows(st) ? {mode:"stop", label:"Stop", sub:"tap twice"}
-                       : {mode:"runoff", label:tr.programming ? "End rehearsal" : "Show control off", sub:"stop playback"};
+                       : {mode:"runoff", label:tr.programming ? "End rehearsal" : "End show control", sub:"stop playback"};
 }
 // What a press on a button that changes between Start and Stop does
 // (review of #144, F5): the mode the operator SAW when the finger went

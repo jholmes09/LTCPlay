@@ -236,6 +236,10 @@ main > #mini{padding:var(--gap) var(--pad) 0}
    stress test, 2026-11-09). */
 #b-stop .lbl,#m-stop .lbl,#b-runoff .lbl{display:flex;flex-direction:column;align-items:center;white-space:nowrap}
 #b-stop,#b-runoff{font-size:var(--fs);gap:6px;padding-left:8px;padding-right:8px}
+/* Start show control and End / show control fit on one line each at
+   768 px wide in the widest fallback font (CI's DejaVu Sans). */
+#b-go{gap:8px;padding-left:10px;padding-right:10px}
+#b-runoff{gap:4px;padding-left:5px;padding-right:5px}
 #b-stop .lbl small:empty,#m-stop .lbl small:empty{display:none}
 .tr .q{align-self:center}
 #alert{display:flex;align-items:center;gap:var(--gap);padding:0 10px;border-radius:12px;border:2px solid var(--line);background:var(--panel)}
@@ -1261,7 +1265,7 @@ input.f{font:inherit;min-height:56px;width:100%;padding:0 12px;border-radius:10p
       <button class="b green" id="b-go" data-mode="none"><svg class="i"><use href="#i-play"/></svg><span class="lbl"><span id="go-l">Start now</span><small id="go-why"></small></span></button>
       <button data-safe class="b amber" id="b-hold"><svg class="i"><use href="#i-pause"/></svg>Hold</button>
       <button data-safe class="b red nostop" id="b-stop"><svg class="i"><use href="#i-stop"/></svg><span class="lbl"><span id="stop-l">Stop show</span><small id="stop-s">tap twice</small></span></button>
-      <button class="b red" id="b-runoff" hidden><svg class="i"><use href="#i-power"/></svg><span class="lbl"><span id="ro-l">Show ctrl</span><small id="ro-s">off</small></span></button>
+      <button class="b red" id="b-runoff" hidden><svg class="i"><use href="#i-power"/></svg><span class="lbl"><span id="ro-l">End</span><small id="ro-s">show control</small></span></button>
       <button class="q" data-q="transport" aria-label="Help: show controls">?</button>
     </div>
     <div id="alert" class="none">
@@ -1295,6 +1299,14 @@ input.f{font:inherit;min-height:56px;width:100%;padding:0 12px;border-radius:10p
              disabled button takes no tap, so a tooltip never shows on an
              iPad (review B of #189, 1). -->
         <div class="pmwhy" id="pm-why" hidden></div>
+      </div>
+      <!-- House lights (houselights.py, Jeff 2026-12-19): Up, Down, Auto.
+           Shown only while the running show has house lights. -->
+      <div id="house" class="hzrow pmrow" hidden aria-label="House lights">
+        <div class="pmw" id="hl-w"><span class="hn">House lights</span><span class="hw" id="hl-state"></span></div>
+        <button class="b" data-hl="up"><span>Up</span></button>
+        <button class="b" data-hl="down"><span>Down</span></button>
+        <button class="b" data-hl="auto"><span>Auto</span></button>
       </div>
     </div>
   </section>
@@ -1405,7 +1417,7 @@ input.f{font:inherit;min-height:56px;width:100%;padding:0 12px;border-radius:10p
         <div class="pline" id="tn-next">Next: None tonight</div>
         <div class="pline warn" id="tn-special" role="status" hidden></div>
         <div class="pline bad" id="tn-run-warn" role="alert" hidden></div>
-        <button class="b green" id="tn-run" hidden><svg class="i"><use href="#i-power"/></svg>Show control on</button>
+        <button class="b green" id="tn-run" hidden><svg class="i"><use href="#i-power"/></svg>Start show control</button>
         <div id="tonight"></div>
               </div>
       <!-- SCHEDULE EDITOR (P4): 1.0's "Schedule: the show times" card, on
@@ -1474,7 +1486,7 @@ input.f{font:inherit;min-height:56px;width:100%;padding:0 12px;border-radius:10p
           <div class="pline" id="p-mode-what"></div>
           <div class="pline warn" id="p-rate" hidden></div>
           <div class="pbar"><select class="f" id="p-file" aria-label="Show file" title="Show file"></select>
-            <button class="b green" id="p-run" data-mode="run"><svg class="i"><use href="#i-power"/></svg><span class="lbl"><span id="p-run-l">Show control on</span><small id="p-run-s"></small></span></button></div>
+            <button class="b green" id="p-run" data-mode="run"><svg class="i"><use href="#i-power"/></svg><span class="lbl"><span id="p-run-l">Start show control</span><small id="p-run-s"></small></span></button></div>
         </div>
         <div class="card col" id="p-tr">
           <div class="t"><b>Programming session</b><span id="p-state"></span></div>
@@ -1702,6 +1714,16 @@ input.f{font:inherit;min-height:56px;width:100%;padding:0 12px;border-radius:10p
           <button class="b redline" id="pf-replace" hidden><svg class="i"><use href="#i-warn"/></svg>Replace the file</button></div>
         <div id="pf-rows"></div>
         <div id="pf-msg" role="status"></div></div>
+      <!-- House lights (houselights.py, Jeff 2026-12-19): what they do on
+           Stop, Hold or Abort, and when show control goes off. -->
+      <style>#hl-card .fl select.f{flex:0 0 auto}</style>
+      <div class="card col" id="hl-card" hidden>
+        <div class="t"><b>House lights</b></div>
+        <div class="pbar"><label class="fl" style="flex:1 1 14em"><span>On Stop, Hold or Abort</span><select class="f" id="hl-halt"><option value="up">Fade up</option><option value="stay">Stay where they are</option><option value="dark">Go dark</option></select></label>
+          <label class="fl" style="flex:1 1 14em"><span>When show control goes off</span><select class="f" id="hl-off"><option value="keep">Keep their level</option><option value="dark">Go dark</option></select></label></div>
+        <div class="pbar"><button class="b green" id="hl-save"><svg class="i"><use href="#i-check"/></svg>Save</button></div>
+        <div class="pline" id="hl-msg" role="status"></div>
+      </div>
       <div class="card"><div class="t"><b>Users</b><span>People, who may do what, audit log.</span></div><a class="b blue" id="set-users" href="#users"><svg class="i"><use href="#i-user"/></svg>Open</a></div>
       <!-- Haze fluid (fuelhaze.py, Jeff 2026-11-19): per hazer the flow at
            full output and the tank size, what was learned, Set level now
@@ -1800,7 +1822,7 @@ input.f{font:inherit;min-height:56px;width:100%;padding:0 12px;border-radius:10p
     <div class="kv" id="info-flames" hidden></div>
     <h2>Mode</h2>
     <div class="kv" id="info-mode"></div>
-    <div class="kv" style="margin-top:4px;color:var(--muted)">SHOW: a show file is running for real and the scheduler starts each show at its time. PROGRAMMING: a rehearsal is running; the scrubbing controls work and the scheduler starts nothing. SHOW CONTROL OFF: no show file is running; nothing reaches the rig until show control is on (on the Schedule tab). To switch between Show and Programming: the Show and Programming switch on the Schedule tab's Show file card, then Show control on or Start rehearsal (turn show control off or End rehearsal first).</div>
+    <div class="kv" style="margin-top:4px;color:var(--muted)">SHOW: a show file is running for real and the scheduler starts each show at its time. PROGRAMMING: a rehearsal is running; the scrubbing controls work and the scheduler starts nothing. SHOW CONTROL OFF: no show file is running; nothing reaches the rig until show control is on (on the Schedule tab). To switch between Show and Programming: the Show and Programming switch on the Schedule tab's Show file card, then Start show control or Start rehearsal (End show control or End rehearsal first).</div>
     <h2>Leaving this window</h2>
     <div class="kv"><b>Closing this window is safe.</b><ul class="kvl"><li>The show keeps running without it.</li><li>Minimize: <kbd>Windows</kbd> key + <kbd>Down arrow</kbd>.</li><li>Close: <kbd>Alt</kbd>+<kbd>F4</kbd>, or the button below.</li></ul><span class="dim">More: this window is only a view; the engine runs on its own. The Minimize, Maximize and Close buttons are at its top right. Press <kbd>Down arrow</kbd> twice if it is maximized. A folder opened from this page comes to the front; if you do not see it, it is on the taskbar.</span></div>
     <div class="row">
@@ -1832,7 +1854,7 @@ input.f{font:inherit;min-height:56px;width:100%;padding:0 12px;border-radius:10p
   </dl>
   <h3>Five common fixes</h3>
   <dl>
-    <dt>Show control is off</dt><dd>Press Show control on.</dd>
+    <dt>Show control is off</dt><dd>Press Start show control.</dd>
     <dt>Group says WAIT</dt><dd>Wait for it, then hold to arm.</dd>
     <dt>Group says ARM AGAIN</dt><dd>Tap Disarm, then hold to arm.</dd>
     <dt>An alert</dt><dd>Read it, fix it, tap Acknowledge.</dd>
@@ -2549,8 +2571,8 @@ function goLook(st, isStaleNow, local, waiting){
   else if(sch.attached && prerollLook(st.preroll).checking) L = {mode:"checking", label:"Checking rig", icon:"clock", tone:"green", off:true, why:""};
   else if(waiting || sch.start_waiting) L = {mode:"loading", label:"Loading", icon:"clock", tone:"green", off:true, why:""};
   else if(!sch.attached) L = {mode:"none", label:"Start now", icon:"play", tone:"green", off:true, why:"No schedule here"};
-  else if(!runIsOn(st)) L = local ? {mode:"run", label:"Show control on", icon:"power", tone:"green", off:!fresh, why:fresh ? "Shows may start" : "No contact"}
-                                  : {mode:"run", label:"Show control on", icon:"power", tone:"green", off:true, why:"Only on the show PC"};
+  else if(!runIsOn(st)) L = local ? {mode:"run", label:"Start show control", icon:"power", tone:"green", off:!fresh, why:fresh ? "Shows may start" : "No contact"}
+                                  : {mode:"run", label:"Start show control", icon:"power", tone:"green", off:true, why:"Only on the show PC"};
   else {
     const b = sch.start_blocked;
     if(b && b.text && !b.loading) L = {mode:"start", label:"Start now", icon:"play", tone:"green", off:!fresh, why:"Not ready: tap", blocked:String(b.text)};
@@ -2845,7 +2867,7 @@ function renderAlertSlot(){
   setText($("al-n"), (idx + 1) + " of " + items.length);
   $("al-next").hidden = items.length < 2;
   $("al-text").disabled = !it.full;
-  const act = {ack:"Acknowledge", seen:"Seen", "pr-continue":PR_HOLD_WORDS, run:"Show control on"}[it.act];
+  const act = {ack:"Acknowledge", seen:"Seen", "pr-continue":PR_HOLD_WORDS, run:"Start show control"}[it.act];
   const ab = $("al-act");
   ab.hidden = !act;
   ab.dataset.act = it.act || "";
@@ -2947,7 +2969,7 @@ $("next-go").addEventListener("click", () => {
   // change, and the pane under it with it.
   try{ renderStale(); }catch(e){}
   // Only a real Acknowledge is scrolled to; another button the slot shows
-  // (Seen, Show control on) is not what the line names.
+  // (Seen, Start show control) is not what the line names.
   const el = ns.go === "ack" ? (!$("al-act").hidden && $("al-act").dataset.act === "ack" ? $("al-act") : $("al-text")) : $("b-go");
   try{ el.scrollIntoView({block:"center", inline:"nearest"}); }catch(e){}
 });
@@ -3154,6 +3176,8 @@ function render(){
   renderGroups(s.flames || {});
   renderHazers(s);
   renderPump(s);
+  try{ renderHouse(s); }catch(e){}
+  try{ renderHouseCard(s); }catch(e){}
   try{ renderHazerTest(s); }catch(e){}
   renderAnnounce();
   renderSys();
@@ -3277,7 +3301,7 @@ function drawTransport(isSt){
   else if($("b-stop").hidden) $("b-stop").hidden = false;
   // Its words: Show ctrl / off, or End / rehearsal in a rehearsal.
   const roReh = !!((ST && ST.transport) || {}).programming;
-  setText($("ro-l"), roReh ? "End" : "Show ctrl"); setText($("ro-s"), roReh ? "rehearsal" : "off");
+  setText($("ro-l"), "End"); setText($("ro-s"), roReh ? "rehearsal" : "show control");
   ro.disabled = !!FLIPPED.go && Date.now() - FLIPPED.go < FLIP_LOCK_MS;
 }
 // Stop show (Jeff, 2026-10-30): where Stop has always been (the SHOW tab's
@@ -3564,7 +3588,7 @@ async function runShow(){
   // On a Hold turning show control on does not resume (the engine's run
   // warning asks for Resume too): the confirm and the answer say so.
   const held = !!(ST && (isHeld(ST) || (ST.schedule || {}).stop_held));
-  if(!(await confirmBox("Turn show control on?", "Uses " + f + (held ? ". The schedule stays held: press Resume after." : ". Shows may start."), "Yes, turn on", "green"))) return;
+  if(!(await confirmBox("Start show control?", "Uses " + f + (held ? ". The schedule stays held: press Resume after." : ". Shows may start."), "Yes, start", "green"))) return;
   try{ const j = await post("/api/start", {timeline:f}); say(held ? "Show control is on. Still held: press Resume." : "Show control is on.", j.banner || "Running.", "ok"); }
   catch(e){ say("Show control did not turn on.", e.message, "bad"); }
 }
@@ -3580,7 +3604,7 @@ function runShowHere(){
   // Pressed only while it is offered (no contact, signed out, Run already
   // on: nothing done).
   if(!runHereShown(ST, stale(), !!(ME && ME.local), START_WAITING)){
-    say("Nothing done. Look, then press again.", "Show control on is not offered now (no contact, signed out, or show control is already on). Nothing was done.", "warn");
+    say("Nothing done. Look, then press again.", "Start show control is not offered now (no contact, signed out, or show control is already on). Nothing was done.", "warn");
     try{ drawRunHere(stale()); }catch(e){}
     return;
   }
@@ -3632,7 +3656,7 @@ async function pressStop(route){
       if(w === STOP_DISARM_FAILED){ STOP_SAID = w; say("Flame disarm FAILED. Use the e-stop.", w, "bad"); }
       else if(/did NOT work/.test(w)) say("Stopped, but some parts failed.", w, "bad");
       else say(j && j.hold && j.hold.ok ? "Stopped and on Hold. Resume when safe." : "Stopped.", w, "ok");
-    } else if(route === "run-off") say("Show control off was refused.", "Show control off was refused: " + refusedWords(j, r.statusText || ("error " + r.status)), "bad");
+    } else if(route === "run-off") say("End show control was refused.", "End show control was refused: " + refusedWords(j, r.statusText || ("error " + r.status)), "bad");
     else say("Stop was refused. Use the e-stop.", "Stop was refused: " + refusedWords(j, r.statusText || ("error " + r.status)) + " Use Disarm flames, or the hardware e-stop.", "bad");
   };
   try{
@@ -3691,7 +3715,7 @@ function runOffShown(isSt){
 $("b-runoff").addEventListener("click", async () => {
   // In a rehearsal it is End rehearsal (Jeff, 2026-11-11): words only.
   const reh = !!((ST && ST.transport) || {}).programming;
-  if(!(await (reh ? confirmBox("End rehearsal?", REHEARSAL_END_CONFIRM, "Yes, end it", "red") : confirmBox("Turn show control off?", RUN_OFF_CONFIRM, "Yes, turn off", "red")))) return;
+  if(!(await (reh ? confirmBox("End rehearsal?", REHEARSAL_END_CONFIRM, "Yes, end it", "red") : confirmBox("End show control?", RUN_OFF_CONFIRM, "Yes, end it", "red")))) return;
   if(!runOffShown(stale())){ say("The show changed. Nothing done.", "The show changed while you answered, so nothing was done.", "warn"); return; }
   return pressStop("run-off");
 });
@@ -4285,7 +4309,7 @@ $("p-run").addEventListener("click", async ev => {
     // A rehearsal's Run off is End rehearsal (Jeff, 2026-11-11): words only.
     const sure = ((ST && ST.transport) || {}).programming
       ? await confirmBox("End rehearsal?", REHEARSAL_END_CONFIRM, "Yes, end it", "red")
-      : await confirmBox("Turn show control off?", RUN_OFF_CONFIRM, "Yes, turn off", "red");
+      : await confirmBox("End show control?", RUN_OFF_CONFIRM, "Yes, end it", "red");
     if(!sure) return;
     if(runLook(ST, stale()).mode !== "runoff"){ say("The show changed. Nothing done.", "The show changed while you answered, so nothing was done.", "warn"); return; }
     return pressStop("run-off");
@@ -4295,7 +4319,7 @@ $("p-run").addEventListener("click", async ev => {
   const prog = RUN_MODE === "programming";
   const v = runModeView(ST, RUN_MODE || "show");
   if(v.locked){ say("Programming is locked.", "Programming is locked while a scheduled show is live. Press Hold to pause it now; Programming opens once the show has ended.", "warn"); return; }
-  if(!(await confirmBox(prog ? "Start rehearsal?" : "Turn show control on?", prog ? "Rehearses " + f + ". Play from, jump and loop work, and the scheduler starts no show." : "Uses " + f + ". The scheduler then starts each show by itself.", prog ? "Yes, start" : "Yes, turn on", "green"))) return;
+  if(!(await confirmBox(prog ? "Start rehearsal?" : "Start show control?", prog ? "Rehearses " + f + ". Play from, jump and loop work, and the scheduler starts no show." : "Uses " + f + ". The scheduler then starts each show by itself.", "Yes, start", "green"))) return;
   if(HALT_BUSY || runLook(ST, stale()).mode !== "run"){ say("The show changed. Nothing started.", "The show changed while you answered, so nothing was started.", "warn"); return; }
   try{ const j = await post("/api/start", prog ? {timeline:f, on_lost:"hold"} : {timeline:f}); say(prog ? "Rehearsal started." : "Show control is on.", j.banner || "Running.", "ok"); }
   catch(e){ say(prog ? "Rehearsal did not start." : "Show control did not turn on.", e.message, "bad"); }
@@ -7290,8 +7314,8 @@ function layoutGroups(){
   // The hazers' own row is only as tall as its buttons: as one more 1fr
   // row it was drawn as tall as a flame tile, and the SHOW tab scrolled.
   // The fuel pump's row (2026-10-30) is the same: only as tall as it is.
-  const pm = $("pump");
-  const extra = (hz && !hz.hidden && !inset ? 1 : 0) + (pm && !pm.hidden ? 1 : 0);
+  const pm = $("pump"), hl = $("house");
+  const extra = (hz && !hz.hidden && !inset ? 1 : 0) + (pm && !pm.hidden ? 1 : 0) + (hl && !hl.hidden ? 1 : 0);
   box.style.gridTemplateRows = extra ? "repeat(" + rows + ", minmax(min-content,1fr))" + " auto".repeat(extra) : "";
 }
 window.addEventListener("resize", layoutGroups);
@@ -7625,6 +7649,59 @@ $("pm-off").addEventListener("click", async () => {
   pumpReset(ST && ST.pump);
   try{ const j = await post("/api/remote/fuel-pump", actor({on: false})); say(j.text || "The fuel pump is OFF.", "", "ok"); }
   catch(e){ say(armShort(e.message), e.message, "bad"); }
+});
+// House lights (houselights.py, Jeff 2026-12-19): Up, Down and Auto, the
+// lit one the engine's mode; the words say where they are.
+let HL_BUSY = false, HL_CARD_SIG = "";
+function houseWords(h){
+  const m = {auto:"Auto", up:"Held up", down:"Held down"}[h.mode] || "Auto";
+  const lv = typeof h.level_pct === "number" ? h.level_pct : null;
+  if(lv === null) return m;
+  const at = h.going === "up" ? "fading up" : h.going === "down" ? "fading down" : lv <= 0 ? "down" : lv >= (h.full_pct || 100) ? "up" : lv + "%";
+  return m + ", " + at;
+}
+// The row is on the page whenever the show file in use has house lights, show control on or off
+// (Jeff, 2026-12-20: tiles never move or resize under the operator); with show control off the
+// buttons are disabled and the row says why.
+function renderHouse(s){
+  const h = s && s.house, row = $("house");
+  const on = !!(h && (h.available || h.configured)), live = !!(h && h.available);
+  if(row.hidden === on){ row.hidden = !on; layoutGroups(); }
+  if(!on) return;
+  setText($("hl-state"), live ? houseWords(h) : "Show control is off");
+  const off = !live || stale() || !mayRow(s, "show") || HL_BUSY;
+  for(const b of row.querySelectorAll("[data-hl]")){
+    const sel = h.mode === b.dataset.hl;
+    b.classList.toggle("blue", sel);
+    b.setAttribute("aria-pressed", sel ? "true" : "false");
+    if(b.disabled !== off) b.disabled = off;
+  }
+}
+$("house").addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-hl]"); if(!b || b.disabled || HL_BUSY) return;
+  HL_BUSY = true;
+  try{ const j = await post("/api/remote/house-lights", actor({mode: b.dataset.hl})); say(j.text || "Done.", "", "ok"); }
+  catch(e){ say(armShort(e.message), e.message, "bad"); }
+  finally{ HL_BUSY = false; if(ST) try{ renderHouse(ST); }catch(e){} }
+});
+function renderHouseCard(s){
+  const h = s && s.house, card = $("hl-card");
+  const show = !!(h && ME && ME.local);
+  if(card.hidden !== !show) card.hidden = !show;
+  if(!show) return;
+  // The choices are written only when the engine's changed, never over one being picked.
+  const sig = (h.on_halt || "") + "|" + (h.on_show_control_off || "");
+  if(sig !== HL_CARD_SIG){ HL_CARD_SIG = sig; $("hl-halt").value = h.on_halt || "up"; $("hl-off").value = h.on_show_control_off || "keep"; }
+  if(h.fault && !$("hl-msg").textContent) setText($("hl-msg"), h.fault);
+  const may = mayRow(s, "settings");
+  for(const id of ["hl-halt", "hl-off", "hl-save"]) $(id).disabled = !may || HL_BUSY;
+}
+$("hl-save").addEventListener("click", async () => {
+  if(HL_BUSY) return;
+  HL_BUSY = true;
+  try{ const j = await post("/api/remote/house-lights-settings", actor({on_halt: $("hl-halt").value, on_show_control_off: $("hl-off").value})); setText($("hl-msg"), j.text || "Saved."); HL_CARD_SIG = ""; }
+  catch(e){ setText($("hl-msg"), e.message); }
+  finally{ HL_BUSY = false; if(ST) try{ renderHouseCard(ST); }catch(e){} }
 });
 // The Hazers step's Turn on or off (hazertest.py, Jeff 2026-11-11, per
 // hazer 2026-11-13; on the Purge step until 2026-11-14): select hazers, then Turn on (each runs NOW at its levels,
@@ -8436,7 +8513,7 @@ $("wx").addEventListener("click", () => {
 // ---- "?" : one plain sentence per control ----
 const QHELP = {
   next: ["Next step", [["This line", "Says what to do next."], ["A red Stop here", "Stops a live mode: cleaning, live flame or Programming flames."]]],
-  transport: ["Show controls", [["Show control on", "Shows may start. Off: nothing reaches the rig."], ["Start now", "Starts the next show early."],
+  transport: ["Show controls", [["Start show control", "Shows may start. Off: nothing reaches the rig."], ["Start now", "Starts the next show early."],
     ["Resume", "Carries on after a Hold or a Stop."],
     ["Hold", "Pauses the schedule. Resume carries on."], ["Stop show", "Tap twice. Ends everything and holds the schedule. Resume when safe."]]],
   alert: ["Alerts", [["The box", "What is wrong, and what to do."], ["Details", "The full message from the show PC."],

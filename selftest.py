@@ -1115,7 +1115,7 @@ class _Stepped:
 
     def tick(self):
         p = self.p
-        frame = p._alert_mix(p._tick())
+        frame = p._out_frame()
         p.sender.send_frame(frame if frame is not None else b"")
         p.frames_sent += 1
         p._service_trigger()
@@ -43990,7 +43990,7 @@ def test_show_control_off_ends_the_show_without_a_hold():
     rows = list(svc.journal)
     stop_rows = [r for r in rows if r.get("action") == "stop"]
     check(len(stop_rows) >= 2 and
-          "pressed Show control off on the Rack screen: everything a Stop "
+          "pressed End show control on the Rack screen: everything a Stop "
           "stops is stopped" in stop_rows[-2]["text"] and
           "show control is off, and the schedule was not put on Hold" in
           stop_rows[-1]["text"] and
@@ -44222,7 +44222,7 @@ def test_show_control_off_ends_the_show_without_a_hold():
     check(rows and "show control did NOT turn off, so the schedule was "
           "put on Hold" in rows[-1]["text"] and rows[-1].get("fault") and
           not any("show control is off" in r["text"] for r in rows) and
-          len(rows) >= 2 and "pressed Show control off on the Rack screen: "
+          len(rows) >= 2 and "pressed End show control on the Rack screen: "
           "everything a Stop stops is stopped" in rows[-2]["text"],
           f"and the journal says so, true to what happened: the halt's "
           f"line first, then the failure, and no line claiming show "
@@ -44319,7 +44319,7 @@ def test_show_control_off_ends_the_show_without_a_hold():
     seen = []
     for _ in range(100):
         seen = [r for r in svc.journal if r.get("action") == "stop" and
-                "pressed Show control off" in r.get("text", "")]
+                "pressed End show control" in r.get("text", "")]
         if seen:
             break
         time.sleep(0.05)
@@ -44350,7 +44350,7 @@ def test_show_control_off_ends_the_show_without_a_hold():
           f"a live show the scheduler could not end is said as such: "
           f"{code} {out}")
     rows = [r for r in svc.journal if r.get("action") == "stop" and
-            "pressed Show control off" in r.get("text", "")]
+            "pressed End show control" in r.get("text", "")]
     check(rows and rows[-1].get("fault") and
           rows[-1].get("outcome") == "fault" and
           "These did NOT work: show" in rows[-1]["text"] and
@@ -45520,12 +45520,12 @@ for(const v of [false, undefined, null, "true", 1]){
 // Run becomes Stop while Run is in force and there is something to stop;
 // with nothing to stop it is Run off (Stop no longer turns Run off).
 const att = (st, show, extra) => Object.assign({schedule:{attached:true, state:st}, show:show}, extra || {});
-t(runLook(att("SHOW", {running:true})).mode === "stop" && runLook(att("STANDBY", {running:false})).mode === "run" && runLook(null).label === "Show control on", "Run becomes Stop while a show is live");
+t(runLook(att("SHOW", {running:true})).mode === "stop" && runLook(att("STANDBY", {running:false})).mode === "run" && runLook(null).label === "Start show control", "Run becomes Stop while a show is live");
 // Its words (Jeff, 2026-11-11): Show control on/off; Programming's Run is
 // a rehearsal (Start rehearsal, End rehearsal). The modes are the same.
-t(runLook(att("STANDBY", {running:false}), false, "show").label === "Show control on" && runLook(att("STANDBY", {running:false}), false, "programming").label === "Start rehearsal" && runLook(att("STANDBY", {running:false}), false, "programming").mode === "run", "Run's words: Show control on, or Start rehearsal with Programming picked");
-t(runLook(att("STANDBY", {running:true}, {transport:{programming:true}}), false, "show").label === "End rehearsal" && runLook(att("STANDBY", {running:true}, {transport:{programming:true}}), false, "show").mode === "runoff" && runLook(att("STANDBY", {running:true}), false, "programming").label === "Show control off", "Run off's words: End rehearsal while a rehearsal is in force, else Show control off");
-t(runLook(att("STANDBY", {running:true})).mode === "runoff" && runLook(att("STANDBY", {running:true})).label === "Show control off", "Run in force, nothing to stop: Run off");
+t(runLook(att("STANDBY", {running:false}), false, "show").label === "Start show control" && runLook(att("STANDBY", {running:false}), false, "programming").label === "Start rehearsal" && runLook(att("STANDBY", {running:false}), false, "programming").mode === "run", "Run's words: Show control on, or Start rehearsal with Programming picked");
+t(runLook(att("STANDBY", {running:true}, {transport:{programming:true}}), false, "show").label === "End rehearsal" && runLook(att("STANDBY", {running:true}, {transport:{programming:true}}), false, "show").mode === "runoff" && runLook(att("STANDBY", {running:true}), false, "programming").label === "End show control", "Run off's words: End rehearsal while a rehearsal is in force, else End show control");
+t(runLook(att("STANDBY", {running:true})).mode === "runoff" && runLook(att("STANDBY", {running:true})).label === "End show control", "Run in force, nothing to stop: Run off");
 t(runLook(att("HOLD", {running:false, starting:true})).mode === "runoff", "Run starting with nothing to stop: Run off (F4 now)");
 t(runLook({schedule:{attached:false}, show:{running:true}}).mode === "stop" && runLook({schedule:{attached:false}, show:{running:false, starting:true}}).mode === "stop", "no scheduler: Run playing or starting is the show, so Stop");
 t(runLook(att("STANDBY", {running:true}, {transport:{programming:true, playhead:"show_audio", playing:true}})).mode === "stop", "Programming playback on: Stop");
@@ -59778,7 +59778,7 @@ def test_engine_refuses_run_with_a_bench_hook_outside_the_soak():
                  "LTCPLAY_BENCH_STALLS", "LTCPLAY_BENCH_SENDGAPS",
                  "LTC_TRACEMALLOC", "LTCPLAY_BENCH_SOMETHING_NEW"):
         why = B.run_refusal({name: "1"}, me)
-        check(why and name in why and "Show control on refused" in why
+        check(why and name in why and "Start show control refused" in why
               and "—" not in why and "–" not in why,
               f"{name} refuses Run in a sentence naming it, no dashes: "
               f"{why}")
@@ -59806,7 +59806,7 @@ def test_engine_refuses_run_with_a_bench_hook_outside_the_soak():
         try:
             c.start("show.json")
         except SessionError as e:
-            check("Show control on refused" not in str(e),
+            check("Start show control refused" not in str(e),
                   f"with no hook set, Run is not refused for one: {e}")
     finally:
         os.environ.pop("LTCPLAY_BENCH_FAKE_AUDIO", None)
@@ -90017,6 +90017,7 @@ _SU_PLAIN_ROUTES = (
     "/api/remote/haze-refill", "/api/remote/haze-undo", "/api/remote/hazer",
     "/api/remote/hazer-level", "/api/remote/hazer-test",
     "/api/remote/hazers-arm-all", "/api/remote/hazers-off",
+    "/api/remote/house-lights", "/api/remote/house-lights-settings",
     "/api/remote/hold", "/api/remote/idle-signout", "/api/remote/jump",
     "/api/remote/laser-arm", "/api/remote/laser-test",
     "/api/remote/layout",
@@ -98645,8 +98646,8 @@ def test_show_control_off_refused_is_not_called_a_stop():
     with open(os.path.join(here, "ltcplay", "web", "remote2.html"),
               encoding="utf-8") as fh:
         src = fh.read()
-    off = ('} else if(route === "run-off") say("Show control off was '
-           'refused.", "Show control off was refused: " + refusedWords(j, '
+    off = ('} else if(route === "run-off") say("End show control was '
+           'refused.", "End show control was refused: " + refusedWords(j, '
            'r.statusText || ("error " + r.status)), "bad");')
     stop = 'else say("Stop was refused. Use the e-stop.",'
     check(src.count(off) == 1 and src.count(stop) == 1 and
@@ -100956,9 +100957,14 @@ def test_live_flame_engine_routes_roles_and_presses():
               f"signed out may turn it OFF: {st} {out} {lf.calls[-1]}")
         st, out, _h = http("/api/remote/live-flame", {"on": False})
         check(st == 200, "off when it is already off: fine")
-        rem.audit.flush(5.0)
-        lines = [l for l in _audit_lines(rem.audit.folder)
-                 if "live-flame" in str(l.get("action"))]
+        # A press's audit line is queued after its answer has gone out,
+        # so an answer in hand is not yet a line: wait for all six.
+        def live_lines():
+            rem.audit.flush(5.0)
+            return [l for l in _audit_lines(rem.audit.folder)
+                    if "live-flame" in str(l.get("action"))]
+        wait_for(lambda: len(live_lines()) >= 6, 5)
+        lines = live_lines()
         check(len(lines) >= 4 and any(l["user"] == "unsigned" and
                                        l["result"] == "accepted"
                                        for l in lines),
@@ -118092,6 +118098,8 @@ _UI2_ROUTES = {
     "/api/remote/follow": "show",
     "/api/remote/fuel": None,
     "/api/remote/fuel-pump": "arm",
+    "/api/remote/house-lights": "show",
+    "/api/remote/house-lights-settings": "settings",
     "/api/remote/group-disarm": "safety",
     # The Settings tab's Haze fluid card (fuelhaze.route_fluid, Jeff
     # 2026-11-19): records only, the Settings row, the show PC only.
@@ -118399,7 +118407,7 @@ t(goLook(s, false, true).mode === "live" && goLook(s, false, true).off, "a show 
 s = base(); s.show.running = false; s.show.show_control_on = false;
 t(goLook(s, false, true).mode === "run" && !goLook(s, false, true).off, "Run off, on the show PC: Run show");
 // Its words (Jeff, 2026-11-11): Show control on/off.
-t(goLook(s, false, true).label === "Show control on" && goLook(s, false, true).why === "Shows may start" && goLook(s, false, false).label === "Show control on" && goLook(s, false, false).why === "Only on the show PC", "Run show reads Show control on: " + JSON.stringify(goLook(s, false, true)));
+t(goLook(s, false, true).label === "Start show control" && goLook(s, false, true).why === "Shows may start" && goLook(s, false, false).label === "Start show control" && goLook(s, false, false).why === "Only on the show PC", "Run show reads Show control on: " + JSON.stringify(goLook(s, false, true)));
 t(goLook(s, false, false).mode === "run" && goLook(s, false, false).off, "Run off, on an iPad: Run is not offered");
 // Whether Run is on is the engine's boolean, never its sentence: the
 // sentence alone changes nothing, the boolean alone decides, and a
@@ -120939,8 +120947,13 @@ _UI2_ROWS_LAYOUT_JS = _UI2_ROWS_MEASURE_JS + r"""
 await h.sleep(900);
 out.vw = [innerWidth, innerHeight, devicePixelRatio];
 const P = document.getElementById("d-panel");
+// The Fuel step's tanks are drawn after the step is pressed, and on a slow
+// runner after more than the sleeps allow (Windows CI, 2026-12-20: 1920 at
+// 1.25x, then 1600 at 2x, threw on rowsOf(null)): wait for each.
+out.steps_ready = await until(() => !!document.querySelector('#d-steps [data-step="fuel"]'), 5000);
 step("fuel");
 await h.sleep(700);
+out.fuel_ready = await until(() => !!document.querySelector("#d-fuel .mrow"), 5000);
 out.fuel = {rows:rowsOf(document.getElementById("d-fuel")), m:measure(P)};
 // Arrange is pressed once the page offers it, and measured once the page
 // shows it (the bar, and the tanks as cards that move).
@@ -120957,8 +120970,10 @@ step("purge");
 await h.sleep(700);
 out.groups = [...document.querySelectorAll("#mo-groups [data-grp]")].map(b => b.dataset.grp);
 out.purge = measure(P);
+await until(() => !!document.getElementById("d-mach"), 5000);
 document.getElementById("d-mach").click();
 await h.sleep(500);
+await until(() => !!document.querySelector("#sh-body .mrow"), 5000);
 const S = document.getElementById("sh-body");
 out.mach = {rows:rowsOf(S), m:measure(S)};
 """
@@ -139973,15 +139988,15 @@ def test_ui2_programming_tab_makes_1_0_presses():
              'work, and the scheduler starts no show." : "Uses " + f + ". '
              'The scheduler then starts each show by itself.", prog ? '
              '"Yes, start" : "Yes, turn on"',
-             'confirmBox(prog ? "Start rehearsal?" : "Turn show control '
-             'on?", prog ? "Rehearses " + f + ". Play from, jump and loop '
+             'confirmBox(prog ? "Start rehearsal?" : "Start show control?", '
+             'prog ? "Rehearses " + f + ". Play from, jump and loop '
              'work, and the scheduler starts no show." : "Uses " + f + ". '
-             'The scheduler then starts each show by itself.", prog ? '
-             '"Yes, start" : "Yes, turn on"'),
+             'The scheduler then starts each show by itself.", '
+             '"Yes, start"'),
             ('confirmBox("Turn show control off?", RUN_OFF_CONFIRM, "Yes, '
              'turn off"',
-             'confirmBox("Turn show control off?", RUN_OFF_CONFIRM, "Yes, '
-             'turn off"'),
+             'confirmBox("End show control?", RUN_OFF_CONFIRM, "Yes, '
+             'end it"'),
             ('if(runLook(ST, nowStale()).mode !== "runoff")',
              'if(runLook(ST, stale()).mode !== "runoff")')):
         check(p1 in one and p2 in two, f"1.0 presses {p1} and 2.0 {p2}")
@@ -139998,8 +140013,8 @@ def test_ui2_programming_tab_makes_1_0_presses():
           '"Yes, end it", "red")' in two and
           'rk.mode === "runoff" ? (tr.programming ? REHEARSAL_END_CONFIRM '
           ': RUN_OFF_CONFIRM) : ""' in two and
-          'setText($("ro-l"), roReh ? "End" : "Show ctrl"); '
-          'setText($("ro-s"), roReh ? "rehearsal" : "off");' in two and
+          'setText($("ro-l"), "End"); '
+          'setText($("ro-s"), roReh ? "rehearsal" : "show control");' in two and
           "<b>Show file, on this machine</b></div>" in two,
           "a rehearsal's Run off says End rehearsal: tooltip, questions "
           "and the SHOW tab's button")
@@ -140391,7 +140406,7 @@ def test_ui2_programming_tab_in_a_browser():
                       f"{where}: Run in Programming asks first, then posts "
                       f"1.0's rehearsal body: {r['prog_sheet']} "
                       f"{r['prog_after']}")
-                check(r["show_sheet"]["sheet_h"] == "Turn show control on?" and
+                check(r["show_sheet"]["sheet_h"] == "Start show control?" and
                       r["show_cancel"] == [] and
                       r["show_after"] == [["/api/start", {
                           "timeline": "Fire and Ice.json"}]],
@@ -141474,6 +141489,12 @@ def test_ui2_show_pc_tools_are_1_0s():
     leave2 = two.find('<div class="kv"><b>Closing this window is safe.</b>')
     leave2 = two[leave2:two.find("</div>\n", leave2) + 7]
     info2 = info[:l1] + leave2 + info[l1e:] if l1 > 0 else info
+    # And the buttons' names (Jeff, 2026-12-20): Start and End show control.
+    info2 = info2.replace(
+        "then Show control on or Start rehearsal (turn show control off or "
+        "End rehearsal first).",
+        "then Start show control or Start rehearsal (End show control or "
+        "End rehearsal first).")
     check(ii > 0 and l1 > 0 and info.count("the Programming screen") == 2
           and info2.replace("the Programming screen", "the Schedule tab")
           in two,
@@ -143335,6 +143356,266 @@ def test_special_dates_tab_in_a_browser():
         check(r["ipad"] is False, f"{where}: an iPad gets no editor")
     print("  ok")
 
+def test_house_lights():
+    section("house lights (houselights.py, Jeff 2026-12-19): the show file's "
+            "dimmer channels set by the program over every frame, a "
+            "blackout's too; down while the show cue plays, up otherwise; "
+            "on Stop, Hold or Abort up, stay or dark; Up and Down held "
+            "until Auto or the next show, not a Resume; show control off "
+            "keeps their level or goes dark; the settings file checked; "
+            "the routes the Show and Settings rows'")
+    import types as _ty
+    from ltcplay import houselights as H
+    from ltcplay import users as U
+    from ltcplay import remote as RM
+    from ltcplay import player as PL
+    from ltcplay import netmap as NM
+    # The show file's block.
+    for bad in ([], {"channels": [1]}, {"controller": "D"},
+                {"controller": "D", "channels": [0]},
+                {"controller": "D", "channels": [1, 1]},
+                {"controller": "D", "channels": [1], "level": 0},
+                {"controller": "D", "channels": [1], "fade_s": 31},
+                {"controller": "D", "channels": [1], "fades": 3}):
+        try:
+            H.HouseConfig.parse(bad, "show.json")
+            check(False, f"house_lights {bad!r} was not refused")
+        except H.HouseConfigError:
+            pass
+    cfg = H.HouseConfig.parse({"controller": "Dimmers", "channels": [1, 3],
+                               "level": 50, "fade_s": 2})
+    check(cfg.level == 128 and cfg.fade_s == 2.0, "level in percent")
+    import shutil
+    d = tempfile.mkdtemp()
+    try:
+        doc = {"cues": [], "house_lights": {"controller": "D",
+                                            "channels": [1]}}
+        p = os.path.join(d, "show.json")
+        with open(p, "w") as fh:
+            json.dump(doc, fh)
+        try:
+            timeline.Timeline.load(p)
+            check(False, "house_lights without the show audio clock loaded")
+        except ValueError as e:
+            check("audio_master" in str(e), f"refused, but said {e}")
+        # The dimmer pack's channels: its controller's, sent by the pixel
+        # output (the flame controller is left out before this is asked).
+        U1 = NM.Universe("10.0.0.9", "e131", 7, 1001, 512, "Dimmers")
+        nm = _ty.SimpleNamespace(universes=[U1])
+        check(H.resolve_channels(cfg, nm) == (1001, 1003),
+              "channels count from 1 within the controller")
+        for c in (H.HouseConfig("Flames", [1]),
+                  H.HouseConfig("Dimmers", [513])):
+            try:
+                H.resolve_channels(c, nm)
+                check(False, f"{c.controller} {c.channels} was not refused")
+            except H.HouseConfigError:
+                pass
+
+        # A dimmer pack on its own sACN node, not in xlights_networks.xml
+        # (Fire & Ice, 2026-12-20): its universe joins the pixel output
+        # after every xLights universe; the network file is not touched.
+        for bad in ({"controller": "D", "sacn": {"ip": "10.0.0.50",
+                                                 "universe": 1},
+                     "channels": [1]},
+                    {"sacn": {"ip": "239.255.0.1", "universe": 1},
+                     "channels": [1]},
+                    {"sacn": {"ip": "10.0.0.255", "universe": 1},
+                     "channels": [1]},
+                    {"sacn": {"ip": "10.0.0.50", "universe": 0},
+                     "channels": [1]},
+                    {"sacn": {"ip": "10.0.0.50"}, "channels": [1]},
+                    {"sacn": {"ip": "10.0.0.50", "universe": 1},
+                     "channels": [513]}):
+            try:
+                H.HouseConfig.parse(bad, "show.json")
+                check(False, f"house_lights {bad!r} was not refused")
+            except H.HouseConfigError:
+                pass
+        dcfg = H.HouseConfig.parse({"sacn": {"ip": "10.0.0.50",
+                                             "universe": 5},
+                                    "channels": [2, 4]})
+        nm2 = NM.NetMap([NM.Universe("10.0.0.9", "e131", 7, 1, 512, "Px")],
+                        512, [])
+        du = H.add_direct_universe(dcfg, nm2)
+        check((du.ip, du.universe, du.start, du.count, du.protocol) ==
+              ("10.0.0.50", 5, 513, 4, "e131") and nm2.total_channels == 516
+              and H.resolve_channels(dcfg, nm2) == (514, 516),
+              f"the house universe follows the xLights ones: {du!r}")
+        try:
+            H.add_direct_universe(dcfg, NM.NetMap(
+                [NM.Universe("10.0.0.50", "e131", 5, 1, 512, "Px")], 512, []))
+            check(False, "a universe the network file already sends to "
+                         "that node was not refused")
+        except H.HouseConfigError as e:
+            check("already sends universe 5" in str(e), str(e))
+        from ltcplay import output as OUT
+        snd = OUT.Sender(nm2, bind_ip="127.0.0.1")
+        real = snd._sock
+        try:
+            real.close()
+            sent = []
+            snd._sock = _ty.SimpleNamespace(
+                sendto=lambda b, a: sent.append((bytes(b), a)),
+                close=lambda: None)
+            frame = bytearray(516)
+            frame[513], frame[515] = 200, 201
+            snd.send_frame(bytes(frame))
+            pk = [b for b, a in sent if a == ("10.0.0.50", 5568)]
+            check(len(pk) == 1 and pk[0][113:115] == b"\x00\x05" and
+                  pk[0][126:130] == bytes([0, 200, 0, 201]),
+                  "the house universe goes out as sACN to the node, "
+                  "DMX 2 and 4 at the house level")
+        finally:
+            snd._sock = None
+
+        # The level, off a stand-in for the show audio clock.
+        clk = _ty.SimpleNamespace(_cue=None, paused=False, _halting=False,
+                                  cues_played=0, last_ended="")
+        h = H.HouseLights(folder=d)
+        full = H.HouseConfig("Dimmers", [1, 3], level=255, fade_s=3)
+        h.attach(full, (11, 13), lambda: clk)
+        t = [0.0]
+
+        def run(sec):
+            out = b""
+            for _ in range(int(round(sec * 40))):
+                t[0] += 0.025
+                out = h.mix(b"\x07" * 16, t[0])
+            return out[10], out[11], out[12]
+        check(run(0.1) == (255, 7, 255),
+              "up from the first frame, the FSEQ's other channels kept")
+        clk._cue, clk.cues_played = {"role": "show"}, 1
+        mid = run(1.5)[0]
+        check(100 < mid < 160 and run(1.6)[0] == 0,
+              f"the show fades them down over 3 s: half way {mid}")
+        clk.paused = True
+        check(run(3.1)[0] == 255 and h.halted, "a Hold fades them up")
+        clk.paused = False
+        check(run(3.1)[0] == 0, "Resume takes them down again")
+        check(h.press("up", "Andy", "rack screen")[0] and
+              run(3.1)[0] == 255, "Up holds them up during the show")
+        clk.paused = True
+        run(0.1)
+        clk.paused = False
+        check(run(0.5)[0] == 255 and h.mode == "up",
+              "a Resume is not the next show: Up still holds")
+        clk._cue, clk.last_ended = None, "Show stopped"
+        run(0.5)
+        clk._cue, clk.cues_played = {"role": "show"}, 2
+        check(run(3.2)[0] == 0 and h.mode == "auto",
+              "the next show puts them back on Auto")
+        ok, text = h.press("sideways")
+        check(not ok, "only up, down or auto")
+        # On Stop, Hold or Abort: stay, then dark.
+        h.settings.save(on_halt="stay")
+        clk._halting = True
+        check(run(1)[0] == 0, "stay: an Abort leaves them down")
+        clk._halting, clk._cue = False, {"role": "show"}
+        run(1.5)
+        clk._cue, clk.last_ended = None, "Show stopped"
+        check(run(0.1)[0] == 0 and h.halted,
+              "a show that ended any way but finished is a halt")
+        h.settings.save(on_halt="dark")
+        clk._cue, clk.cues_played = {"role": "show"}, 3
+        run(3.2)
+        clk._cue, clk.last_ended = None, "Show finished"
+        check(run(3.2)[0] == 255 and not h.halted,
+              "a show that finished by itself: up, whatever the setting")
+        clk._cue, clk.cues_played = {"role": "show"}, 4
+        run(0.2)
+        clk.paused = True
+        check(run(3.2)[0] == 0, "dark: a Hold leaves them dark")
+        clk.paused = False
+        clk._cue = {"role": "intermission"}
+        check(run(3.2)[0] == 0,
+              "dark holds through what follows until the show plays again")
+        clk._cue, clk.cues_played = {"role": "show"}, 5
+        run(3.2)
+        clk._cue, clk.last_ended = {"role": "intermission"}, "Show finished"
+        clk.cues_played = 6
+        check(run(3.2)[0] == 255, "the intermission: up")
+        # The player: over its own look, a blackout's too.
+        snd = CountingSender()
+        tl = _timeline([("01:00:00:00", "A", FakeFSEQ(frames=400))])
+        pl = Player(tl, FakeNetmap(), snd)
+        pl.house = h
+        pl.override = "blackout"
+        out = pl._out_frame()
+        check(len(out) >= 13 and out[10] == 255 and out[12] == 255 and
+              not any(out[:10]),
+              "a blackout is black with the house channels at their level")
+        # Show control off: keep, then dark.
+        ff = pl.final_frame()
+        check(len(ff) == 13 and ff[10] == ff[12] == 255 and
+              not any(ff[:10]) and ff[11] == 0,
+              "show control off keeps their level, every other channel 0")
+        pl.stop()
+        check(snd.frames[-2:] == [ff, ff], "Player.stop sends that frame")
+        h.settings.save(on_show_control_off="dark")
+        check(pl.final_frame() == b"", "dark: the plain blackout")
+        h.detach()
+        check(h.mix(b"\x01", 1.0) == b"\x01" and h.final_frame() == b"",
+              "detached: nothing is changed")
+        # The settings file.
+        h2 = H.HouseLights(folder=d)
+        check(h2.settings.values == {"on_halt": "dark",
+                                     "on_show_control_off": "dark"},
+              "the settings are read back")
+        try:
+            h2.settings.save(on_halt="maybe")
+            check(False, "a choice that is not one was saved")
+        except ValueError:
+            pass
+        with open(os.path.join(d, H.SETTINGS_FILE), "w") as fh:
+            fh.write("{")
+        h3 = H.HouseLights(folder=d)
+        check(h3.settings.values == H.DEFAULTS and h3.settings.fault,
+              "an unreadable file is the defaults, said")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    # The routes.
+    check(all(r in RM.POST_ROUTES for r in RM.HOUSE_POST_ROUTES),
+          "the routes exist")
+    check(U.classify("/api/remote/house-lights", {"mode": "up"}) == "show"
+          and U.classify("/api/remote/house-lights-settings", {}) ==
+          "settings", "Up, Down, Auto the Show row; the settings, Settings")
+    stub = _ty.SimpleNamespace(
+        house=H.HouseLights(), _actor=lambda ctx, body: ("Andy", "rack", ""))
+    code, out = RM.Remote.house_post(stub, "house-lights", {"mode": "up"},
+                                     None)
+    check(code == 409 and "show control is off" in out["error"],
+          f"refused while show control is off: {code} {out}")
+    stub.house.attach(full, (1,), lambda: None)
+    code, out = RM.Remote.house_post(stub, "house-lights", {"mode": "down"},
+                                     None)
+    check(code == 200 and stub.house.mode == "down", f"Down: {code} {out}")
+    code, out = RM.Remote.house_post(stub, "house-lights-settings",
+                                     {"on_halt": "nope"}, None)
+    check(code == 400, f"a bad setting is refused: {code} {out}")
+    # The row stays on the page whenever the show file in use has house
+    # lights, show control on or off (Jeff, 2026-12-20: tiles never move).
+    d2 = tempfile.mkdtemp()
+    try:
+        sf = os.path.join(d2, "show.json")
+        st2 = _ty.SimpleNamespace(_active_show_files=lambda: {"show.json"},
+                                  _show_folder=lambda: d2)
+        has = lambda: RM.Remote._show_file_has_house_lights(st2)
+        with open(sf, "w") as fh:
+            json.dump({"cues": []}, fh)
+        check(has() is False, "no block: no row")
+        with open(sf, "w") as fh:
+            json.dump({"cues": [], "house_lights": {
+                "sacn": {"ip": "10.0.0.50", "universe": 1},
+                "channels": [1]}}, fh)
+        os.utime(sf, (time.time() + 5, time.time() + 5))
+        check(has() is True, "the show file has house lights: the row")
+        st2._active_show_files = lambda: None
+        check(has() is False, "no show file in use: no row")
+    finally:
+        shutil.rmtree(d2, ignore_errors=True)
+
+
 if __name__ == "__main__":
     t0 = time.time()
     sys.excepthook = _ci_crash_hook(t0)
@@ -144381,6 +144662,7 @@ if __name__ == "__main__":
         test_arm_after_a_disarm_is_refused,
         test_operator_notes,
         test_operator_notes_pages,
+        test_house_lights,
     ]
     _stopped = _run_tests(TESTS)
     for arg in (sys.argv[1:] if _stopped is None else []):

@@ -2360,8 +2360,8 @@ MUTATIONS = [
   '        pass'),
 
  ('Stop blacks out the rig before stopping the timecode', 'ltcplay/session.py',
-  '        clk = getattr(self, "clock", None)\n        if clk is not None:\n            try:\n                clk.stop()\n            except Exception:\n                pass\n        if self.sender is not None and not self.no_output:\n            try:\n                before = getattr(self.sender, "packets_sent", 0)\n                for _ in range(3):          # UDP: say it more than once\n                    self.sender.blackout()\n                self.blackout_sent = (\n                    getattr(self.sender, "packets_sent", 0) > before)\n            except Exception:\n                self.blackout_sent = False\n',
-  '        if self.sender is not None and not self.no_output:\n            try:\n                before = getattr(self.sender, "packets_sent", 0)\n                for _ in range(3):          # UDP: say it more than once\n                    self.sender.blackout()\n                self.blackout_sent = (\n                    getattr(self.sender, "packets_sent", 0) > before)\n            except Exception:\n                self.blackout_sent = False\n        clk = getattr(self, "clock", None)\n        if clk is not None:\n            try:\n                clk.stop()\n            except Exception:\n                pass\n'),
+  '        clk = getattr(self, "clock", None)\n        if clk is not None:\n            try:\n                clk.stop()\n            except Exception:\n                pass\n        if self.sender is not None and not self.no_output:\n            try:\n                before = getattr(self.sender, "packets_sent", 0)\n                # Black, or with house lights set to keep their level,\n                # black with the house channels at it (houselights.py).\n                pl = getattr(self, "player", None)\n                last = pl.final_frame() \\\n                    if hasattr(pl, "final_frame") else b""\n                for _ in range(3):          # UDP: say it more than once\n                    if last:\n                        self.sender.send_frame(last)\n                    else:\n                        self.sender.blackout()\n                self.blackout_sent = (\n                    getattr(self.sender, "packets_sent", 0) > before)\n            except Exception:\n                self.blackout_sent = False\n',
+  '        if self.sender is not None and not self.no_output:\n            try:\n                before = getattr(self.sender, "packets_sent", 0)\n                # Black, or with house lights set to keep their level,\n                # black with the house channels at it (houselights.py).\n                pl = getattr(self, "player", None)\n                last = pl.final_frame() \\\n                    if hasattr(pl, "final_frame") else b""\n                for _ in range(3):          # UDP: say it more than once\n                    if last:\n                        self.sender.send_frame(last)\n                    else:\n                        self.sender.blackout()\n                self.blackout_sent = (\n                    getattr(self.sender, "packets_sent", 0) > before)\n            except Exception:\n                self.blackout_sent = False\n        clk = getattr(self, "clock", None)\n        if clk is not None:\n            try:\n                clk.stop()\n            except Exception:\n                pass\n'),
 
  ('a free run left over from the operator swallows the next cue', 'ltcplay/session.py',
   '        if self.player.freerun_epoch is not None:\n            self.player.release()\n        try:\n',
@@ -8839,7 +8839,7 @@ def build():
   "        start, count, order = 0, len(self._buf) // 3, self.alert_pixels[2]"),
 
  ("the output loop sends the frame without the pulse", "ltcplay/player.py",
-  "                frame = self._alert_mix(self._tick())",
+  "                frame = self._out_frame()",
   "                frame = self._tick()"),
 
  # B: no consent while anyone else is on the link.
@@ -20121,7 +20121,7 @@ def build():
 
  ('halt: Stop leaves the fireball and the cleaning to their watchers',
   'ltcplay/remote.py',
-  '                    (m, "stop_hooks", (who, screen) if hold else\n                     (who, screen, "Show control off")),\n',
+  '                    (m, "stop_hooks", (who, screen) if hold else\n                     (who, screen, "End show control")),\n',
   ''),
 
  ("halt: a screen's Stop tells the laser arm only inside the halt", 'ltcplay/remote.py',
@@ -20304,7 +20304,7 @@ def build():
 
  ("ui2 page: Run off turns Run off without asking",
   "ltcplay/web/remote2.html",
-  "  if(!(await (reh ? confirmBox(\"End rehearsal?\", REHEARSAL_END_CONFIRM, \"Yes, end it\", \"red\") : confirmBox(\"Turn show control off?\", RUN_OFF_CONFIRM, \"Yes, turn off\", \"red\")))) return;\n",
+  "  if(!(await (reh ? confirmBox(\"End rehearsal?\", REHEARSAL_END_CONFIRM, \"Yes, end it\", \"red\") : confirmBox(\"End show control?\", RUN_OFF_CONFIRM, \"Yes, end it\", \"red\")))) return;\n",
   ""),
 
  # Cold review of #191 round 3.
@@ -26401,7 +26401,7 @@ def build():
 
  ("ui 2.0 Programming: Run off goes with no question",
   "ltcplay/web/remote2.html",
-  "    const sure = ((ST && ST.transport) || {}).programming\n      ? await confirmBox(\"End rehearsal?\", REHEARSAL_END_CONFIRM, \"Yes, end it\", \"red\")\n      : await confirmBox(\"Turn show control off?\", RUN_OFF_CONFIRM, \"Yes, turn off\", \"red\");\n    if(!sure) return;\n    if(runLook(ST, stale()).mode !== \"runoff\")",
+  "    const sure = ((ST && ST.transport) || {}).programming\n      ? await confirmBox(\"End rehearsal?\", REHEARSAL_END_CONFIRM, \"Yes, end it\", \"red\")\n      : await confirmBox(\"End show control?\", RUN_OFF_CONFIRM, \"Yes, end it\", \"red\");\n    if(!sure) return;\n    if(runLook(ST, stale()).mode !== \"runoff\")",
   "    if(runLook(ST, stale()).mode !== \"runoff\")"),
 
  ("ui 2.0 Programming: the session is pressable signed out",
@@ -28030,6 +28030,24 @@ def build():
  ("ui 2.0 phone pending: the reads after a Stop stop waiting once its button is freed",
   "ltcplay/web/remote2.html",
   '  if(typeof TP_STOP_OUT !== "undefined") TP_STOP_OUT += d;\n  if(typeof WCS_STOP_OUT !== "undefined") WCS_STOP_OUT += d;\n  if(typeof PRS_STOP_OUT !== "undefined") PRS_STOP_OUT += d;\n',
+  ""),
+
+ # House lights (houselights.py, Jeff 2026-12-19): what reaches the dimmer
+ # pack. A Hold that leaves the house dark, and a player that never sets
+ # them (the FSEQ's or a blackout's values go out instead).
+ ("house lights: a Hold leaves them down",
+  "ltcplay/houselights.py",
+  '    live = (role is not None and not getattr(clk, "paused", True)\n',
+  '    live = (role is not None\n'),
+
+ ("house lights: a universe the network file already sends to that node is not refused",
+  "ltcplay/houselights.py",
+  "        if u.ip == ip and u.universe == universe:\n",
+  "        if False:\n"),
+
+ ("house lights: the player never sets them",
+  "ltcplay/player.py",
+  "        if house is not None:\n            frame = house.mix(frame)\n",
   ""),
 ]
 
